@@ -14,6 +14,7 @@ import { PatientForm } from './screens/PatientForm';
 import { ImportList } from './screens/ImportList';
 import { ImportLabs } from './screens/ImportLabs';
 import { ImportImaging } from './screens/ImportImaging';
+import { ImportPrescription } from './screens/Prescription';
 import { ImportRecord } from './screens/ImportRecord';
 import { EvolutionEditor } from './screens/Evolution';
 import { VisitMode } from './screens/VisitMode';
@@ -202,6 +203,7 @@ function renderRoute(r: Route) {
     case 'importList': return <ImportList />;
     case 'importLabs': return <ImportLabs admissionId={r.id} integration={r.integration} />;
     case 'importImaging': return <ImportImaging admissionId={r.id} />;
+    case 'importPrescription': return <ImportPrescription admissionId={r.id} />;
     case 'importRecord': return <ImportRecord admissionId={r.id} />;
     case 'evolution': return <EvolutionEditor admissionId={r.id} evoId={r.evoId} />;
     case 'visit': return <VisitMode />;

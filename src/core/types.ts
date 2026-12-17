@@ -266,7 +266,7 @@ export interface ImagingReport {
 export interface SourceDocument {
   id: string;
   admissionId?: string;
-  kind: 'lab' | 'imagem' | 'prontuario' | 'lista';
+  kind: 'lab' | 'imagem' | 'prontuario' | 'lista' | 'prescricao';
   origin: 'texto' | 'pdf' | 'imagem' | 'integracao';
   fileName?: string;
   text: string;
@@ -306,4 +306,34 @@ export interface Settings {
   labIntegration: LabIntegrationSettings;
   collapsedSectors: string[];
   visitSession?: { date: ISODate; startedAt: ISODateTime; currentAdmissionId?: string; paused?: boolean };
+}
+
+// ---------- Prescrição (importada do sistema do hospital; o Ronda não prescreve) ----------
+/** horario: doses em horários fixos · sn: se necessário/condicional · continuo: infusão contínua · cuidado: dieta, cuidados, controles */
+export type PrescriptionKind = 'horario' | 'sn' | 'continuo' | 'cuidado';
+export type PrescriptionCategory = 'medicamento' | 'dieta' | 'hidratacao' | 'cuidado';
+
+export interface PrescriptionItem {
+  id: string;
+  /** Texto do item como está na prescrição (maiúsculas). */
+  text: string;
+  /** Nome usado para comparar com outros dias (ex.: "CEFTRIAXONA"). */
+  name: string;
+  kind: PrescriptionKind;
+  category: PrescriptionCategory;
+  route?: string;
+  frequency?: string;
+  /** Condição do "se necessário" (ex.: "SE DOR OU FEBRE"). */
+  condition?: string;
+  times?: string[];
+}
+
+export interface Prescription {
+  id: string;
+  admissionId: string;
+  /** Data da prescrição (confirmada pelo médico na importação). */
+  date: ISODate;
+  items: PrescriptionItem[];
+  sourceDocId?: string;
+  importedAt: ISODateTime;
 }

@@ -1,0 +1,272 @@
+import { useMemo, useState } from 'react';
+import { useApp, useStore } from '../ctx';
+import { AiNote, AutoText, CopyBtn, Empty, Field, NavBar, Sheet } from '../components/ui';
+import { Icon } from '../components/Icon';
+import { SourcePicker } from '../components/SourcePicker';
+import { comparePrescriptions, formatPrescription, itemName, KIND_LABEL, KIND_ORDER, parsePrescription, type ItemChange, classifyItem } from '../../core/prescription';
+import type { Admission, ISODate, Prescription, PrescriptionItem, PrescriptionKind } from '../../core/types';
+import { fmtBR, uid, upper } from '../../core/util';
+
+const KIND_ICON: Record<PrescriptionKind, string> = { horario: 'clock', sn: 'alert', continuo: 'drop', cuidado: 'list' };
+const CHANGE_TAG: Record<ItemChange, { cls: string; label: string } | undefined> = {
+  novo: { cls: 'blue', label: 'Novo' },
+  alterado: { cls: 'orange', label: 'Alterado' },
+  mantido: undefined,
+};
+
+function previousOf(list: Prescription[], date: ISODate, excludeId?: string): Prescription | undefined {
+  return list.filter((p) => p.date < date && p.id !== excludeId).sort((a, b) => (a.date < b.date ? 1 : -1))[0];
+}
+
+function KindChips({ value, onChange }: { value: PrescriptionKind; onChange: (k: PrescriptionKind) => void }) {
+  return (
+    <div className="chips" style={{ flexWrap: 'wrap' }}>
+      {KIND_ORDER.map((k) => (
+        <button key={k} type="button" className={`chip ${value === k ? 'on' : ''}`} onClick={() => onChange(k)}>{KIND_LABEL[k]}</button>
+      ))}
+    </div>
+  );
+}
+
+function ItemRow({ it, change, onClick }: { it: PrescriptionItem; change?: ItemChange; onClick?: () => void }) {
+  const tag = change ? CHANGE_TAG[change] : undefined;
+  return (
+    <button className="row" style={{ alignItems: 'flex-start', textAlign: 'left' }} onClick={onClick}>
+      <div className="grow" style={{ minWidth: 0 }}>
+        <div className="small" style={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{it.text}</div>
+        <div className="flex wrap" style={{ gap: 4, marginTop: 4 }}>
+          {tag && <span className={`tag ${tag.cls}`}>{tag.label}</span>}
+          {it.kind === 'sn' && it.condition && <span className="tag orange">{it.condition}</span>}
+          {it.times?.map((t) => <span key={t} className="tag">{t}</span>)}
+        </div>
+      </div>
+    </button>
+  );
+}
+
+// ---------------- Aba Prescrição ----------------
+export function PrescriptionTab({ a }: { a: Admission }) {
+  const store = useStore();
+  const { push, visitDate, ask, toast } = useApp();
+  const list = store.prescriptionsOf(a.id);
+  const defaultSel = (list.find((p) => p.date <= visitDate) ?? list[0])?.id;
+  const [selId, setSelId] = useState<string | undefined>(defaultSel);
+  const [editing, setEditing] = useState<PrescriptionItem | null>(null);
+  const [showDoc, setShowDoc] = useState(false);
+  const sel = list.find((p) => p.id === selId) ?? list.find((p) => p.id === defaultSel);
+  const prev = sel ? previousOf(list, sel.date, sel.id) : undefined;
+  const cmp = useMemo(() => (sel ? comparePrescriptions(sel.items, prev) : undefined), [sel, prev]);
+  const doc = sel?.sourceDocId ? store.docs.get(sel.sourceDocId) : undefined;
+
+  const countChanges = (p: Prescription) => {
+    const pv = previousOf(list, p.date, p.id);
+    if (!pv) return undefined;
+    const c = comparePrescriptions(p.items, pv);
+    const n = [...c.changes.values()];
+    return { novo: n.filter((x) => x === 'novo').length, alterado: n.filter((x) => x === 'alterado').length, suspenso: c.suspended.length };
+  };
+
+  return (
+    <div>
+      <button className="btn primary block" onClick={() => push({ r: 'importPrescription', id: a.id })} style={{ marginBottom: 10 }}>
+        <Icon name="upload" size={18} /> Enviar prescrição (PDF, foto ou texto)
+      </button>
+      {!sel ? (
+        <div className="card"><Empty>Nenhuma prescrição enviada. Envie o PDF da prescrição do dia: cada item é organizado em horário ou se necessário, e o histórico é montado dia a dia.</Empty></div>
+      ) : (
+        <>
+          <div className="card">
+            <div className="flex between">
+              <h3 style={{ margin: 0 }}><Icon name="pill" size={15} /> Prescrição de {fmtBR(sel.date)}</h3>
+              <CopyBtn text={() => formatPrescription(sel)} />
+            </div>
+            <div className="tiny muted" style={{ marginTop: 4 }}>
+              {sel.items.length} itens
+              {prev && cmp && <> · comparada com {fmtBR(prev.date)}: {[...cmp.changes.values()].filter((x) => x === 'novo').length} novo(s), {[...cmp.changes.values()].filter((x) => x === 'alterado').length} alterado(s), {cmp.suspended.length} suspenso(s)</>}
+              {sel.date < visitDate && <span style={{ color: 'var(--orange)' }}> · não é a prescrição de hoje</span>}
+            </div>
+          </div>
+          {KIND_ORDER.map((k) => {
+            const its = sel.items.filter((i) => i.kind === k);
+            if (!its.length) return null;
+            return (
+              <div key={k}>
+                <div className="section-title"><Icon name={KIND_ICON[k]} size={13} /> {KIND_LABEL[k]} ({its.length})</div>
+                <div className="list">
+                  {its.map((it) => <ItemRow key={it.id} it={it} change={cmp?.changes.get(it.id)} onClick={() => setEditing(it)} />)}
+                </div>
+              </div>
+            );
+          })}
+          {cmp && cmp.suspended.length > 0 && (
+            <>
+              <div className="section-title" style={{ color: 'var(--red)' }}>Suspensos em relação a {fmtBR(prev!.date)} ({cmp.suspended.length})</div>
+              <div className="list">
+                {cmp.suspended.map((it) => <div key={it.id} className="row small" style={{ textDecoration: 'line-through', color: 'var(--text-2)', overflowWrap: 'anywhere' }}>{it.text}</div>)}
+              </div>
+            </>
+          )}
+          <AiNote>Itens organizados pelo Ronda AI a partir do documento enviado. Confira com a prescrição original; toque em um item para corrigir. O Ronda não prescreve nem altera prescrições.</AiNote>
+          <div className="flex wrap" style={{ gap: 6 }}>
+            {doc && <button className="btn sm" onClick={() => setShowDoc(!showDoc)}><Icon name="doc" size={15} /> {showDoc ? 'Ocultar' : 'Ver'} documento original</button>}
+            <button className="btn sm danger" onClick={async () => {
+              const ok = await ask(`Excluir prescrição de ${fmtBR(sel.date)}?`, [{ label: 'Excluir', value: true, danger: true }]);
+              if (ok) { store.deletePrescription(sel.id); setSelId(undefined); toast('Prescrição excluída'); }
+            }}><Icon name="trash" size={15} /> Excluir</button>
+          </div>
+          {showDoc && doc && <div className="card pre small" style={{ marginTop: 8 }}>{doc.text}</div>}
+        </>
+      )}
+
+      {list.length > 0 && (
+        <>
+          <div className="section-title">Histórico de prescrições ({list.length})</div>
+          <div className="list">
+            {list.map((p) => {
+              const c = countChanges(p);
+              return (
+                <button key={p.id} className="row" onClick={() => { setSelId(p.id); setShowDoc(false); }}>
+                  <div className="grow">
+                    <b>{fmtBR(p.date)}</b>{p.id === sel?.id && <span className="tag blue" style={{ marginLeft: 6 }}>Aberta</span>}
+                    <div className="tiny muted">
+                      {p.items.filter((i) => i.kind === 'horario').length} horário · {p.items.filter((i) => i.kind === 'sn').length} se necessário · {p.items.length} itens
+                      {c && ` · +${c.novo} novo(s), ${c.alterado} alterado(s), −${c.suspenso} suspenso(s)`}
+                    </div>
+                  </div>
+                  <Icon name="chevR" size={16} className="chev" />
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
+      {editing && sel && (
+        <ItemEditor
+          item={editing}
+          onClose={() => setEditing(null)}
+          onSave={(it) => { store.updatePrescription(sel.id, { items: sel.items.map((x) => (x.id === it.id ? it : x)) }); setEditing(null); }}
+          onDelete={() => { store.updatePrescription(sel.id, { items: sel.items.filter((x) => x.id !== editing.id) }); setEditing(null); }}
+        />
+      )}
+    </div>
+  );
+}
+
+function ItemEditor({ item, onClose, onSave, onDelete }: { item: PrescriptionItem; onClose: () => void; onSave: (it: PrescriptionItem) => void; onDelete: () => void }) {
+  const [text, setText] = useState(item.text);
+  const [kind, setKind] = useState(item.kind);
+  const save = () => {
+    const t = upper(text.trim());
+    if (!t) return onDelete();
+    const c = t === item.text ? {} : classifyItem(t);
+    onSave({ ...item, ...c, text: t, name: item.category === 'dieta' ? 'DIETA' : itemName(t), kind });
+  };
+  return (
+    <Sheet title="Item da prescrição" onClose={onClose} right={<button className="navbtn bold" onClick={save}>Salvar</button>}>
+      <Field label="Tipo"><KindChips value={kind} onChange={setKind} /></Field>
+      <Field label="Texto do item"><AutoText value={text} onChange={setText} upper minRows={3} dictation={false} /></Field>
+      <button className="btn danger block" onClick={onDelete}><Icon name="trash" size={16} /> Remover item</button>
+    </Sheet>
+  );
+}
+
+// ---------------- Importação ----------------
+interface Draft { date: string; items: (PrescriptionItem & { include: boolean })[]; skipped: string[]; text: string; origin: 'texto' | 'pdf' | 'imagem'; fileName?: string }
+
+export function ImportPrescription({ admissionId }: { admissionId: string }) {
+  const store = useStore();
+  const { pop, toast, ask } = useApp();
+  const [d, setD] = useState<Draft | null>(null);
+  const [showSkipped, setShowSkipped] = useState(false);
+  const a = store.admissions.get(admissionId);
+  if (!a) return null;
+  const list = store.prescriptionsOf(admissionId);
+
+  if (!d) {
+    return (
+      <div className="screen with-nav">
+        <NavBar title="Enviar prescrição" />
+        <div className="card tight"><b>{store.patientOf(a).name}</b></div>
+        <SourcePicker
+          onText={(text, origin, fileName) => { const r = parsePrescription(text); setD({ date: r.date ?? '', items: r.items.map((i) => ({ ...i, include: true })), skipped: r.skipped, text, origin, fileName }); }}
+          hint="PDF da prescrição exportada do sistema, foto/print ou texto copiado. A leitura é feita no aparelho. Cada item é classificado como horário, se necessário, contínuo ou dieta/cuidados."
+        />
+      </div>
+    );
+  }
+
+  const prev = d.date ? previousOf(list, d.date) : list[0];
+  const cmp = comparePrescriptions(d.items.filter((i) => i.include), prev);
+  const setItem = (id: string, patch: Partial<PrescriptionItem & { include: boolean }>) => setD({ ...d, items: d.items.map((i) => (i.id === id ? { ...i, ...patch } : i)) });
+
+  const save = async () => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) { toast('Informe a data da prescrição'); return; }
+    const items = d.items.filter((i) => i.include && i.text.trim()).map(({ include: _include, ...rest }) => ({ ...rest, text: upper(rest.text.trim()) }));
+    if (!items.length) { toast('Nenhum item selecionado'); return; }
+    const same = list.find((p) => p.date === d.date);
+    if (same) {
+      const choice = await ask(`Já existe prescrição de ${fmtBR(d.date)}`, [{ label: 'Substituir a anterior', value: 'replace' as const, danger: true }, { label: 'Manter as duas', value: 'both' as const }], 'Ex.: prescrição complementar ou corrigida no mesmo dia.');
+      if (!choice) return;
+      if (choice === 'replace') store.deletePrescription(same.id);
+    }
+    const doc = store.addDoc({ admissionId, kind: 'prescricao', origin: d.origin, text: d.text, fileName: d.fileName });
+    store.addPrescription({ admissionId, date: d.date, items, sourceDocId: doc.id });
+    toast(`Prescrição de ${fmtBR(d.date)} salva (${items.length} itens)`);
+    pop();
+  };
+
+  return (
+    <div className="screen with-nav">
+      <NavBar title="Conferir prescrição" back="Voltar" onBack={() => setD(null)} right={<button className="navbtn bold" onClick={() => void save()}>Salvar</button>} />
+      <AiNote>Ronda AI separou {d.items.length} item(ns). Confira texto e tipo de cada item com a prescrição original antes de salvar.</AiNote>
+      <Field label="Data da prescrição" hint={d.date ? undefined : 'Data não encontrada no documento: informe.'}>
+        <input type="date" className="input" value={d.date} onChange={(e) => setD({ ...d, date: e.target.value })} />
+      </Field>
+      {prev && <div className="tiny muted" style={{ marginBottom: 6 }}>Comparando com a prescrição de {fmtBR(prev.date)}: {[...cmp.changes.values()].filter((x) => x === 'novo').length} novo(s), {[...cmp.changes.values()].filter((x) => x === 'alterado').length} alterado(s), {cmp.suspended.length} suspenso(s).</div>}
+      {d.items.map((it) => {
+        const ch = cmp.changes.get(it.id);
+        const tag = ch ? CHANGE_TAG[ch] : undefined;
+        return (
+          <div key={it.id} className="card" style={{ opacity: it.include ? 1 : 0.5 }}>
+            <div className="flex" style={{ alignItems: 'flex-start', gap: 8 }}>
+              <input type="checkbox" checked={it.include} onChange={(e) => setItem(it.id, { include: e.target.checked })} style={{ marginTop: 10 }} aria-label="Incluir item" />
+              <div className="grow" style={{ minWidth: 0 }}>
+                <AutoText value={it.text} onChange={(v) => setItem(it.id, { text: v })} upper minRows={1} dictation={false} />
+                <div style={{ marginTop: 6 }}><KindChips value={it.kind} onChange={(k) => setItem(it.id, { kind: k })} /></div>
+                <div className="flex wrap" style={{ gap: 4, marginTop: 6 }}>
+                  {tag && <span className={`tag ${tag.cls}`}>{tag.label}</span>}
+                  {it.kind === 'sn' && it.condition && <span className="tag orange">{it.condition}</span>}
+                  {it.times?.map((t) => <span key={t} className="tag">{t}</span>)}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })}
+      <button className="btn block" onClick={() => setD({ ...d, items: [...d.items, { id: uid('rx_'), text: '', name: '', kind: 'horario', category: 'medicamento', include: true }] })}><Icon name="plus" size={16} /> Adicionar item</button>
+      {cmp.suspended.length > 0 && (
+        <div className="card small" style={{ marginTop: 10 }}>
+          <b style={{ color: 'var(--red)' }}>Suspensos em relação a {fmtBR(prev!.date)}:</b>
+          {cmp.suspended.map((s) => <div key={s.id} style={{ textDecoration: 'line-through', color: 'var(--text-2)' }}>{s.text}</div>)}
+        </div>
+      )}
+      {d.skipped.length > 0 && (
+        <>
+          <button className="btn sm" style={{ marginTop: 10 }} onClick={() => setShowSkipped(!showSkipped)}>{showSkipped ? 'Ocultar' : 'Ver'} linhas ignoradas ({d.skipped.length})</button>
+          {showSkipped && (
+            <div className="list" style={{ marginTop: 6 }}>
+              {d.skipped.map((l, i) => (
+                <div key={i} className="row small">
+                  <span className="grow" style={{ overflowWrap: 'anywhere' }}>{l}</span>
+                  <button className="btn sm" onClick={() => { const t = upper(l); setD({ ...d, skipped: d.skipped.filter((_, j) => j !== i), items: [...d.items, { id: uid('rx_'), text: t, name: itemName(t), ...classifyItem(t), include: true }] }); }}>Incluir</button>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+      <div className="spacer" />
+      <button className="btn primary block" onClick={() => void save()}><Icon name="check" size={18} /> Salvar prescrição de {d.date ? fmtBR(d.date) : '—'}</button>
+    </div>
+  );
+}

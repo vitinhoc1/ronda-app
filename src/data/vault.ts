@@ -4,7 +4,7 @@
 import { deriveKeyFromPin, importDataKey, keyFromSecret, newDataKey, open, openJSON, PBKDF2_ITERATIONS, randomBytes, b64, unb64, seal, sealJSON, type Sealed } from './crypto';
 
 export type Env = 'demo' | 'prod';
-export type Kind = 'patient' | 'admission' | 'lab' | 'imaging' | 'doc' | 'audit' | 'settings';
+export type Kind = 'patient' | 'admission' | 'lab' | 'imaging' | 'prescription' | 'doc' | 'audit' | 'settings';
 
 interface Row extends Sealed { id: string; kind: Kind }
 

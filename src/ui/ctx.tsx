@@ -12,6 +12,7 @@ export type Route =
   | { r: 'importList' }
   | { r: 'importLabs'; id?: string; integration?: boolean }
   | { r: 'importImaging'; id: string }
+  | { r: 'importPrescription'; id: string }
   | { r: 'importRecord'; id?: string }
   | { r: 'evolution'; id: string; evoId?: string }
   | { r: 'visit' }
@@ -28,7 +29,7 @@ export type Route =
   | { r: 'security' }
   | { r: 'textSettings' };
 
-export type PatientTab = 'geral' | 'prontuario' | 'evolucao' | 'labs' | 'imagem' | 'cirurgia' | 'historico' | 'pendencias';
+export type PatientTab = 'geral' | 'prontuario' | 'evolucao' | 'labs' | 'imagem' | 'prescricao' | 'cirurgia' | 'historico' | 'pendencias';
 
 export interface ToastMsg { id: number; text: string; undo?: () => void }
 

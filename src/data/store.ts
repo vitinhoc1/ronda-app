@@ -2,6 +2,7 @@
 // incremental. Todas as operações clínicas passam por aqui e são auditadas.
 
 import type {
+  Prescription,
   Admission, AdmissionStatus, AuditEntry, ImagingReport, ISODate, LabResult, Patient, Settings, SourceDocument, Task,
 } from '../core/types';
 import { DEFAULT_SECTORS, identifyBed, sortAdmissions } from '../core/beds';
@@ -48,6 +49,7 @@ export class Store {
   admissions = new Map<string, Admission>();
   labs = new Map<string, LabResult>();
   imaging = new Map<string, ImagingReport>();
+  prescriptions = new Map<string, Prescription>();
   docs = new Map<string, SourceDocument>();
   audit: AuditEntry[] = [];
   settings: Settings = structuredClone(DEFAULT_SETTINGS);
@@ -81,6 +83,7 @@ export class Store {
         case 'admission': this.admissions.set(r.id, r.value as Admission); break;
         case 'lab': this.labs.set(r.id, r.value as LabResult); break;
         case 'imaging': this.imaging.set(r.id, r.value as ImagingReport); break;
+        case 'prescription': this.prescriptions.set(r.id, r.value as Prescription); break;
         case 'doc': this.docs.set(r.id, r.value as SourceDocument); break;
         case 'audit': this.audit.push(r.value as AuditEntry); break;
         case 'settings': this.settings = { ...structuredClone(DEFAULT_SETTINGS), ...(r.value as Settings) }; break;
@@ -140,6 +143,7 @@ export class Store {
       case 'admission': return this.admissions.get(id);
       case 'lab': return this.labs.get(id);
       case 'imaging': return this.imaging.get(id);
+      case 'prescription': return this.prescriptions.get(id);
       case 'doc': return this.docs.get(id);
       case 'audit': return this.audit.find((a) => a.id === id);
       case 'settings': return this.settings;
@@ -163,6 +167,10 @@ export class Store {
   }
   labsOf(admissionId: string): LabResult[] {
     return [...this.labs.values()].filter((l) => l.admissionId === admissionId);
+  }
+  /** Prescrições da internação, da mais recente para a mais antiga. */
+  prescriptionsOf(admissionId: string): Prescription[] {
+    return [...this.prescriptions.values()].filter((p) => p.admissionId === admissionId).sort((a, b) => (a.date === b.date ? (a.importedAt < b.importedAt ? 1 : -1) : a.date < b.date ? 1 : -1));
   }
   imagingOf(admissionId: string): ImagingReport[] {
     return [...this.imaging.values()].filter((l) => l.admissionId === admissionId).sort((a, b) => ((a.date ?? '') < (b.date ?? '') ? 1 : -1));
@@ -248,6 +256,7 @@ export class Store {
     if (!a) return;
     for (const l of this.labsOf(id)) { this.labs.delete(l.id); this.markDeleted(l.id); }
     for (const i of this.imagingOf(id)) { this.imaging.delete(i.id); this.markDeleted(i.id); }
+    for (const p of this.prescriptionsOf(id)) { this.prescriptions.delete(p.id); this.markDeleted(p.id); }
     for (const d of this.docsOf(id)) { this.docs.delete(d.id); this.markDeleted(d.id); }
     this.admissions.delete(id);
     this.markDeleted(id);
@@ -359,6 +368,29 @@ export class Store {
     if (!r) return;
     this.imaging.set(id, { ...r, ...patch });
     this.mark(id, 'imaging');
+    this.emit();
+  }
+  addPrescription(p: Omit<Prescription, 'id' | 'importedAt'>): Prescription {
+    const full: Prescription = { ...p, id: uid('rx_'), importedAt: new Date().toISOString() };
+    this.prescriptions.set(full.id, full);
+    this.mark(full.id, 'prescription');
+    this.log('Prescrição importada', `${p.date} · ${p.items.length} itens`, p.admissionId);
+    this.emit();
+    return full;
+  }
+  updatePrescription(id: string, patch: Partial<Prescription>) {
+    const p = this.prescriptions.get(id);
+    if (!p) return;
+    this.prescriptions.set(id, { ...p, ...patch });
+    this.mark(id, 'prescription');
+    this.emit();
+  }
+  deletePrescription(id: string) {
+    const p = this.prescriptions.get(id);
+    if (!p) return;
+    this.prescriptions.delete(id);
+    this.markDeleted(id);
+    this.log('Prescrição excluída', p.date, p.admissionId);
     this.emit();
   }
   deleteImaging(id: string) {

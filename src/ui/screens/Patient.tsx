@@ -1,3 +1,4 @@
+import { PrescriptionTab } from './Prescription';
 import { useState } from 'react';
 import type { Admission, AdmissionStatus } from '../../core/types';
 import { OUTCOME_LABEL } from '../../core/types';
@@ -84,6 +85,7 @@ export function PatientScreen({ id, initialTab }: { id: string; initialTab?: Pat
           { value: 'evolucao', label: 'Evolução' },
           { value: 'labs', label: 'Exames', badge: store.inbox.filter((i) => i.admissionId === id).reduce((n, i) => n + i.results.length, 0) },
           { value: 'imagem', label: 'Imagem' },
+          { value: 'prescricao', label: 'Prescrição' },
           { value: 'cirurgia', label: 'Cirúrgico' },
           { value: 'historico', label: 'Histórico' },
           { value: 'pendencias', label: 'Pendências', badge: taskCounts(a.tasks).pending + taskCounts(a.tasks).requested },
@@ -94,6 +96,7 @@ export function PatientScreen({ id, initialTab }: { id: string; initialTab?: Pat
       {tab === 'evolucao' && <EvolutionTab a={a} />}
       {tab === 'labs' && <LabsTab a={a} />}
       {tab === 'imagem' && <ImagingTab a={a} />}
+      {tab === 'prescricao' && <PrescriptionTab a={a} />}
       {tab === 'cirurgia' && <SurgeryTab a={a} />}
       {tab === 'historico' && <PatientHistoryTab a={a} />}
       {tab === 'pendencias' && <TaskList admissionId={a.id} showDone />}

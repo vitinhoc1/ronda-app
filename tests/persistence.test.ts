@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { parsePrescription } from '../src/core/prescription';
 import { describe, expect, it } from 'vitest';
 import { Vault, WrongPinError } from '../src/data/vault';
 import { Store } from '../src/data/store';
@@ -27,6 +28,29 @@ describe('cofre cifrado e persistência', () => {
     expect(s2.patientOf(act[0]).name).toBe('Paciente Sigiloso Ficticio');
     expect(act[0].tasks[0].text).toBe('Solicitar hemograma e PCR');
     expect(s2.audit.some((e) => e.action === 'Paciente cadastrado')).toBe(true);
+    v2.close();
+    await Vault.wipe('demo');
+  });
+
+  it('prescrições: gravadas cifradas, histórico por dia e exclusão junto com a internação', async () => {
+    const v = await Vault.create('demo', '482913', ITER);
+    const s = new Store(v);
+    const a = s.createPatientAdmission({ name: 'Paciente Rx Ficticio', age: 40, sex: 'M' }, { bedKey: 'E1|1310' });
+    const r1 = parsePrescription('Data: 16/12/2026\n1 - CEFTRIAXONA 1 G EV DE 12/12 H\n2 - DIPIRONA 1 G EV SE DOR');
+    const r2 = parsePrescription('Data: 17/12/2026\n1 - CEFTRIAXONA 1 G EV DE 12/12 H\n2 - METRONIDAZOL 500 MG EV DE 8/8 H');
+    s.addPrescription({ admissionId: a.id, date: r1.date!, items: r1.items });
+    s.addPrescription({ admissionId: a.id, date: r2.date!, items: r2.items });
+    await s.flush();
+    expect(JSON.stringify(await v.rawRows())).not.toContain('CEFTRIAXONA');
+    v.close();
+    const v2 = await Vault.unlockWithPin('demo', '482913');
+    const s2 = new Store(v2);
+    await s2.load();
+    const list = s2.prescriptionsOf(a.id);
+    expect(list.map((p) => p.date)).toEqual(['2026-12-17', '2026-12-16']);
+    expect(list[1].items.find((i) => i.name === 'DIPIRONA')?.kind).toBe('sn');
+    s2.purgeAdmission(a.id);
+    expect(s2.prescriptionsOf(a.id)).toHaveLength(0);
     v2.close();
     await Vault.wipe('demo');
   });
