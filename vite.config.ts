@@ -39,7 +39,7 @@ function pwa(): Plugin {
 export default defineConfig({
   base: './',
   plugins: [react(), pwa()],
-  define: { __APP_VERSION__: JSON.stringify(pkg.version) },
+  define: { __APP_VERSION__: JSON.stringify(`${pkg.version} · ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC`) },
   build: { target: ['es2020', 'safari15', 'chrome100'], chunkSizeWarningLimit: 1500 },
   test: { environment: 'node', include: ['tests/**/*.test.ts'] },
 } as never);

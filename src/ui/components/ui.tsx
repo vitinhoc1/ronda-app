@@ -41,6 +41,8 @@ export function Sheet({ title, onClose, children, right, full, left }: { title?:
           <div style={{ minWidth: 80, display: 'flex', justifyContent: 'flex-end' }}>{right}</div>
         </div>
         <div className="sheet-body">{children}</div>
+        {/* Ação principal repetida no rodapé: sempre visível e ao alcance do polegar */}
+        {right && <div className="sheet-foot">{right}</div>}
       </div>
     </div>,
     document.body,
