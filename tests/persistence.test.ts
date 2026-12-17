@@ -55,6 +55,25 @@ describe('cofre cifrado e persistência', () => {
     await Vault.wipe('demo');
   });
 
+  it('descrição cirúrgica do procedimento é gravada cifrada e recarregada', async () => {
+    const v = await Vault.create('demo', '482913', ITER);
+    const s = new Store(v);
+    const a = s.createPatientAdmission({ name: 'Paciente Cx Ficticio', age: 60, sex: 'F' }, { bedKey: 'E1|1310' });
+    s.updateAdmission(a.id, (adm) => {
+      adm.procedures.push({ id: 'pr_1', name: 'LAPAROTOMIA EXPLORADORA', date: '2026-12-15', status: 'realizado', showInEvolution: true, history: [],
+        surgicalDescription: 'INCISAO MEDIANA SUPRAUMBILICAL. ENTEROTOMIA FICTICIA.', surgicalDescriptionAt: '2026-12-15T14:00:00.000Z' });
+    }, 'Procedimento cadastrado');
+    await s.flush();
+    expect(JSON.stringify(await v.rawRows())).not.toContain('ENTEROTOMIA');
+    v.close();
+    const v2 = await Vault.unlockWithPin('demo', '482913');
+    const s2 = new Store(v2);
+    await s2.load();
+    expect(s2.activeAdmissions()[0].procedures[0].surgicalDescription).toContain('ENTEROTOMIA FICTICIA');
+    v2.close();
+    await Vault.wipe('demo');
+  });
+
   it('mudança de leito preserva histórico e não duplica paciente', async () => {
     const v = await Vault.create('demo', '482913', ITER);
     const s = new Store(v);

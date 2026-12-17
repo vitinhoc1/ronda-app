@@ -279,6 +279,7 @@ button.row:active, .row.tappable:active { background: var(--fill); }
 .sheet-head { flex-shrink: 0; }
 .sheet-head .title { flex: 1; text-align: center; font-weight: 700; }
 .sheet-body { overflow-y: auto; padding: 12px 14px 20px; flex: 1; min-height: 0; overscroll-behavior: contain; }
+.sheet-body .seg { top: -12px; background: linear-gradient(var(--fill), var(--fill)), var(--bg); }
 .grabber { width: 36px; height: 5px; border-radius: 3px; background: var(--fill-2); margin: 6px auto 0; }
 .actionsheet .row { justify-content: center; font-size: 17px; color: var(--accent); }
 @keyframes up { from { transform: translateY(40px); opacity: 0.4; } to { transform: none; opacity: 1; } }

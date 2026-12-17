@@ -2,16 +2,21 @@
 // sinais vitais/exame físico, condutas e seções do prontuário).
 import { useState } from 'react';
 import type { Admission, Antibiotic, ClinicalInfo, Device, PhysicalExam, Procedure, ProcedureStatus, VitalSigns } from '../../core/types';
-import { AutoText, Field, Sheet, Toggle } from '../components/ui';
+import { AutoText, CopyBtn, Field, Segmented, Sheet, Toggle } from '../components/ui';
+import { SourcePicker } from '../components/SourcePicker';
+import type { Origin } from '../../services/extract';
 import { useApp, useStore } from '../ctx';
-import { fmtBR, fmtDateTime, poDay, poLabel, uid } from '../../core/util';
+import { fmtBR, fmtDateTime, poDay, poLabel, uid, upper } from '../../core/util';
 import { suggestTasksFromConduct } from '../../core/tasks';
 import { parseVitals } from '../../core/prontuario';
 import { Icon } from '../components/Icon';
 
-export function ProcedureEditor({ a, proc, onClose }: { a: Admission; proc?: Procedure; onClose: () => void }) {
+export function ProcedureEditor({ a, proc, onClose, initialTab = 'dados' }: { a: Admission; proc?: Procedure; onClose: () => void; initialTab?: 'dados' | 'descricao' }) {
   const store = useStore();
   const { visitDate, toast } = useApp();
+  const [tab, setTab] = useState<'dados' | 'descricao'>(initialTab);
+  const [importing, setImporting] = useState(false);
+  const [pendingDoc, setPendingDoc] = useState<{ text: string; origin: Origin; fileName?: string } | null>(null);
   const [p, setP] = useState<Procedure>(proc ?? { id: uid('pr_'), name: '', status: 'realizado', showInEvolution: true, history: [], date: visitDate });
   const set = (k: keyof Procedure, v: unknown) => setP({ ...p, [k]: v });
   const save = () => {
@@ -20,7 +25,13 @@ export function ProcedureEditor({ a, proc, onClose }: { a: Admission; proc?: Pro
     store.updateAdmission(a.id, (adm) => {
       const now = new Date().toISOString();
       const summary = proc ? diffSummary(proc, p) : 'Cadastrado';
-      const next = { ...p, history: [...p.history, { at: now, summary }] };
+      let cur = p;
+      if ((proc?.surgicalDescription ?? '') !== (p.surgicalDescription ?? '')) cur = { ...cur, surgicalDescriptionAt: now };
+      if (pendingDoc && cur.surgicalDescription?.trim()) {
+        const doc = store.addDoc({ admissionId: a.id, kind: 'descricao_cirurgica', origin: pendingDoc.origin, text: pendingDoc.text, fileName: pendingDoc.fileName });
+        cur = { ...cur, surgicalDescriptionDocId: doc.id };
+      }
+      const next = { ...cur, history: [...cur.history, { at: now, summary }] };
       const i = adm.procedures.findIndex((x) => x.id === p.id);
       if (i >= 0) adm.procedures[i] = next; else adm.procedures.push(next);
       if (p.status === 'realizado' && p.date && !adm.events.some((e) => e.label.startsWith(p.name.slice(0, 10)) && e.date === p.date)) {
@@ -33,6 +44,38 @@ export function ProcedureEditor({ a, proc, onClose }: { a: Admission; proc?: Pro
   const po = p.status === 'realizado' ? poDay(p.date, visitDate) : undefined;
   return (
     <Sheet title={proc ? 'Editar procedimento' : 'Novo procedimento'} onClose={onClose} full right={<button className="navbtn bold" onClick={save}>Salvar</button>}>
+      <Segmented value={tab} onChange={setTab} options={[{ value: 'dados', label: 'Dados' }, { value: 'descricao', label: p.surgicalDescription?.trim() ? 'Descrição cirúrgica ✓' : 'Descrição cirúrgica' }]} />
+      {tab === 'descricao' ? (
+        <div>
+          <div className="small muted" style={{ marginBottom: 8 }}>{upper(p.name) || 'Procedimento'}{p.date ? ` · ${fmtBR(p.date)}` : ''}{p.time ? ` ${p.time}` : ''}{p.team ? ` · ${p.team}` : ''}</div>
+          {importing ? (
+            <div>
+              <SourcePicker hint="Foto, PDF ou texto da descrição cirúrgica. Leitura local, no próprio aparelho." onText={(text, origin, fileName) => {
+                const clean = text.replace(/\r/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+                const prev = p.surgicalDescription?.trim();
+                set('surgicalDescription', prev ? `${prev}\n\n${clean}` : clean);
+                setPendingDoc({ text, origin, fileName });
+                setImporting(false);
+                toast(prev ? 'Texto importado adicionado ao final – revise' : 'Texto importado – revise antes de salvar');
+              }} />
+              <button className="btn block" style={{ marginTop: 8 }} onClick={() => setImporting(false)}>Cancelar importação</button>
+            </div>
+          ) : (
+            <>
+              <div className="flex wrap" style={{ gap: 6, marginBottom: 8 }}>
+                <button className="btn sm" onClick={() => setImporting(true)}><Icon name="doc" size={14} /> Importar PDF / foto / texto</button>
+                {p.surgicalDescription?.trim() && <CopyBtn text={() => `DESCRIÇÃO CIRÚRGICA – ${upper(p.name)}${p.date ? ` (${fmtBR(p.date)})` : ''}\n${p.surgicalDescription ?? ''}`} />}
+              </div>
+              <AutoText label="Descrição cirúrgica" value={p.surgicalDescription ?? ''} onChange={(v) => set('surgicalDescription', v)} minRows={14} placeholder={'Ex.: Paciente em DDH, sob anestesia geral. Antissepsia e assepsia. Laparotomia mediana... Achados: ... Procedimento: ... Hemostasia, contagem de compressas conferida, fechamento por planos.'} />
+              <div className="tiny faint" style={{ marginTop: 6 }}>
+                {p.surgicalDescriptionAt ? `Última alteração: ${fmtDateTime(p.surgicalDescriptionAt)}. ` : ''}
+                Registre apenas o que consta na descrição oficial. Texto importado não é interpretado nem resumido e não entra automaticamente na evolução.
+              </div>
+              {pendingDoc && <div className="tiny faint">Documento de origem ({pendingDoc.fileName ?? pendingDoc.origin}) será guardado ao salvar.</div>}
+            </>
+          )}
+        </div>
+      ) : (<>
       <Field label="Procedimento"><input className="input upper" value={p.name} onChange={(e) => set('name', e.target.value)} placeholder="Ex.: Colecistectomia videolaparoscópica" autoFocus /></Field>
       <Field label="Situação">
         <div className="flex wrap">
@@ -63,14 +106,17 @@ export function ProcedureEditor({ a, proc, onClose }: { a: Admission; proc?: Pro
           <Icon name="trash" size={18} /> Excluir procedimento
         </button>
       )}
+      </>)}
     </Sheet>
   );
 }
 
+const LABELS: Record<string, string> = { team: 'equipe', time: 'horário', description: 'descrição resumida', surgicalDescription: 'descrição cirúrgica', findings: 'achados', complications: 'intercorrências', notes: 'observações', devices: 'dispositivos' };
+
 function diffSummary(a: Procedure, b: Procedure): string {
   const ch: string[] = [];
-  (['name', 'date', 'time', 'status', 'team', 'description', 'findings', 'complications', 'notes', 'devices'] as const).forEach((k) => {
-    if ((a[k] ?? '') !== (b[k] ?? '')) ch.push(k === 'name' ? 'nome' : k === 'date' ? `data ${fmtBR(a.date)}→${fmtBR(b.date)}` : k === 'status' ? `situação ${a.status}→${b.status}` : k);
+  (['name', 'date', 'time', 'status', 'team', 'description', 'surgicalDescription', 'findings', 'complications', 'notes', 'devices'] as const).forEach((k) => {
+    if ((a[k] ?? '') !== (b[k] ?? '')) ch.push(k === 'name' ? 'nome' : k === 'date' ? `data ${fmtBR(a.date)}→${fmtBR(b.date)}` : k === 'status' ? `situação ${a.status}→${b.status}` : LABELS[k] ?? k);
   });
   return ch.length ? `Alterado: ${ch.join(', ')}` : 'Sem alterações';
 }

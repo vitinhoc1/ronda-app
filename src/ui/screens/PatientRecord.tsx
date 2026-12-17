@@ -80,6 +80,7 @@ export function RecordTab({ a, onSearch }: { a: Admission; onSearch: () => void 
                 <b>{upper(pr.name)}</b> {pr.date && `(${fmtBR(pr.date)})`} {pr.status === 'realizado' ? <span className="tag purple">{poLabel(poDay(pr.date, visitDate))}</span> : <span className="tag">{pr.status}</span>}
                 {pr.findings && <div className="small muted">Achados: {pr.findings}</div>}
                 {pr.complications && <div className="small muted">Intercorrências: {pr.complications}</div>}
+                {pr.surgicalDescription?.trim() && <div className="small" style={{ color: 'var(--accent)' }}>Descrição cirúrgica registrada{pr.surgicalDescriptionAt ? ` (${fmtDateTime(pr.surgicalDescriptionAt)})` : ''}</div>}
               </div>
               <Icon name="chevR" size={16} className="chev" />
             </button>

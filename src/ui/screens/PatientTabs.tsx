@@ -20,6 +20,7 @@ export function EvolutionTab({ a }: { a: Admission }) {
   const store = useStore();
   const { push, visitDate } = useApp();
   const [proc, setProc] = useState<string | null | undefined>(undefined);
+  const [procTab, setProcTab] = useState<'dados' | 'descricao'>('dados');
   const [vitals, setVitals] = useState(false);
   const evos = [...a.evolutions].sort((x, y) => (x.at < y.at ? 1 : -1));
   const procs = [...a.procedures].sort((x, y) => ((x.date ?? '') < (y.date ?? '') ? -1 : 1));
@@ -30,17 +31,22 @@ export function EvolutionTab({ a }: { a: Admission }) {
         <button className="btn" onClick={() => setVitals(true)}><Icon name="pulse" size={18} /> SSVV / exame físico</button>
       </div>
 
-      <div className="section-title"><Icon name="scalpel" size={15} /> Procedimentos cirúrgicos <button className="btn sm" style={{ marginLeft: 'auto' }} onClick={() => setProc(null)}><Icon name="plus" size={14} /> Adicionar</button></div>
+      <div className="section-title"><Icon name="scalpel" size={15} /> Procedimentos cirúrgicos <button className="btn sm" style={{ marginLeft: 'auto' }} onClick={() => { setProcTab('dados'); setProc(null); }}><Icon name="plus" size={14} /> Adicionar</button></div>
       <div className="list">
         {procs.length ? procs.map((p) => {
           const po = p.status === 'realizado' ? poDay(p.date, visitDate) : undefined;
           return (
             <div key={p.id} className="row">
               <Toggle label="Exibir na evolução" checked={p.showInEvolution} onChange={(v) => store.updateAdmission(a.id, (adm) => { adm.procedures = adm.procedures.map((x) => (x.id === p.id ? { ...x, showInEvolution: v } : x)); })} />
-              <button className="grow" style={{ border: 0, background: 'none', textAlign: 'left', padding: 0 }} onClick={() => setProc(p.id)}>
-                <div className="bold">{upper(p.name)}</div>
-                <div className="small muted">{p.date ? fmtBR(p.date) : 'Sem data'}{p.time ? ` ${p.time}` : ''} · {p.status === 'realizado' ? poLabel(po) || 'data futura' : p.status}{p.team ? ` · ${p.team}` : ''}</div>
-              </button>
+              <div className="grow" style={{ minWidth: 0 }}>
+                <button style={{ border: 0, background: 'none', textAlign: 'left', padding: 0, width: '100%', color: 'inherit' }} onClick={() => { setProcTab('dados'); setProc(p.id); }}>
+                  <div className="bold">{upper(p.name)}</div>
+                  <div className="small muted">{p.date ? fmtBR(p.date) : 'Sem data'}{p.time ? ` ${p.time}` : ''} · {p.status === 'realizado' ? poLabel(po) || 'data futura' : p.status}{p.team ? ` · ${p.team}` : ''}</div>
+                </button>
+                <button className="btn sm" style={{ marginTop: 6 }} onClick={() => { setProcTab('descricao'); setProc(p.id); }} aria-label={`Descrição cirúrgica de ${p.name}`}>
+                  <Icon name="doc" size={14} /> {p.surgicalDescription?.trim() ? 'Ver descrição cirúrgica' : 'Adicionar descrição cirúrgica'}
+                </button>
+              </div>
               <Icon name="chevR" size={16} className="chev" />
             </div>
           );
@@ -60,7 +66,7 @@ export function EvolutionTab({ a }: { a: Admission }) {
           </button>
         )) : <div className="row"><Empty>Nenhuma evolução registrada.</Empty></div>}
       </div>
-      {proc !== undefined && <ProcedureEditor a={a} proc={proc ? a.procedures.find((x) => x.id === proc) : undefined} onClose={() => setProc(undefined)} />}
+      {proc !== undefined && <ProcedureEditor a={a} proc={proc ? a.procedures.find((x) => x.id === proc) : undefined} initialTab={proc ? procTab : 'dados'} onClose={() => setProc(undefined)} />}
       {vitals && <VitalsExamEditor a={a} onClose={() => setVitals(false)} />}
     </div>
   );

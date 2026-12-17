@@ -61,6 +61,10 @@ export interface Procedure {
   time?: string; // HH:MM
   team?: string;
   description?: string;
+  /** Descrição cirúrgica completa (digitada ou importada de PDF/foto/texto). */
+  surgicalDescription?: string;
+  surgicalDescriptionAt?: ISODateTime;
+  surgicalDescriptionDocId?: string;
   findings?: string;
   complications?: string;
   notes?: string;
@@ -266,7 +270,7 @@ export interface ImagingReport {
 export interface SourceDocument {
   id: string;
   admissionId?: string;
-  kind: 'lab' | 'imagem' | 'prontuario' | 'lista' | 'prescricao';
+  kind: 'lab' | 'imagem' | 'prontuario' | 'lista' | 'prescricao' | 'descricao_cirurgica';
   origin: 'texto' | 'pdf' | 'imagem' | 'integracao';
   fileName?: string;
   text: string;
