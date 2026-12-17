@@ -3,6 +3,7 @@ import { LockScreen } from './Lock';
 import { Store } from '../data/store';
 import type { Vault } from '../data/vault';
 import { seedDemo } from '../data/demo';
+import { startSync } from '../data/sync';
 import { Ctx, type ActionItem, type AppCtx, type Route, type TabId, type ToastMsg } from './ctx';
 import { Icon } from './components/Icon';
 import { todayISO } from '../core/util';
@@ -24,6 +25,7 @@ import { TasksAll } from './screens/TasksAll';
 import { ExamsScreen } from './screens/Exams';
 import { HistoryScreen, ArchivedAdmission, AuditScreen } from './screens/History';
 import { SettingsScreen, SectorsSettings, LabSettings, SecuritySettings, TextSettings } from './screens/Settings';
+import { SyncSettings } from './screens/SyncSettings';
 import { Sheet } from './components/ui';
 import { useLabPolling } from './useLabPolling';
 
@@ -49,10 +51,16 @@ export function App() {
     setHaptics(s.settings.haptics);
     setVault(v);
     setStore(s);
+    startSync(v, s);
   }, []);
 
   const lock = useCallback(async () => {
-    if (store) { store.log('Sessão bloqueada'); await store.flush(); }
+    if (store) {
+      store.log('Sessão bloqueada');
+      await store.flush();
+      // envia o que faltar (no máximo 5 s) antes de fechar
+      if (store.syncEngine) await Promise.race([store.syncEngine.stop(), new Promise((r) => setTimeout(r, 5000))]);
+    }
     vault?.close();
     setStore(null);
     setVault(null);
@@ -218,6 +226,7 @@ function renderRoute(r: Route) {
     case 'sectors': return <SectorsSettings />;
     case 'labSettings': return <LabSettings />;
     case 'security': return <SecuritySettings />;
+    case 'sync': return <SyncSettings />;
     case 'textSettings': return <TextSettings />;
   }
 }

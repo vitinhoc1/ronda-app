@@ -15,7 +15,18 @@ Depois de aberto uma vez, o app funciona **offline**.
 
 ## Usar no computador
 
-Abra o mesmo endereço no Chrome, Edge ou Safari do computador (o PIN pode ser digitado pelo teclado). Os dados ficam **somente no aparelho onde foram cadastrados**: celular e computador não se sincronizam. Para levar os dados de um para o outro, use **Ajustes → Segurança → Exportar backup cifrado** e **Restaurar backup** no outro aparelho (a restauração substitui os dados do destino).
+Abra o mesmo endereço no Chrome, Edge ou Safari do computador (o PIN pode ser digitado pelo teclado; no Chrome/Edge dá para instalar pelo ícone da barra de endereço).
+
+### Sincronização celular ⇄ computador (nuvem cifrada)
+
+Em **Ajustes → Sincronização** os aparelhos passam a compartilhar os mesmos pacientes por um projeto **Supabase** do próprio usuário:
+
+- **Criptografia de ponta a ponta:** cada registro sai do aparelho cifrado (AES-GCM) com uma chave derivada da *senha de criptografia* (PBKDF2, 600 mil iterações), que nunca é enviada. A nuvem guarda só identificadores aleatórios, números de sequência e conteúdo ilegível. A senha da conta Supabase serve apenas para entrar (não cifra nada). Token da sessão e chave ficam no cofre local, cifrados.
+- **Offline primeiro:** alterações entram numa fila e são enviadas quando houver internet; recebimento a cada 20 s com o app aberto e ao voltar para ele.
+- **Conflitos:** se os dois aparelhos alterarem o mesmo registro, listas com itens identificados (evoluções, pendências, procedimentos…) são somadas e nos demais campos vale a alteração mais recente.
+- **Preparação (uma vez):** criar o projeto (região São Paulo), rodar o SQL mostrado no app (tabela `ronda_records` com RLS por usuário), criar o usuário em *Authentication* e informar *Project URL* + chave *anon/publishable*. O segundo aparelho usa o **código do projeto** exibido no primeiro.
+- Antes de usar com pacientes reais, confirme com a instituição que é permitido guardar dados de pacientes (cifrados) em nuvem (LGPD).
+- Sem a sincronização, os dados continuam só no aparelho; o backup cifrado (Ajustes → Segurança) segue disponível.
 
 ## Desenvolvimento
 

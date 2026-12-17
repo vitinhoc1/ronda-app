@@ -61,6 +61,14 @@ export class Store {
   inbox: { id: string; admissionId: string; results: ParsedLab[]; sourceText: string; fetchedAt: string; demo: boolean; provider: string }[] = [];
   integrationStatus?: { at: string; ok: boolean; message: string };
 
+  /** Sincronização: avisada de cada alteração local (id do registro). */
+  onLocalChange?: (id: string) => void;
+  /** Situação da sincronização, para a interface. */
+  sync?: { status: 'syncing' | 'ok' | 'offline' | 'error'; message?: string; lastAt?: string; pending: number; email: string };
+
+  /** Controle da sincronização em andamento (quando este aparelho está conectado). */
+  syncEngine?: { syncNow(): Promise<void>; stop(): Promise<void> };
+
   private listeners = new Set<Listener>();
   private dirty = new Map<string, Kind>();
   private deleted = new Set<string>();
@@ -71,6 +79,8 @@ export class Store {
   // ---------- assinatura (useSyncExternalStore) ----------
   subscribe = (l: Listener) => { this.listeners.add(l); return () => { this.listeners.delete(l); }; };
   getVersion = () => this.version;
+  /** Atualiza a interface (ex.: mudança na situação da sincronização). */
+  notify() { this.emit(); }
   private emit() { this.version++; for (const l of this.listeners) l(); }
 
   // ---------- carga e persistência ----------
@@ -96,12 +106,14 @@ export class Store {
   private mark(id: string, kind: Kind) {
     this.dirty.set(id, kind);
     this.deleted.delete(id);
+    this.onLocalChange?.(id);
     this.schedule();
   }
 
   private markDeleted(id: string) {
     this.dirty.delete(id);
     this.deleted.add(id);
+    this.onLocalChange?.(id);
     this.schedule();
   }
 
@@ -148,6 +160,58 @@ export class Store {
       case 'audit': return this.audit.find((a) => a.id === id);
       case 'settings': return this.settings;
     }
+  }
+
+  // ---------- sincronização ----------
+  /** Tipo de um registro existente (undefined se não existe ou foi excluído). */
+  kindOf(id: string): Kind | undefined {
+    if (id === 'settings') return 'settings';
+    if (this.patients.has(id)) return 'patient';
+    if (this.admissions.has(id)) return 'admission';
+    if (this.labs.has(id)) return 'lab';
+    if (this.imaging.has(id)) return 'imaging';
+    if (this.prescriptions.has(id)) return 'prescription';
+    if (this.docs.has(id)) return 'doc';
+    if (this.audit.some((a) => a.id === id)) return 'audit';
+    return undefined;
+  }
+  recordOf(id: string): { kind: Kind; value: unknown } | undefined {
+    const kind = this.kindOf(id);
+    if (!kind) return undefined;
+    const value = this.valueOf(id, kind);
+    return value === undefined ? undefined : { kind, value };
+  }
+  /** Todos os registros com a data da última alteração conhecida (para a primeira sincronização). */
+  allRecordIds(): { id: string; at: string }[] {
+    const out: { id: string; at: string }[] = [];
+    const at = (v: { updatedAt?: string; importedAt?: string; createdAt?: string; at?: string }) => v.updatedAt ?? v.importedAt ?? v.at ?? v.createdAt ?? '1970-01-01T00:00:00.000Z';
+    for (const m of [this.patients, this.admissions, this.labs, this.imaging, this.prescriptions, this.docs] as Map<string, object>[]) for (const [id, v] of m) out.push({ id, at: at(v) });
+    for (const a of this.audit) out.push({ id: a.id, at: a.at });
+    out.push({ id: 'settings', at: '1970-01-01T00:00:00.000Z' });
+    return out;
+  }
+  /** Aplica registros vindos de outro aparelho (não geram nova sincronização). value null = excluído. */
+  async applyRemote(changes: { id: string; kind: Kind; value: unknown | null }[]): Promise<void> {
+    if (!changes.length) return;
+    const put: { id: string; kind: Kind; value: unknown }[] = [];
+    const del: string[] = [];
+    for (const c of changes) {
+      const maps: Partial<Record<Kind, Map<string, unknown>>> = { patient: this.patients, admission: this.admissions, lab: this.labs, imaging: this.imaging, prescription: this.prescriptions, doc: this.docs };
+      if (c.value === null) {
+        // exclusão: o tipo pode ser desconhecido, então remove de todos
+        this.audit = this.audit.filter((a) => a.id !== c.id);
+        for (const m of Object.values(maps)) m.delete(c.id);
+        del.push(c.id);
+        continue;
+      }
+      if (c.kind === 'settings') this.settings = { ...structuredClone(DEFAULT_SETTINGS), ...(c.value as Settings) };
+      else if (c.kind === 'audit') { if (!this.audit.some((a) => a.id === c.id)) this.audit.push(c.value as AuditEntry); }
+      else maps[c.kind]?.set(c.id, c.value);
+      put.push({ id: c.id, kind: c.kind, value: c.value });
+    }
+    this.audit.sort((a, b) => (a.at < b.at ? -1 : 1));
+    if (this.vault) { await this.vault.putMany(put); await this.vault.deleteMany(del); }
+    this.emit();
   }
 
   // ---------- auditoria ----------

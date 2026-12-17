@@ -21,6 +21,14 @@ function Row({ icon, label, detail, onClick }: { icon: string; label: string; de
   );
 }
 
+function syncDetail(sy: ReturnType<typeof useStore>['sync'], linked: boolean): string {
+  if (!linked) return 'Desligada · use os mesmos pacientes no celular e no computador';
+  if (!sy || sy.status === 'syncing') return 'Sincronizando…';
+  if (sy.status === 'ok') return `Sincronizado${sy.lastAt ? ' às ' + fmtDateTime(sy.lastAt).slice(11) : ''} · ${sy.email}`;
+  if (sy.status === 'offline') return `Sem conexão · ${sy.pending} alteração(ões) aguardando envio`;
+  return 'Erro: ' + (sy.message ?? '');
+}
+
 export function SettingsScreen() {
   const store = useStore();
   const { push, env, lock, toast } = useApp();
@@ -33,6 +41,7 @@ export function SettingsScreen() {
       <div className="list">
         <Row icon="bed" label="Setores e leitos" detail={`${s.sectors.length} setores · sequência da visita`} onClick={() => push({ r: 'sectors' })} />
         <Row icon="flask" label="Integração laboratorial" detail={s.labIntegration.mode === 'off' ? 'Desativada' : s.labIntegration.mode === 'demo' ? 'Demonstração' : 'FHIR'} onClick={() => push({ r: 'labSettings' })} />
+        <Row icon="cloud" label="Sincronização (celular e computador)" detail={syncDetail(store.sync, !!store.vault?.meta.sync)} onClick={() => push({ r: 'sync' })} />
         <Row icon="lock" label="Segurança e privacidade" detail={`Bloqueio em ${s.autoLockMin} min · backup · retenção`} onClick={() => push({ r: 'security' })} />
         <Row icon="edit" label="Texto, abreviações e exames" detail="Maiúsculas, abreviações, apelidos de exames" onClick={() => push({ r: 'textSettings' })} />
         <Row icon="history" label="Registro de auditoria" onClick={() => push({ r: 'audit' })} />
@@ -48,8 +57,8 @@ export function SettingsScreen() {
         </div>
         <div className="row"><div className="grow">Mostrar leitos disponíveis na lista</div><Toggle label="Leitos disponíveis" checked={s.showAvailableBeds} onChange={(v) => set({ showAvailableBeds: v })} /></div>
       </div>
-      <div className="section-title">Instalar no iPhone</div>
-      <div className="card small">No Safari, toque em <b>Compartilhar</b> → <b>Adicionar à Tela de Início</b>. O Ronda abre em tela cheia, funciona offline e mantém os dados cifrados neste aparelho.</div>
+      <div className="section-title">Instalar</div>
+      <div className="card small"><b>iPhone:</b> no Safari, toque em <b>Compartilhar</b> → <b>Adicionar à Tela de Início</b>.<br /><b>Computador:</b> abra <b>vitinhoc1.github.io/ronda-app</b> no Chrome ou Edge e clique no ícone de instalar na barra de endereço (ou use direto no navegador).<br />Para ver os mesmos pacientes nos dois, ligue a <b>Sincronização</b> acima.</div>
       <div className="section-title">Sobre</div>
       <div className="card small">
         <div className="flex"><Logo size={36} /><div><b>Ronda</b> · assistente de visita hospitalar<div className="muted tiny">Versão {__APP_VERSION__}</div><button className="navbtn tiny" style={{ padding: 0, minHeight: 0 }} onClick={() => { const w = window as unknown as { __rondaSafeUpdate?: (f: (s: string) => void) => void; __rondaHardReset?: () => void }; if (w.__rondaSafeUpdate) w.__rondaSafeUpdate((st) => toast(st)); else w.__rondaHardReset?.(); }}>Forçar atualização do app</button></div></div>

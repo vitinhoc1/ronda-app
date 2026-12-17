@@ -19,10 +19,18 @@ export interface VaultMeta {
   password?: UserCred;
   /** Usuários com senha: a senha nunca é guardada, só a chave do cofre embrulhada por ela. */
   users?: UserCred[];
+  /** Sincronização (nuvem cifrada): endereço e conta; tokens e chave ficam em `sealed`, cifrados com a chave do cofre. */
+  sync?: SyncMeta;
   createdAt: string;
   failedAttempts: number;
   lockedUntil?: number;
 }
+
+export interface SyncMeta { url: string; anon: string; email: string; userId: string; space: string; deviceId: string; sealed: Sealed; linkedAt: string }
+/** Segredos da sincronização (guardados cifrados): token da sessão e chave de criptografia da nuvem. */
+export interface SyncSecret { refreshToken: string; accessToken?: string; expiresAt?: number; key: string }
+/** Estado da sincronização (sem dados clínicos: só identificadores aleatórios e números de sequência). */
+export interface SyncState { lastSeq: number; seen: Record<string, number>; pending: Record<string, string> }
 
 export interface UserCred { user: string; name?: string; salt: string; iterations: number; wrapped: Sealed; createdAt?: string }
 
@@ -263,6 +271,38 @@ export class Vault {
     await setMeta(this.db, this.meta);
   }
 
+  // ---------- sincronização ----------
+  async setSync(info: Omit<SyncMeta, 'sealed' | 'linkedAt'>, secret: SyncSecret): Promise<void> {
+    this.meta = { ...this.meta, sync: { ...info, linkedAt: new Date().toISOString(), sealed: await sealJSON(this.key, secret) } };
+    await setMeta(this.db, this.meta);
+  }
+  async syncSecret(): Promise<SyncSecret | undefined> {
+    if (!this.meta.sync) return undefined;
+    return openJSON<SyncSecret>(this.key, this.meta.sync.sealed);
+  }
+  async saveSyncSecret(secret: SyncSecret): Promise<void> {
+    if (!this.meta.sync) return;
+    this.meta = { ...this.meta, sync: { ...this.meta.sync, sealed: await sealJSON(this.key, secret) } };
+    await setMeta(this.db, this.meta);
+  }
+  async clearSync(): Promise<void> {
+    this.meta = { ...this.meta, sync: undefined };
+    await setMeta(this.db, this.meta);
+    const tx = this.db.transaction('meta', 'readwrite');
+    tx.objectStore('meta').delete('sync-state');
+    await txDone(tx);
+  }
+  async syncState(): Promise<SyncState> {
+    const tx = this.db.transaction('meta', 'readonly');
+    const st = (await req(tx.objectStore('meta').get('sync-state'))) as SyncState | undefined;
+    return st ?? { lastSeq: 0, seen: {}, pending: {} };
+  }
+  async saveSyncState(st: SyncState): Promise<void> {
+    const tx = this.db.transaction('meta', 'readwrite');
+    tx.objectStore('meta').put(st, 'sync-state');
+    await txDone(tx);
+  }
+
   async putMany(items: { id: string; kind: Kind; value: unknown }[]): Promise<void> {
     if (!items.length) return;
     const rows: Row[] = await Promise.all(items.map(async (it) => ({ id: it.id, kind: it.kind, ...(await sealJSON(this.key, it.value)) })));
@@ -295,7 +335,7 @@ export class Vault {
   /** Backup: arquivo JSON com metadados e registros ainda cifrados. */
   async exportBackup(): Promise<string> {
     const rows = await this.rawRows();
-    return JSON.stringify({ app: 'ronda', format: 1, exportedAt: new Date().toISOString(), meta: { ...this.meta, failedAttempts: 0, lockedUntil: undefined, passkey: undefined }, rows });
+    return JSON.stringify({ app: 'ronda', format: 1, exportedAt: new Date().toISOString(), meta: { ...this.meta, failedAttempts: 0, lockedUntil: undefined, passkey: undefined, sync: undefined }, rows });
   }
 
   static async importBackup(env: Env, json: string, pin: string): Promise<Vault> {

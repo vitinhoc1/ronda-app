@@ -27,6 +27,7 @@ export type Route =
   | { r: 'audit' }
   | { r: 'labSettings' }
   | { r: 'security' }
+  | { r: 'sync' }
   | { r: 'textSettings' };
 
 export type PatientTab = 'geral' | 'prontuario' | 'evolucao' | 'debitos' | 'labs' | 'imagem' | 'prescricao' | 'cirurgia' | 'historico' | 'pendencias';

@@ -1,0 +1,450 @@
+// Sincronização entre aparelhos (celular e computador) por uma nuvem Supabase.
+//
+// Criptografia de ponta a ponta: cada registro sai do aparelho já cifrado (AES-GCM) com uma chave
+// derivada da "senha de criptografia da sincronização", que nunca é enviada. O servidor guarda apenas
+// identificadores aleatórios, números de sequência e conteúdo ilegível. A senha da conta Supabase
+// serve só para entrar na conta (o servidor a conhece) e por isso NÃO é usada para cifrar.
+
+import { b64, importDataKey, openJSON, randomBytes, sealJSON, unb64, type Sealed } from './crypto';
+import type { Kind, SyncSecret, SyncState, Vault } from './vault';
+import type { Store } from './store';
+import { uid } from '../core/util';
+
+export const SYNC_ITERATIONS = 600_000;
+const META_ID = '__meta';
+
+/** Comandos SQL para preparar o projeto Supabase (colados uma vez no "SQL Editor"). */
+export const SETUP_SQL = `-- Ronda: tabela de sincronização (conteúdo sempre cifrado no aparelho)
+create sequence if not exists public.ronda_seq;
+create table if not exists public.ronda_records (
+  owner uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  space text not null,
+  id text not null,
+  seq bigint not null default nextval('public.ronda_seq'),
+  data text not null,
+  updated_at timestamptz not null default now(),
+  primary key (owner, space, id)
+);
+create index if not exists ronda_records_seq on public.ronda_records (owner, space, seq);
+create or replace function public.ronda_bump() returns trigger language plpgsql as $$
+begin new.seq := nextval('public.ronda_seq'); new.updated_at := now(); return new; end $$;
+drop trigger if exists ronda_bump on public.ronda_records;
+create trigger ronda_bump before insert or update on public.ronda_records for each row execute function public.ronda_bump();
+alter table public.ronda_records enable row level security;
+drop policy if exists ronda_dono on public.ronda_records;
+create policy ronda_dono on public.ronda_records for all to authenticated
+  using (owner = auth.uid()) with check (owner = auth.uid());
+grant select, insert, update, delete on public.ronda_records to authenticated;
+grant usage on sequence public.ronda_seq to authenticated;
+revoke all on public.ronda_records from anon;`;
+
+export class SyncError extends Error {
+  constructor(message: string, public kind: 'auth' | 'network' | 'setup' | 'key' | 'server' = 'server') { super(message); }
+}
+
+// ---------- código do projeto (endereço + chave pública), para levar de um aparelho ao outro ----------
+export function projectCode(url: string, anon: string): string {
+  return 'ronda1:' + b64(new TextEncoder().encode(JSON.stringify({ u: url, k: anon })));
+}
+export function parseProjectCode(code: string): { url: string; anon: string } | undefined {
+  const m = code.trim().match(/^ronda1:([A-Za-z0-9+/=]+)$/);
+  if (!m) return undefined;
+  try {
+    const o = JSON.parse(new TextDecoder().decode(unb64(m[1]))) as { u: string; k: string };
+    return o.u && o.k ? { url: o.u, anon: o.k } : undefined;
+  } catch { return undefined; }
+}
+export function normalizeUrl(u: string): string {
+  let s = u.trim().replace(/\/+$/, '');
+  s = s.replace(/\/(rest|auth)\/v1.*$/, '');
+  if (s && !/^https?:\/\//.test(s)) s = 'https://' + s;
+  return s;
+}
+
+// ---------- cliente mínimo do Supabase (Auth + PostgREST) ----------
+interface Session { accessToken: string; refreshToken: string; expiresAt: number; userId: string }
+export interface RemoteRow { id: string; seq: number; data: string }
+
+export class SupabaseClient {
+  constructor(public url: string, public anon: string, private fetchFn: typeof fetch = (...a) => fetch(...a)) {}
+
+  private async call(path: string, init: RequestInit & { token?: string } = {}): Promise<Response> {
+    const headers: Record<string, string> = { apikey: this.anon, 'Content-Type': 'application/json', ...(init.headers as Record<string, string> | undefined) };
+    headers.Authorization = `Bearer ${init.token ?? this.anon}`;
+    try {
+      return await this.fetchFn(this.url + path, { ...init, headers });
+    } catch {
+      throw new SyncError('Sem conexão com o servidor de sincronização.', 'network');
+    }
+  }
+
+  private async session(r: Response): Promise<Session> {
+    const j = (await r.json().catch(() => ({}))) as { access_token?: string; refresh_token?: string; expires_in?: number; user?: { id: string }; error_description?: string; msg?: string; message?: string; error_code?: string };
+    if (!r.ok || !j.access_token || !j.refresh_token || !j.user) {
+      const msg = j.error_description || j.msg || j.message || `erro ${r.status}`;
+      if (/invalid login|invalid_grant|credentials/i.test(msg)) throw new SyncError('E-mail ou senha da conta incorretos.', 'auth');
+      if (/not confirmed/i.test(msg)) throw new SyncError('Confirme o e-mail da conta (link enviado pelo Supabase) e tente de novo.', 'auth');
+      if (r.status === 401 || r.status === 403) throw new SyncError(r.status === 401 && /api key/i.test(msg) ? 'Chave pública (anon) inválida.' : msg, 'auth');
+      throw new SyncError(msg, r.status >= 500 ? 'server' : 'auth');
+    }
+    return { accessToken: j.access_token, refreshToken: j.refresh_token, expiresAt: Date.now() + (j.expires_in ?? 3600) * 1000, userId: j.user.id };
+  }
+
+  async signIn(email: string, password: string): Promise<Session> {
+    return this.session(await this.call('/auth/v1/token?grant_type=password', { method: 'POST', body: JSON.stringify({ email, password }) }));
+  }
+  /** Cria a conta. Se o projeto exigir confirmação por e-mail, devolve undefined. */
+  async signUp(email: string, password: string): Promise<Session | undefined> {
+    const r = await this.call('/auth/v1/signup', { method: 'POST', body: JSON.stringify({ email, password }) });
+    const j = (await r.clone().json().catch(() => ({}))) as { access_token?: string; msg?: string; message?: string; error_description?: string };
+    if (r.ok && !j.access_token) return undefined;
+    if (!r.ok) {
+      const msg = j.msg || j.message || j.error_description || `erro ${r.status}`;
+      if (/already|registered|exists/i.test(msg)) throw new SyncError('Já existe uma conta com este e-mail. Use "Já tenho conta".', 'auth');
+      throw new SyncError(msg, 'auth');
+    }
+    return this.session(r);
+  }
+  async refresh(refreshToken: string): Promise<Session> {
+    return this.session(await this.call('/auth/v1/token?grant_type=refresh_token', { method: 'POST', body: JSON.stringify({ refresh_token: refreshToken }) }));
+  }
+
+  private async check(r: Response): Promise<Response> {
+    if (r.ok) return r;
+    const t = await r.text().catch(() => '');
+    if (r.status === 401 || /JWT expired/i.test(t)) throw new SyncError('Sessão expirada', 'auth');
+    if (r.status === 404 || /relation .* does not exist|ronda_records/i.test(t)) throw new SyncError('A tabela do Ronda não existe no projeto. Rode o SQL de preparação (Ajustes → Sincronização → Como preparar).', 'setup');
+    throw new SyncError(`Erro do servidor (${r.status}) ${t.slice(0, 160)}`, r.status >= 500 ? 'server' : 'setup');
+  }
+
+  /** Lista leve (sem conteúdo) do que mudou depois de `afterSeq`. */
+  async listSince(token: string, space: string, afterSeq: number, limit = 1000): Promise<{ id: string; seq: number }[]> {
+    const q = `/rest/v1/ronda_records?select=id,seq&space=eq.${encodeURIComponent(space)}&seq=gt.${afterSeq}&order=seq.asc&limit=${limit}`;
+    return (await this.check(await this.call(q, { token }))).json();
+  }
+  async fetchRows(token: string, space: string, ids: string[]): Promise<RemoteRow[]> {
+    const list = ids.map((i) => `"${i.replace(/"/g, '')}"`).join(',');
+    const q = `/rest/v1/ronda_records?select=id,seq,data&space=eq.${encodeURIComponent(space)}&id=in.(${encodeURIComponent(list)})`;
+    return (await this.check(await this.call(q, { token }))).json();
+  }
+  async upsert(token: string, owner: string, space: string, rows: { id: string; data: string }[]): Promise<{ id: string; seq: number }[]> {
+    const body = JSON.stringify(rows.map((r) => ({ owner, space, id: r.id, data: r.data })));
+    const r = await this.call('/rest/v1/ronda_records?on_conflict=owner,space,id&select=id,seq', {
+      method: 'POST', token, body, headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
+    });
+    return (await this.check(r)).json();
+  }
+}
+
+// ---------- chave da nuvem ----------
+interface SpaceMeta { v: 1; salt: string; iterations: number; check: Sealed }
+
+export async function deriveSyncKeyRaw(passphrase: string, salt: Uint8Array, iterations = SYNC_ITERATIONS): Promise<Uint8Array> {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(passphrase.normalize('NFC')), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: salt as BufferSource, iterations }, base, 256);
+  return new Uint8Array(bits);
+}
+
+export function validateSyncPassphrase(p: string): string | null {
+  if (p.length < 10) return 'A senha de criptografia precisa ter ao menos 10 caracteres.';
+  if (/^(.)\1+$/.test(p)) return 'Evite caracteres repetidos.';
+  return null;
+}
+
+/** Conteúdo cifrado de cada registro na nuvem. */
+interface Envelope { k: Kind; v: unknown | null; at: string; dev: string }
+
+// ---------- mescla em caso de conflito (os dois aparelhos alteraram o mesmo registro) ----------
+type J = unknown;
+const isObj = (x: J): x is Record<string, J> => !!x && typeof x === 'object' && !Array.isArray(x);
+const isIdList = (x: J): x is { id: string }[] => Array.isArray(x) && x.length > 0 && x.every((i) => isObj(i) && typeof i.id === 'string');
+
+/**
+ * Junta duas versões do mesmo registro sem perder informação: listas com itens identificados
+ * (evoluções, pendências, procedimentos…) são unidas; nos demais campos vale a versão mais recente.
+ */
+export function mergeValues(a: J, b: J, aNewer: boolean): J {
+  if ((isIdList(a) || (Array.isArray(a) && !a.length)) && (isIdList(b) || (Array.isArray(b) && !b.length)) && (isIdList(a) || isIdList(b))) {
+    const A = a as { id: string }[];
+    const B = b as { id: string }[];
+    const [first, second] = aNewer ? [A, B] : [B, A];
+    const other = new Map(second.map((i) => [i.id, i]));
+    const out: J[] = first.map((i) => (other.has(i.id) ? mergeValues(i, other.get(i.id), true) : i));
+    const seen = new Set(first.map((i) => i.id));
+    for (const i of second) if (!seen.has(i.id)) out.push(i);
+    return out;
+  }
+  if (isObj(a) && isObj(b)) {
+    const out: Record<string, J> = {};
+    for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      if (!(k in a)) out[k] = b[k];
+      else if (!(k in b)) out[k] = a[k];
+      else out[k] = mergeValues(a[k], b[k], aNewer);
+    }
+    return out;
+  }
+  return aNewer ? a : b;
+}
+
+// ---------- motor ----------
+export interface LinkOptions { url: string; anon: string; email: string; password: string; passphrase: string; create?: boolean; fetchFn?: typeof fetch; iterations?: number }
+
+/**
+ * Liga este aparelho à nuvem. Na primeira vez (nuvem vazia) cria a chave; nos demais aparelhos
+ * confere a senha de criptografia antes de qualquer envio.
+ */
+export async function linkDevice(vault: Vault, store: Store, o: LinkOptions): Promise<{ firstDevice: boolean }> {
+  const url = normalizeUrl(o.url);
+  const client = new SupabaseClient(url, o.anon.trim(), o.fetchFn);
+  const email = o.email.trim().toLowerCase();
+  let session: Session | undefined;
+  if (o.create) {
+    session = await client.signUp(email, o.password);
+    if (!session) throw new SyncError('Conta criada. Abra o e-mail de confirmação enviado pelo Supabase e depois toque em "Já tenho conta".', 'auth');
+  } else session = await client.signIn(email, o.password);
+  const space = vault.env;
+  const existing = await client.fetchRows(session.accessToken, space, [META_ID]);
+  let keyRaw: Uint8Array;
+  let firstDevice = false;
+  if (existing.length) {
+    const meta = JSON.parse(existing[0].data) as SpaceMeta;
+    keyRaw = await deriveSyncKeyRaw(o.passphrase, unb64(meta.salt), meta.iterations);
+    const ok = await openJSON<string>(await importDataKey(keyRaw), meta.check).then((t) => t === 'ronda').catch(() => false);
+    if (!ok) throw new SyncError('Senha de criptografia diferente da usada no outro aparelho.', 'key');
+  } else {
+    const err = validateSyncPassphrase(o.passphrase);
+    if (err) throw new SyncError(err, 'key');
+    const salt = randomBytes(16);
+    const iterations = o.iterations ?? SYNC_ITERATIONS;
+    keyRaw = await deriveSyncKeyRaw(o.passphrase, salt, iterations);
+    const meta: SpaceMeta = { v: 1, salt: b64(salt), iterations, check: await sealJSON(await importDataKey(keyRaw), 'ronda') };
+    await client.upsert(session.accessToken, session.userId, space, [{ id: META_ID, data: JSON.stringify(meta) }]);
+    firstDevice = true;
+  }
+  await vault.setSync(
+    { url, anon: o.anon.trim(), email, userId: session.userId, space, deviceId: uid('dev_') },
+    { refreshToken: session.refreshToken, accessToken: session.accessToken, expiresAt: session.expiresAt, key: b64(keyRaw) },
+  );
+  keyRaw.fill(0);
+  // Tudo o que já existe neste aparelho entra na fila de envio (e é mesclado com o que estiver na nuvem).
+  const pending: Record<string, string> = {};
+  for (const r of store.allRecordIds()) pending[r.id] = r.at;
+  await vault.saveSyncState({ lastSeq: 0, seen: {}, pending });
+  return { firstDevice };
+}
+
+export class SyncEngine {
+  private client: SupabaseClient;
+  private key?: CryptoKey;
+  private secret?: SyncSecret;
+  private state?: SyncState;
+  private running?: Promise<void>;
+  private again = false;
+  private timer?: ReturnType<typeof setTimeout>;
+  private poll?: ReturnType<typeof setInterval>;
+  private saveTimer?: ReturnType<typeof setTimeout>;
+  private stopped = false;
+  private cleanup: (() => void)[] = [];
+
+  constructor(private vault: Vault, private store: Store, fetchFn?: typeof fetch, private pollMs = 20_000) {
+    const m = vault.meta.sync!;
+    this.client = new SupabaseClient(m.url, m.anon, fetchFn);
+  }
+
+  get meta() { return this.vault.meta.sync!; }
+
+  async start(): Promise<void> {
+    this.secret = await this.vault.syncSecret();
+    if (!this.secret) return;
+    this.key = await importDataKey(unb64(this.secret.key));
+    this.state = await this.vault.syncState();
+    this.store.onLocalChange = (id) => {
+      if (!this.state) return;
+      this.state.pending[id] = new Date().toISOString();
+      this.persistSoon();
+      this.schedule(1500);
+    };
+    this.setStatus('syncing');
+    if (typeof window !== 'undefined') {
+      const vis = () => { if (document.visibilityState === 'visible') this.schedule(0); };
+      const online = () => this.schedule(0);
+      document.addEventListener('visibilitychange', vis);
+      window.addEventListener('online', online);
+      this.cleanup.push(() => document.removeEventListener('visibilitychange', vis), () => window.removeEventListener('online', online));
+    }
+    if (this.pollMs > 0) this.poll = setInterval(() => { if (typeof document === 'undefined' || document.visibilityState === 'visible') this.schedule(0); }, this.pollMs);
+    await this.syncNow();
+  }
+
+  /** Para a sincronização (ao bloquear o app). Tenta enviar o que faltar antes. */
+  async stop(): Promise<void> {
+    if (this.stopped) return;
+    await this.syncNow().catch(() => undefined);
+    this.stopped = true;
+    if (this.timer) clearTimeout(this.timer);
+    if (this.poll) clearInterval(this.poll);
+    for (const c of this.cleanup) c();
+    this.store.onLocalChange = undefined;
+    await this.persist();
+  }
+
+  pendingCount() { return this.state ? Object.keys(this.state.pending).length : 0; }
+
+  private schedule(ms: number) {
+    if (this.stopped) return;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => void this.syncNow(), ms);
+  }
+  private persistSoon() {
+    if (this.saveTimer) return;
+    this.saveTimer = setTimeout(() => { this.saveTimer = undefined; void this.persist(); }, 800);
+  }
+  private async persist() {
+    if (this.state) await this.vault.saveSyncState(this.state).catch(() => undefined);
+  }
+  private setStatus(status: NonNullable<Store['sync']>['status'], message?: string) {
+    const prev = this.store.sync;
+    this.store.sync = { status, message, lastAt: status === 'ok' ? new Date().toISOString() : prev?.lastAt, pending: this.pendingCount(), email: this.meta.email };
+    this.store.notify();
+  }
+
+  /** Executa um ciclo completo (receber e enviar). Chamadas simultâneas são agrupadas. */
+  syncNow(): Promise<void> {
+    if (this.stopped) return Promise.resolve();
+    if (this.running) { this.again = true; return this.running; }
+    this.running = (async () => {
+      do {
+        this.again = false;
+        try {
+          if (typeof navigator !== 'undefined' && navigator.onLine === false) { this.setStatus('offline', 'Sem internet: as alterações ficam guardadas e serão enviadas depois.'); break; }
+          this.setStatus('syncing');
+          await this.cycle();
+          this.setStatus('ok');
+        } catch (e) {
+          const err = e instanceof SyncError ? e : new SyncError(String((e as Error)?.message ?? e));
+          this.setStatus(err.kind === 'network' ? 'offline' : 'error', err.kind === 'network' ? 'Sem conexão: as alterações ficam guardadas e serão enviadas depois.' : err.message);
+          break;
+        }
+      } while (this.again && !this.stopped);
+    })().finally(() => { this.running = undefined; });
+    return this.running;
+  }
+
+  private async token(force = false): Promise<string> {
+    const s = this.secret!;
+    if (!force && s.accessToken && s.expiresAt && s.expiresAt - Date.now() > 60_000) return s.accessToken;
+    let ses: Session;
+    try { ses = await this.client.refresh(s.refreshToken); } catch (e) {
+      if (e instanceof SyncError && e.kind === 'auth') throw new SyncError('A sessão da conta de sincronização expirou. Em Ajustes → Sincronização, toque em "Entrar de novo".', 'auth');
+      throw e;
+    }
+    this.secret = { ...s, refreshToken: ses.refreshToken, accessToken: ses.accessToken, expiresAt: ses.expiresAt };
+    await this.vault.saveSyncSecret(this.secret);
+    return ses.accessToken;
+  }
+
+  /** Repete uma vez com token novo se a sessão tiver expirado no servidor. */
+  private async withToken<T>(fn: (t: string) => Promise<T>): Promise<T> {
+    try { return await fn(await this.token()); } catch (e) {
+      if (e instanceof SyncError && e.kind === 'auth' && /expirada/.test(e.message)) return fn(await this.token(true));
+      throw e;
+    }
+  }
+
+  private async seal(env: Envelope): Promise<string> { return JSON.stringify(await sealJSON(this.key!, env)); }
+  private async unseal(data: string): Promise<Envelope> { return openJSON<Envelope>(this.key!, JSON.parse(data) as Sealed); }
+
+  private async cycle() {
+    await this.pull();
+    await this.push();
+    await this.persist();
+  }
+
+  private async pull() {
+    const st = this.state!;
+    const space = this.meta.space;
+    for (let guard = 0; guard < 100; guard++) {
+      // pequena sobreposição: protege contra gravações simultâneas que terminam fora de ordem
+      const from = Math.max(0, st.lastSeq - 50);
+      const list = await this.withToken((t) => this.client.listSince(t, space, from));
+      const todo = list.filter((r) => r.id !== META_ID && st.seen[r.id] !== r.seq);
+      for (let i = 0; i < todo.length; i += 40) {
+        const chunk = todo.slice(i, i + 40);
+        const rows = await this.withToken((t) => this.client.fetchRows(t, space, chunk.map((r) => r.id)));
+        await this.applyRows(rows);
+      }
+      const max = list.reduce((m, r) => Math.max(m, r.seq), st.lastSeq);
+      const advanced = max > st.lastSeq;
+      st.lastSeq = max;
+      if (list.length < 1000 || !advanced) break;
+    }
+  }
+
+  private async applyRows(rows: RemoteRow[]) {
+    const st = this.state!;
+    const changes: { id: string; kind: Kind; value: unknown | null }[] = [];
+    for (const row of rows) {
+      if (row.id === META_ID) continue;
+      let env: Envelope;
+      try { env = await this.unseal(row.data); } catch { st.seen[row.id] = row.seq; continue; } // ilegível: ignora
+      st.seen[row.id] = row.seq;
+      if (env.dev === this.meta.deviceId && !st.pending[row.id]) continue; // é o nosso próprio envio
+      const localAt = st.pending[row.id];
+      if (!localAt) { changes.push({ id: row.id, kind: env.k, value: env.v }); continue; }
+      // conflito: este aparelho também alterou o registro e ainda não enviou
+      const local = this.store.recordOf(row.id);
+      if (env.v === null) continue; // excluído no outro aparelho, alterado aqui: mantém a versão daqui
+      if (!local) { delete st.pending[row.id]; changes.push({ id: row.id, kind: env.k, value: env.v }); continue; } // excluído aqui, alterado lá: mantém a de lá
+      const merged = mergeValues(local.value, env.v, localAt >= env.at);
+      changes.push({ id: row.id, kind: env.k, value: merged }); // continua pendente: a versão mesclada será enviada
+    }
+    await this.store.applyRemote(changes);
+  }
+
+  private async push() {
+    const st = this.state!;
+    const ids = Object.keys(st.pending);
+    if (!ids.length) return;
+    const dev = this.meta.deviceId;
+    let batch: { id: string; data: string; at: string }[] = [];
+    let size = 0;
+    const flush = async () => {
+      if (!batch.length) return;
+      const sent = batch;
+      batch = []; size = 0;
+      const res = await this.withToken((t) => this.client.upsert(t, this.meta.userId, this.meta.space, sent.map(({ id, data }) => ({ id, data }))));
+      for (const r of res) st.seen[r.id] = r.seq;
+      for (const s of sent) if (st.pending[s.id] === s.at) delete st.pending[s.id];
+      await this.persist();
+    };
+    for (const id of ids) {
+      const at = st.pending[id];
+      const rec = this.store.recordOf(id);
+      const env: Envelope = rec ? { k: rec.kind, v: rec.value, at, dev } : { k: 'patient', v: null, at, dev };
+      const data = await this.seal(env);
+      batch.push({ id, data, at });
+      size += data.length;
+      if (batch.length >= 50 || size > 1_500_000) await flush();
+    }
+    await flush();
+  }
+}
+
+/** Liga a sincronização após o desbloqueio, se este aparelho estiver conectado. */
+export function startSync(vault: Vault, store: Store): SyncEngine | undefined {
+  if (!vault.meta.sync) return undefined;
+  const e = new SyncEngine(vault, store);
+  store.syncEngine = e;
+  void e.start().catch((err) => { store.sync = { status: 'error', message: String((err as Error)?.message ?? err), pending: 0, email: vault.meta.sync?.email ?? '' }; store.notify(); });
+  return e;
+}
+
+/** Entra de novo na conta (ex.: sessão expirada ou senha da conta trocada); a chave de criptografia é mantida. */
+export async function relogin(vault: Vault, password: string, fetchFn?: typeof fetch): Promise<void> {
+  const m = vault.meta.sync;
+  const secret = await vault.syncSecret();
+  if (!m || !secret) throw new SyncError('Este aparelho não está conectado.', 'setup');
+  const ses = await new SupabaseClient(m.url, m.anon, fetchFn).signIn(m.email, password);
+  if (ses.userId !== m.userId) throw new SyncError('Esta conta é diferente da conectada neste aparelho.', 'auth');
+  await vault.saveSyncSecret({ ...secret, refreshToken: ses.refreshToken, accessToken: ses.accessToken, expiresAt: ses.expiresAt });
+}
