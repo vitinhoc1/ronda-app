@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Vault, WrongPinError, type Env } from '../data/vault';
+import { Vault, WrongPinError, usersOf, type Env } from '../data/vault';
 import { validatePin } from '../data/crypto';
 import { Logo, Icon } from './components/Icon';
 import { platformAuthAvailable, unlockSecret } from '../services/passkey';
@@ -26,7 +26,7 @@ export function LockScreen({ onUnlocked }: { onUnlocked: (v: Vault, isNew: boole
     (async () => {
       const meta = await Vault.readMeta(env);
       setHasPasskey(!!meta?.passkey);
-      setHasPassword(!!meta?.password);
+      setHasPassword(usersOf(meta).length > 0);
       setBioAvail(await platformAuthAvailable());
       const known = localStorage.getItem('ronda.env');
       setMode(meta ? 'unlock' : known ? 'setup' : 'choose');

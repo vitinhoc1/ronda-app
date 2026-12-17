@@ -285,6 +285,8 @@ export interface AuditEntry {
   action: string;
   detail?: string;
   admissionId?: string;
+  /** Usuário que fez a ação (vazio = entrou pelo PIN/Face ID). */
+  user?: string;
 }
 
 export interface LabIntegrationSettings {

@@ -15,11 +15,23 @@ export interface VaultMeta {
   iterations: number;
   wrappedByPin: Sealed;
   passkey?: { credId: string; prfSalt: string; wrapped: Sealed };
-  /** Acesso alternativo por usuário e senha: a senha nunca é guardada, só a chave do cofre embrulhada por ela. */
-  password?: { user: string; salt: string; iterations: number; wrapped: Sealed };
+  /** (formato antigo, um único usuário) — migrado para `users`. */
+  password?: UserCred;
+  /** Usuários com senha: a senha nunca é guardada, só a chave do cofre embrulhada por ela. */
+  users?: UserCred[];
   createdAt: string;
   failedAttempts: number;
   lockedUntil?: number;
+}
+
+export interface UserCred { user: string; name?: string; salt: string; iterations: number; wrapped: Sealed; createdAt?: string }
+
+/** Lista de usuários (inclui o formato antigo de usuário único). */
+export function usersOf(meta: VaultMeta | undefined): UserCred[] {
+  if (!meta) return [];
+  const list = [...(meta.users ?? [])];
+  if (meta.password && !list.some((u) => u.user === meta.password!.user)) list.unshift(meta.password);
+  return list;
 }
 
 const DB_VERSION = 1;
@@ -70,11 +82,17 @@ async function setMeta(db: IDBDatabase, meta: VaultMeta) {
   await txDone(tx);
 }
 
+function credKey(user: string, password: string, salt: Uint8Array, iterations: number): Promise<CryptoKey> {
+  return deriveKeyFromPin(`${user}\u0000${password}`, salt, iterations);
+}
+
 export class WrongPinError extends Error {
   constructor(public remainingMs = 0) { super('PIN incorreto'); }
 }
 
 export class Vault {
+  /** Quem desbloqueou (usuário) — undefined quando foi pelo PIN. */
+  public currentUser?: string;
   private constructor(public env: Env, private db: IDBDatabase, private key: CryptoKey, public meta: VaultMeta) {}
 
   static async exists(env: Env): Promise<boolean> {
@@ -135,14 +153,12 @@ export class Vault {
     const db = await openDB(env);
     const meta = await getMeta(db);
     if (!meta) { db.close(); throw new Error('Cofre inexistente.'); }
-    if (!meta.password) { db.close(); throw new Error('Acesso por usuário e senha não configurado.'); }
+    const users = usersOf(meta);
+    if (!users.length) { db.close(); throw new Error('Acesso por usuário e senha não configurado.'); }
     if (meta.lockedUntil && Date.now() < meta.lockedUntil) { db.close(); throw new WrongPinError(meta.lockedUntil - Date.now()); }
-    const pw = meta.password;
+    const cred = users.find((u) => u.user === normalizeUser(user));
     let raw: Uint8Array | undefined;
-    if (normalizeUser(user) === pw.user) {
-      const kek = await deriveKeyFromPin(`${pw.user}\u0000${password}`, unb64(pw.salt), pw.iterations);
-      raw = await open(kek, pw.wrapped).catch(() => undefined);
-    }
+    if (cred) raw = await open(await credKey(cred.user, password, unb64(cred.salt), cred.iterations), cred.wrapped).catch(() => undefined);
     if (!raw) {
       meta.failedAttempts = (meta.failedAttempts ?? 0) + 1;
       if (meta.failedAttempts >= 5) meta.lockedUntil = Date.now() + Math.min(30 * 60_000, 30_000 * 2 ** (meta.failedAttempts - 5));
@@ -155,24 +171,60 @@ export class Vault {
     await setMeta(db, meta);
     const key = await importDataKey(raw);
     raw.fill(0);
-    return new Vault(env, db, key, meta);
+    const v = new Vault(env, db, key, meta);
+    v.currentUser = cred!.user;
+    return v;
   }
 
-  /** Configura (ou troca) usuário e senha; exige o PIN atual. */
-  async setPassword(pin: string, user: string, password: string, iterations = PBKDF2_ITERATIONS): Promise<void> {
+  get users(): UserCred[] { return usersOf(this.meta); }
+
+  private async rawWithPin(pin: string): Promise<Uint8Array> {
     const kekPin = await deriveKeyFromPin(pin, unb64(this.meta.salt), this.meta.iterations);
-    const raw = await open(kekPin, this.meta.wrappedByPin).catch(() => { throw new WrongPinError(); });
-    const u = normalizeUser(user);
-    const salt = randomBytes(16);
-    const kek = await deriveKeyFromPin(`${u}\u0000${password}`, salt, iterations);
-    this.meta = { ...this.meta, password: { user: u, salt: b64(salt), iterations, wrapped: await seal(kek, raw) } };
-    raw.fill(0);
+    return open(kekPin, this.meta.wrappedByPin).catch(() => { throw new WrongPinError(); });
+  }
+
+  private async saveUsers(list: UserCred[]) {
+    this.meta = { ...this.meta, password: undefined, users: list };
     await setMeta(this.db, this.meta);
   }
 
-  async disablePassword(): Promise<void> {
-    this.meta = { ...this.meta, password: undefined };
-    await setMeta(this.db, this.meta);
+  private static async makeCred(user: string, password: string, raw: Uint8Array, iterations: number, name?: string, createdAt?: string): Promise<UserCred> {
+    const salt = randomBytes(16);
+    return { user, name: name?.trim() || undefined, salt: b64(salt), iterations, wrapped: await seal(await credKey(user, password, salt, iterations), raw), createdAt: createdAt ?? new Date().toISOString() };
+  }
+
+  /** Adiciona um usuário (exige o PIN). */
+  async addUser(pin: string, user: string, password: string, name?: string, iterations = PBKDF2_ITERATIONS): Promise<void> {
+    const u = normalizeUser(user);
+    if (this.users.some((x) => x.user === u)) throw new Error(`O usuário "${u}" já existe.`);
+    const raw = await this.rawWithPin(pin);
+    const cred = await Vault.makeCred(u, password, raw, iterations, name);
+    raw.fill(0);
+    await this.saveUsers([...this.users, cred]);
+  }
+
+  /** Redefine a senha de um usuário com o PIN (ex.: senha esquecida). */
+  async resetUserPassword(pin: string, user: string, password: string, iterations = PBKDF2_ITERATIONS): Promise<void> {
+    const old = this.users.find((x) => x.user === normalizeUser(user));
+    if (!old) throw new Error('Usuário não encontrado.');
+    const raw = await this.rawWithPin(pin);
+    const cred = await Vault.makeCred(old.user, password, raw, iterations, old.name, old.createdAt);
+    raw.fill(0);
+    await this.saveUsers(this.users.map((x) => (x.user === old.user ? cred : x)));
+  }
+
+  /** O próprio usuário troca a senha informando a atual. */
+  async changeOwnPassword(user: string, current: string, password: string, iterations = PBKDF2_ITERATIONS): Promise<void> {
+    const old = this.users.find((x) => x.user === normalizeUser(user));
+    if (!old) throw new Error('Usuário não encontrado.');
+    const raw = await open(await credKey(old.user, current, unb64(old.salt), old.iterations), old.wrapped).catch(() => { throw new WrongPinError(); });
+    const cred = await Vault.makeCred(old.user, password, raw, iterations, old.name, old.createdAt);
+    raw.fill(0);
+    await this.saveUsers(this.users.map((x) => (x.user === old.user ? cred : x)));
+  }
+
+  async removeUser(user: string): Promise<void> {
+    await this.saveUsers(this.users.filter((x) => x.user !== normalizeUser(user)));
   }
 
   static async unlockWithSecret(env: Env, secret: Uint8Array): Promise<Vault> {

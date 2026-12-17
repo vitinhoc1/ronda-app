@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { useApp, useStore } from '../ctx';
-import { Field, NavBar, Toggle, downloadText } from '../components/ui';
+import { Field, NavBar, Sheet, Toggle, downloadText } from '../components/ui';
 import { Icon, Logo } from '../components/Icon';
 import { Vault, WrongPinError } from '../../data/vault';
 import { validatePassword, validatePin, validateUser } from '../../data/crypto';
 import { platformAuthAvailable, registerPasskey } from '../../services/passkey';
 import { setHaptics } from '../../services/haptics';
-import { fmtDateTime, uid } from '../../core/util';
+import { fmtBR, fmtDateTime, uid } from '../../core/util';
 import type { Sector, Settings } from '../../core/types';
 import { DEFAULT_SECTORS } from '../../core/beds';
 import { LAB_DEFS } from '../../core/labs/catalog';
@@ -171,12 +171,6 @@ export function SecuritySettings() {
   const [hasPk, setHasPk] = useState(!!store.vault?.meta.passkey);
   const [pinForBio, setPinForBio] = useState('');
   const [backupPin, setBackupPin] = useState('');
-  const [pwUser, setPwUser] = useState(store.vault?.meta.password?.user ?? '');
-  const [pwNew, setPwNew] = useState('');
-  const [pwConf, setPwConf] = useState('');
-  const [pwPin, setPwPin] = useState('');
-  const [hasPw, setHasPw] = useState(!!store.vault?.meta.password);
-  const [pwBusy, setPwBusy] = useState(false);
   const [exportAllowed, setExportAllowed] = useState(localStorage.getItem('ronda.exportAllowed') === '1');
   const fileRef = useRef<HTMLInputElement>(null);
   useEffect(() => { void platformAuthAvailable().then(setBio); }, []);
@@ -195,18 +189,6 @@ export function SecuritySettings() {
       store.log('Desbloqueio biométrico ativado');
       toast('Face ID / Touch ID ativado');
     } catch (e) { toast(e instanceof WrongPinError ? 'PIN incorreto' : e instanceof Error ? e.message : String(e)); }
-  };
-  const savePassword = async () => {
-    const e = validateUser(pwUser) ?? validatePassword(pwNew) ?? (pwNew !== pwConf ? 'As senhas não conferem.' : null);
-    if (e) { toast(e); return; }
-    setPwBusy(true);
-    try {
-      await store.vault!.setPassword(pwPin, pwUser, pwNew);
-      store.log(hasPw ? 'Senha alterada' : 'Acesso por usuário e senha ativado');
-      toast(hasPw ? 'Usuário e senha atualizados' : 'Agora você também pode entrar com usuário e senha');
-      setHasPw(true); setPwUser(store.vault!.meta.password!.user); setPwNew(''); setPwConf(''); setPwPin('');
-    } catch (err) { toast(err instanceof WrongPinError ? 'PIN atual incorreto' : String(err)); }
-    finally { setPwBusy(false); }
   };
   const exportBackup = async () => {
     await store.flush();
@@ -258,23 +240,7 @@ export function SecuritySettings() {
           <div className="row"><input className="input" type="password" inputMode="numeric" placeholder="PIN atual" value={pinForBio} onChange={(e) => setPinForBio(e.target.value)} /><button className="btn sm primary" disabled={pinForBio.length < 6} onClick={() => void enableBio()}>Ativar</button></div>
         )}
       </div>
-      <div className="section-title">Usuário e senha</div>
-      <div className="card">
-        <div className="small muted" style={{ marginBottom: 8 }}>{hasPw ? <>Ativado para o usuário <b>{store.vault?.meta.password?.user}</b>. Na tela de bloqueio escolha “PIN” ou “Usuário e senha”.</> : 'Opção extra de entrada: o PIN numérico continua funcionando como hoje.'}</div>
-        <form onSubmit={(e) => { e.preventDefault(); void savePassword(); }} className="col" style={{ gap: 8 }}>
-          <input className="input" aria-label="Usuário" placeholder="Usuário" autoComplete="username" autoCapitalize="off" autoCorrect="off" spellCheck={false} value={pwUser} onChange={(e) => setPwUser(e.target.value)} />
-          <div className="grid2">
-            <input className="input" type="password" aria-label={hasPw ? 'Nova senha' : 'Senha'} placeholder={hasPw ? 'Nova senha' : 'Senha'} autoComplete="new-password" value={pwNew} onChange={(e) => setPwNew(e.target.value)} />
-            <input className="input" type="password" aria-label="Confirmar senha" placeholder="Confirmar senha" autoComplete="new-password" value={pwConf} onChange={(e) => setPwConf(e.target.value)} />
-          </div>
-          <input className="input" type="password" inputMode="numeric" aria-label="PIN atual para confirmar" placeholder="PIN atual (para confirmar)" autoComplete="off" value={pwPin} onChange={(e) => setPwPin(e.target.value)} />
-          <div className="tiny faint">Mínimo de 8 caracteres, com letras e números. A senha não é guardada: ela apenas protege a chave que cifra os dados.</div>
-          <div className="flex" style={{ gap: 8 }}>
-            <button type="submit" className="btn primary grow" disabled={pwBusy || !pwUser.trim() || !pwNew || !pwConf || pwPin.length < 6}>{hasPw ? 'Salvar novo usuário/senha' : 'Ativar usuário e senha'}</button>
-            {hasPw && <button type="button" className="btn danger" onClick={async () => { await store.vault!.disablePassword(); setHasPw(false); localStorage.setItem('ronda.login', 'pin'); store.log('Acesso por usuário e senha desativado'); toast('Usuário e senha desativados'); }}>Desativar</button>}
-          </div>
-        </form>
-      </div>
+      <UsersSettings />
       <div className="section-title">Alterar PIN</div>
       <div className="card">
         <div className="grid2">
@@ -331,5 +297,102 @@ export function TextSettings() {
         <textarea className="textarea mono" rows={6} value={aliases} onChange={(e) => setAliases(e.target.value)} />
       </Field>
     </div>
+  );
+}
+
+/** Vários usuários com senha própria, acessando os mesmos dados deste aparelho. */
+function UsersSettings() {
+  const store = useStore();
+  const { toast, ask } = useApp();
+  const vault = store.vault!;
+  const [, refresh] = useState(0);
+  const users = vault.users;
+  const me = vault.currentUser;
+  const [form, setForm] = useState<null | { mode: 'add' } | { mode: 'reset'; user: string } | { mode: 'own' }>(null);
+  const [name, setName] = useState('');
+  const [user, setUser] = useState('');
+  const [pw, setPw] = useState('');
+  const [conf, setConf] = useState('');
+  const [cur, setCur] = useState('');
+  const [busy, setBusy] = useState(false);
+  const open = (f: typeof form) => { setForm(f); setName(''); setUser(''); setPw(''); setConf(''); setCur(''); };
+
+  const submit = async () => {
+    if (!form) return;
+    const e = (form.mode === 'add' ? validateUser(user) : null) ?? validatePassword(pw) ?? (pw !== conf ? 'As senhas não conferem.' : null);
+    if (e) { toast(e); return; }
+    setBusy(true);
+    try {
+      if (form.mode === 'add') {
+        await vault.addUser(cur, user, pw, name);
+        store.log('Usuário adicionado', user.trim().toLowerCase());
+        toast(`Usuário ${user.trim().toLowerCase()} adicionado`);
+      } else if (form.mode === 'reset') {
+        await vault.resetUserPassword(cur, form.user, pw);
+        store.log('Senha redefinida', form.user);
+        toast(`Senha de ${form.user} redefinida`);
+      } else {
+        await vault.changeOwnPassword(me!, cur, pw);
+        store.log('Senha alterada');
+        toast('Sua senha foi alterada');
+      }
+      open(null); refresh((n) => n + 1);
+    } catch (err) {
+      toast(err instanceof WrongPinError ? (form.mode === 'own' ? 'Senha atual incorreta' : 'PIN incorreto') : err instanceof Error ? err.message : String(err));
+    } finally { setBusy(false); }
+  };
+
+  const remove = async (u: string) => {
+    const ok = await ask(`Remover o usuário ${u}?`, [{ label: 'Remover usuário', value: true, danger: true }], 'Os dados continuam no aparelho; apenas este acesso deixa de funcionar.');
+    if (!ok) return;
+    await vault.removeUser(u);
+    store.log('Usuário removido', u);
+    if (!vault.users.length) localStorage.setItem('ronda.login', 'pin');
+    toast('Usuário removido'); refresh((n) => n + 1);
+  };
+
+  return (
+    <>
+      <div className="section-title">Usuários ({users.length})</div>
+      <div className="list">
+        {users.map((u) => (
+          <div key={u.user} className="row">
+            <Icon name="user" />
+            <div className="grow">
+              <b>{u.name || u.user}</b>{u.user === me && <span className="tag green" style={{ marginLeft: 6 }}>você</span>}
+              <div className="small muted">{u.name ? `${u.user} · ` : ''}{u.createdAt ? `desde ${fmtBR(u.createdAt.slice(0, 10))}` : ''}</div>
+            </div>
+            {u.user === me
+              ? <button className="btn sm" onClick={() => open({ mode: 'own' })}>Trocar senha</button>
+              : <button className="btn sm" onClick={() => open({ mode: 'reset', user: u.user })}>Redefinir</button>}
+            <button className="btn sm danger" aria-label={`Remover ${u.user}`} onClick={() => void remove(u.user)}><Icon name="trash" size={15} /></button>
+          </div>
+        ))}
+        {!users.length && <div className="row"><div className="small muted">Nenhum usuário. O PIN numérico continua funcionando como hoje; adicione usuários para que cada pessoa entre com o próprio usuário e senha.</div></div>}
+        <button className="row" onClick={() => open({ mode: 'add' })}><Icon name="plus" /><div className="grow" style={{ color: 'var(--accent)', fontWeight: 600 }}>Adicionar usuário</div></button>
+      </div>
+      <p className="tiny faint" style={{ margin: '4px 4px 0' }}>Todos os usuários acessam os mesmos pacientes deste aparelho e ambiente. O registro de auditoria mostra quem fez cada alteração. Senhas não são guardadas: cada uma apenas protege uma cópia da chave do cofre.</p>
+      {form && (
+        <Sheet title={form.mode === 'add' ? 'Novo usuário' : form.mode === 'reset' ? `Redefinir senha · ${form.user}` : 'Trocar minha senha'} onClose={() => open(null)} right={<button className="navbtn bold" disabled={busy} onClick={() => void submit()}>Salvar</button>}>
+          <form onSubmit={(e) => { e.preventDefault(); void submit(); }} className="col" style={{ gap: 8 }}>
+            {form.mode === 'add' && (
+              <>
+                <Field label="Nome (opcional)"><input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ex.: Dra. Ana – R2" /></Field>
+                <Field label="Usuário"><input className="input" aria-label="Novo usuário" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} value={user} onChange={(e) => setUser(e.target.value)} /></Field>
+              </>
+            )}
+            <div className="grid2">
+              <Field label={form.mode === 'add' ? 'Senha' : 'Nova senha'}><input className="input" type="password" aria-label="Nova senha" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} /></Field>
+              <Field label="Confirmar senha"><input className="input" type="password" aria-label="Confirmar senha" autoComplete="new-password" value={conf} onChange={(e) => setConf(e.target.value)} /></Field>
+            </div>
+            <Field label={form.mode === 'own' ? 'Senha atual' : 'PIN do aparelho (para autorizar)'}>
+              <input className="input" type="password" inputMode={form.mode === 'own' ? undefined : 'numeric'} aria-label={form.mode === 'own' ? 'Senha atual' : 'PIN para autorizar'} autoComplete={form.mode === 'own' ? 'current-password' : 'off'} value={cur} onChange={(e) => setCur(e.target.value)} />
+            </Field>
+            <div className="tiny faint">Senha com no mínimo 8 caracteres, letras e números.</div>
+            <button type="submit" className="btn primary block" disabled={busy || !pw || !conf || !cur || (form.mode === 'add' && !user.trim())}>{busy ? 'Salvando…' : form.mode === 'add' ? 'Adicionar usuário' : 'Salvar senha'}</button>
+          </form>
+        </Sheet>
+      )}
+    </>
   );
 }

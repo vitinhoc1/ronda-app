@@ -55,31 +55,57 @@ describe('cofre cifrado e persistência', () => {
     await Vault.wipe('demo');
   });
 
-  it('usuário e senha: entra com senha, PIN continua valendo, erro conta tentativas', async () => {
+  it('vários usuários: cada um entra com a própria senha, PIN continua valendo, auditoria registra quem fez', async () => {
     const v = await Vault.create('demo', '482913', ITER);
     const s = new Store(v);
     s.createPatientAdmission({ name: 'Paciente Senha Ficticio', age: 30, sex: 'F' }, { bedKey: 'E1|1310' });
     await s.flush();
-    await expect(v.setPassword('000000', 'Dra.Teste', 'senha123')).rejects.toBeInstanceOf(WrongPinError);
-    await v.setPassword('482913', '  Dra.Teste ', 'senha123', ITER);
-    expect(v.meta.password?.user).toBe('dra.teste');
+    await expect(v.addUser('000000', 'ana', 'senha123', undefined, ITER)).rejects.toBeInstanceOf(WrongPinError);
+    await v.addUser('482913', '  Ana ', 'senha123', 'Dra. Ana', ITER);
+    await v.addUser('482913', 'bruno', 'outra456', undefined, ITER);
+    await expect(v.addUser('482913', 'ANA', 'xyz12345', undefined, ITER)).rejects.toThrow(/já existe/);
+    expect(v.users.map((u) => u.user)).toEqual(['ana', 'bruno']);
     expect(JSON.stringify(v.meta)).not.toContain('senha123');
     v.close();
-    await expect(Vault.unlockWithPassword('demo', 'dra.teste', 'errada99')).rejects.toBeInstanceOf(WrongPinError);
-    await expect(Vault.unlockWithPassword('demo', 'outro', 'senha123')).rejects.toBeInstanceOf(WrongPinError);
+    await expect(Vault.unlockWithPassword('demo', 'ana', 'outra456')).rejects.toBeInstanceOf(WrongPinError); // senha de outro usuário
+    await expect(Vault.unlockWithPassword('demo', 'carla', 'senha123')).rejects.toBeInstanceOf(WrongPinError);
     expect((await Vault.readMeta('demo'))?.failedAttempts).toBe(2);
-    const v2 = await Vault.unlockWithPassword('demo', 'DRA.TESTE', 'senha123');
-    const s2 = new Store(v2); await s2.load();
-    expect(s2.patientOf(s2.activeAdmissions()[0]).name).toBe('Paciente Senha Ficticio');
-    expect(v2.meta.failedAttempts).toBe(0);
-    await v2.changePin('482913', '725814');
-    v2.close();
-    const v3 = await Vault.unlockWithPassword('demo', 'dra.teste', 'senha123'); // senha segue válida após trocar o PIN
-    v3.close();
-    const v4 = await Vault.unlockWithPin('demo', '725814');
-    await v4.disablePassword();
-    v4.close();
-    await expect(Vault.unlockWithPassword('demo', 'dra.teste', 'senha123')).rejects.toThrow(/não configurado/);
+    const vb = await Vault.unlockWithPassword('demo', 'Bruno', 'outra456');
+    expect(vb.currentUser).toBe('bruno');
+    const sb = new Store(vb); await sb.load();
+    expect(sb.patientOf(sb.activeAdmissions()[0]).name).toBe('Paciente Senha Ficticio');
+    sb.log('Teste de auditoria');
+    await sb.flush();
+    expect(sb.audit.at(-1)?.user).toBe('bruno');
+    await expect(vb.changeOwnPassword('bruno', 'errada00', 'nova7890', ITER)).rejects.toBeInstanceOf(WrongPinError);
+    await vb.changeOwnPassword('bruno', 'outra456', 'nova7890', ITER);
+    await vb.resetUserPassword('482913', 'ana', 'reset999', ITER);
+    await vb.changePin('482913', '725814');
+    vb.close();
+    await expect(Vault.unlockWithPassword('demo', 'ana', 'senha123')).rejects.toBeInstanceOf(WrongPinError);
+    (await Vault.unlockWithPassword('demo', 'ana', 'reset999')).close();
+    const vb2 = await Vault.unlockWithPassword('demo', 'bruno', 'nova7890'); // segue válida após trocar o PIN
+    await vb2.removeUser('ana');
+    vb2.close();
+    await expect(Vault.unlockWithPassword('demo', 'ana', 'reset999')).rejects.toBeInstanceOf(WrongPinError);
+    const vp = await Vault.unlockWithPin('demo', '725814');
+    expect(vp.currentUser).toBeUndefined();
+    vp.close();
+    await Vault.wipe('demo');
+  });
+
+  it('usuário único do formato anterior continua entrando e vira lista', async () => {
+    const v = await Vault.create('demo', '482913', ITER);
+    await v.addUser('482913', 'antigo', 'senha123', undefined, ITER);
+    // simula o formato antigo (campo password)
+    const legacy = { ...v.meta, password: v.meta.users![0], users: undefined };
+    v.meta = legacy;
+    expect(v.users.map((u) => u.user)).toEqual(['antigo']);
+    await v.addUser('482913', 'novo', 'senha456', undefined, ITER);
+    expect(v.meta.password).toBeUndefined();
+    v.close();
+    (await Vault.unlockWithPassword('demo', 'antigo', 'senha123')).close();
+    (await Vault.unlockWithPassword('demo', 'novo', 'senha456')).close();
     await Vault.wipe('demo');
   });
 

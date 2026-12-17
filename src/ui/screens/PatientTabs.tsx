@@ -415,7 +415,7 @@ export function PatientHistoryTab({ a }: { a: Admission }) {
       )}
       <div className="section-title">Registro de auditoria</div>
       <div className="card tiny">
-        {events.map((e) => <div key={e.id} className="muted">{fmtDateTime(e.at)} – {e.action}{e.detail ? `: ${e.detail}` : ''}</div>)}
+        {events.map((e) => <div key={e.id} className="muted">{fmtDateTime(e.at)}{e.user ? ` · ${e.user}` : ''} – {e.action}{e.detail ? `: ${e.detail}` : ''}</div>)}
       </div>
     </div>
   );

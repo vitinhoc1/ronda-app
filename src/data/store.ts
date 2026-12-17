@@ -152,7 +152,7 @@ export class Store {
 
   // ---------- auditoria ----------
   log(action: string, detail?: string, admissionId?: string) {
-    const e: AuditEntry = { id: uid('l_'), at: new Date().toISOString(), action, detail, admissionId };
+    const e: AuditEntry = { id: uid('l_'), at: new Date().toISOString(), action, detail, admissionId, user: this.vault?.currentUser };
     this.audit.push(e);
     this.mark(e.id, 'audit');
   }

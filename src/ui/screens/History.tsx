@@ -40,7 +40,7 @@ export function HistoryScreen() {
         <button className="btn sm" onClick={() => push({ r: 'audit' })}>Auditoria completa</button>
       </div>
       <div className="card tiny">
-        {recent.map((e) => <div key={e.id} className="muted">{fmtDateTime(e.at)} – {e.action}{e.detail ? `: ${e.detail}` : ''}</div>)}
+        {recent.map((e) => <div key={e.id} className="muted">{fmtDateTime(e.at)}{e.user ? ` · ${e.user}` : ''} – {e.action}{e.detail ? `: ${e.detail}` : ''}</div>)}
       </div>
     </div>
   );
@@ -53,7 +53,7 @@ export function ArchivedAdmission({ id }: { id: string }) {
 export function AuditScreen() {
   const store = useStore();
   const [q, setQ] = useState('');
-  const list = store.audit.filter((e) => !q || norm(`${e.action} ${e.detail ?? ''}`).includes(norm(q))).slice().reverse();
+  const list = store.audit.filter((e) => !q || norm(`${e.action} ${e.detail ?? ''} ${e.user ?? ''}`).includes(norm(q))).slice().reverse();
   return (
     <div className="screen with-nav">
       <NavBar title="Registro de auditoria" />
@@ -62,7 +62,7 @@ export function AuditScreen() {
         {list.slice(0, 500).map((e) => (
           <div key={e.id} className="row small" style={{ alignItems: 'flex-start' }}>
             <span className="faint mono" style={{ minWidth: 118 }}>{fmtDateTime(e.at)}</span>
-            <div className="grow"><b>{e.action}</b>{e.detail && <div className="muted">{e.detail}</div>}{e.admissionId && store.admissions.get(e.admissionId) && <div className="faint">{store.patientOf(store.admissions.get(e.admissionId)!).name}</div>}</div>
+            <div className="grow"><b>{e.action}</b>{e.user && <span className="tag" style={{ marginLeft: 6 }}>{e.user}</span>}{e.detail && <div className="muted">{e.detail}</div>}{e.admissionId && store.admissions.get(e.admissionId) && <div className="faint">{store.patientOf(store.admissions.get(e.admissionId)!).name}</div>}</div>
           </div>
         ))}
       </div>
