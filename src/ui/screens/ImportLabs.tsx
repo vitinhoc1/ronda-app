@@ -68,7 +68,7 @@ export function ImportLabs({ admissionId, integration }: { admissionId?: string;
     if (!a || !src) return false;
     const t = norm(src.text);
     const p = store.patientOf(a);
-    const nameIn = t.match(/(?:PACIENTE|NOME)\s*:?\s*([A-Z ]{6,60})/);
+    const nameIn = t.match(/(?:PACIENTE|NOME)\s*:?\s*([A-Z ]{6,60})/) ?? t.match(/\bRA:?\s*\d+\s*-\s*([A-Z ]{6,60}?)\s*-/);
     return !!nameIn && similarity(nameKey(nameIn[1].trim()), nameKey(p.name)) < 0.6;
   }, [a, src, store]);
 

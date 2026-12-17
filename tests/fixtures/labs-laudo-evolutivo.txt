@@ -1,0 +1,239 @@
+HEMOGRAMA
+Resultado Atual
+Resultados Anteriores
+Laudo Evolutivo
+Valor de Referência
+71000003
+15/12/2026
+71000002
+14/12/2026
+71000001
+13/12/2026 Adulto - Masculino
+ERITROGRAMA
+Hemácias 3,29 10^6/uL 3,46 4,00 3,84 4,5 - 5,5 10^6/uL
+Hemoglobina 8,7 g/dL 9,5 10,9 10,4 13,0 - 17,0 g/dL
+Hematócrito 28,4 % 30,0 34,4 32,9 40,0 - 50,0 %
+VCM 86,3 fL 86,7 86,0 85,7 83,0 - 101,0 fL
+HCM 26,4 pg 27,5 27,3 27,1 27,0 - 32,0 pg
+CHCM 30,6 g/dL 31,7 31,7 31,6 31,0 - 35,0 g/dL
+RDW 15,2 % 15,8 15,1 14,8 11,6 - 14,0 %
+DISCRETA ANISOCITOSE,
+LEUCOGRAMA Adulto
+Leucócitos 100 % 9000 /uL 11600 15300 15600 100 % 4.000 - 10.000 /uL
+Neutrófilos 85,2 % 7668 /uL 8886 11934 12870 40,0 - 80,0 % 1.800 - 7.800 /uL
+Eosinófilos 0,1 % 9 /uL 267 337 234 1,0 - 6,0 % 20 - 500 /uL
+Basófilos 0,0 % 0 /uL --- 15 --- 0 - 2,0 % 20 - 100 /uL
+Linfócitos 11,4 % 1026 /uL 1891 2326 2012 20,0 - 40,0 % 1.000 - 3.000 /uL
+Monócitos 3,3 % 297 /uL 557 689 484 2,0 - 10,0 % 200 - 1.000 /uL
+Plaquetas 410.000 /uL 364 315 309 150.000 - 450.000 /uL
+Material: SANGUE Método: Impedância e Colorimétrico
+Fontes: Greer, J., 2003. Wintrobes clinical hematology. 11th ed. Philadelphia: Lippincott-Raven. Wong, E., Brugnara, C., Straseski, J., Kellogg,
+M. and Adeli, K., 2020. Pediatric reference intervals. 8th ed. Academic Press. Dacie and Lewis , 12ed, 2017.
+Nota: Valores de referência alterados a partir de 22/11/2023.
+DRA BIOMEDICA FICTICIA A
+BIOMÉDICA
+CRBM: 10001
+Data Assinatura: 17/12/2026 00:01:21
+Exames Assinados Eletronicamente
+AMOSTRA NÃO COLETADA PELO LABORATÓRIO
+“Os resultados obtidos devem ser correlacionados com outros dados clínicos.”Laboratório participante do programa PELM da Sociedade
+Brasileira de Patologia Clínica.Laboratório registrado no CRM/SP sob o nº 000000 - Responsável Técnico:DR RESPONSAVEL FICTICIO CRM 1 - DR. RESPONSAVEL FICTICIO CRBM 2
+Licença de Funcionamento na Vigilância Sanitária nº 000000000-000
+Data da Impressão: 17/12/2026 17:36:16 Página: 1/6
+Laudo assinado. Autenticação: 0000AAAA0000
+Hospital Ficticio
+Rua Ficticia, 100 -
+Bairro Ficticio - SP
+CEP: 00000-000
+RA: 70000099 - PACIENTE FICTICIO DA SILVA - ni - 34 anos 10 meses 11 dias
+Dr.(a): 100000 - MEDICO FICTICIO Entrada: 16/12/2026 09:25:33
+Recebido: 16/12/2026 23:34:22
+Unidade: HF-HOSPITAL FICTICIO - Posto: 000058 - CTI Solicitação: 400000 Local de Entrega:
+43-CTI - Quarto: 1000 - Leito: 1001
+CÁLCIO IÔNICO
+Resultado Valor de Referência:
+1,01 Adultos: 1,14 a 1,34 mmol/L mmol/L
+71000003 - 15/12/2026 - 1,07 | 71000002 - 14/12/2026 - 1,05 | 71000001 - 13/12/2026 - 1,04 | 71000000 - 12/12/2026 - 1,07 |
+Material: SANGUE HEPARINIZADO Método: POLAROGRAFIA
+Data Assinatura: 17/12/2026 00:11:51
+LACTATO ARTERIAL
+Resultado Valor de Referência:
+1,4 De 0,5 a 1,6 mmol/L mmol/L
+71000003 - 15/12/2026 - 1,1 | 71000002 - 14/12/2026 - 1,5 | 71000001 - 13/12/2026 - 1,3 | 71000000 - 12/12/2026 - 1,3 |
+Material: SANGUE HEPARINIZADO Método: POLAROGRAFIA
+DRA BIOMEDICA FICTICIA A
+BIOMÉDICA
+CRBM: 10001
+Data Assinatura: 17/12/2026 00:11:51
+PROTEÍNA C REATIVA
+Resultado Valor de Referência:
+22,20 Inferior a 1,0 mg/dL mg/dL
+71000003 - 15/12/2026 - 30,00 | 71000002 - 14/12/2026 - 35,00 | 71000001 - 13/12/2026 - 13,10 | 71000000 - 12/12/2026 - 7,10 |
+AMOSTRA CONFIRMADA COM DILUIÇÃO
+Material: SORO Método: QUIMICA SECA
+DRA BIOMEDICA FICTICIA B
+BIOMÉDICA
+CRBM: 10002
+Data Assinatura: 17/12/2026 02:30:42
+Exames Assinados Eletronicamente
+AMOSTRA NÃO COLETADA PELO LABORATÓRIO
+Data da Impressão: 17/12/2026 17:36:16 Página: 2/6
+Laudo assinado. Autenticação: 0000AAAA0000
+Hospital Ficticio
+Rua Ficticia, 100 -
+Bairro Ficticio - SP
+CEP: 00000-000
+RA: 70000099 - PACIENTE FICTICIO DA SILVA - ni - 34 anos 10 meses 11 dias
+Dr.(a): 100000 - MEDICO FICTICIO Entrada: 16/12/2026 09:25:33
+Recebido: 16/12/2026 23:34:22
+Unidade: HF-HOSPITAL FICTICIO - Posto: 000058 - CTI Solicitação: 400000 Local de Entrega:
+43-CTI - Quarto: 1000 - Leito: 1001
+GASOMETRIA ARTERIAL
+Resultados Anteriores
+Laudo Evolutivo Valor de Referência
+71000003
+15/12/2026
+71000002
+14/12/2026
+71000011
+13/12/2026
+Horário da Coleta --- --- ---
+Local da Coleta --- --- ---
+pH 7,47 7,48 7,43 7,53 De 7,350 a 7,450
+pO2 62,0 mmHg 68,0 68,0 61,0 De 83 a 108 mmHg
+Saturação de O2 93,0 % 95,0 94,0 94,0 De 95 a 99 %
+pCO2 44,0 mmHg 44,0 51,0 42,0 De 32 a 48 mmHg
+HCO3 32,0 mmol/L 32,8 33,9 35,1 De 22 a 26 mmol/L
+CO2T 33,4 mmol/L 34,2 35,5 36,4 De 23 a 27 mmol/L
+BE 7,5 mmol/L 8,4 8,3 11,4 De -3 a +3 mmol/L
+Nota: A amostra enviada para a realização de gasometria pode ser de sangue arterial ou venoso, é importante saber qual a origem da amostra
+para uma interpretação correta dos resultados. Em caso de discordância de resultado, fica a critério médico a solicitação de nova coleta.
+Material: SANGUE Método: GEM 3500
+DRA BIOMEDICA FICTICIA A
+BIOMÉDICA
+CRBM: 10001
+Data Assinatura: 17/12/2026 00:11:51
+Data da Impressão: 17/12/2026 17:36:16 Página: 3/6
+Hospital Ficticio
+Rua Ficticia, 100 -
+Bairro Ficticio - SP
+CEP: 00000-000
+RA: 70000099 - PACIENTE FICTICIO DA SILVA - ni - 34 anos 10 meses 11 dias
+Dr.(a): 100000 - MEDICO FICTICIO Entrada: 16/12/2026 09:25:33
+Recebido: 16/12/2026 23:34:22
+Unidade: HF-HOSPITAL FICTICIO - Posto: 000058 - CTI Solicitação: 400000 Local de Entrega:
+43-CTI - Quarto: 1000 - Leito: 1001
+GLICOSE
+Resultado Valor de Referência:
+149 Adulto em jejum: 74 - 106 mg/dL mg/dL
+71000003 - 15/12/2026 - 105 | 71000002 - 14/12/2026 - 106 | 71000001 - 13/12/2026 - 82 | 71000000 - 12/12/2026 - 156 |
+Material: Plasma Método: QUIMICA SECA
+Data Assinatura: 17/12/2026 00:12:10
+SÓDIO
+Resultado Valor de Referência:
+131 137 - 145 mmol/L mmol/L
+71000003 - 15/12/2026 - 134 | 71000002 - 14/12/2026 - 137 | 71000001 - 13/12/2026 - 133 | 71000000 - 12/12/2026 - 137 |
+Material: SORO Método: QUIMICA SECA
+Data Assinatura: 17/12/2026 00:12:23
+POTÁSSIO
+Resultado Valor de Referência:
+Soro: 3,5 - 5,1 mmol/L
+Plasma: 0,1 - 0,7 mmol/L
+inferior ao intervalo do soro.
+3,4 mmol/L
+71000003 - 15/12/2026 - 3,4 | 71000002 - 14/12/2026 - 3,0 | 71000001 - 13/12/2026 - 3,3 | 71000000 - 12/12/2026 - 3,2 |
+Material: SORO Método: QUIMICA SECA
+Data Assinatura: 17/12/2026 00:12:25
+UREIA
+Resultado Valor de Referência:
+Masculino: 19 - 43 mg/dL 22 Feminino: 15 - 36 mg/dL mg/dL
+71000003 - 15/12/2026 - 23 | 71000002 - 14/12/2026 - 28 | 71000001 - 13/12/2026 - 33 | 71000000 - 12/12/2026 - 38 |
+Material: SORO Método: QUIMICA SECA
+DRA BIOMEDICA FICTICIA A
+BIOMÉDICA
+CRBM: 10001
+Data Assinatura: 17/12/2026 00:50:50
+Data da Impressão: 17/12/2026 17:36:16 Página: 4/6
+Hospital Ficticio
+Rua Ficticia, 100 -
+Bairro Ficticio - SP
+CEP: 00000-000
+RA: 70000099 - PACIENTE FICTICIO DA SILVA - ni - 34 anos 10 meses 11 dias
+Dr.(a): 100000 - MEDICO FICTICIO Entrada: 16/12/2026 09:25:33
+Recebido: 16/12/2026 23:34:22
+Unidade: HF-HOSPITAL FICTICIO - Posto: 000058 - CTI Solicitação: 400000 Local de Entrega:
+43-CTI - Quarto: 1000 - Leito: 1001
+CREATININA
+Creatinina Valor de Referência:
+0 – 7 dias: 0,6 - 1,1 mg/dL
+7 dias – 1 mês: 0,3 - 0,7 mg/dL
+1 mês – 1 ano: 0,2 - 0,4 mg/dL
+1 ano – 18 anos: 0,2 - 0,7 mg/dL
+A partir de 19 anos:
+Feminino: 0,52 - 1,04 mg/dL
+Masculino: 0,66 - 1,25 mg/dL
+0,30 mg/dL
+71000003 - 15/12/2026 - 0,40 | 71000002 - 14/12/2026 - 0,40 | 71000001 - 13/12/2026 - 0,30 | 71000000 - 12/12/2026 - 0,40 |
+eGFR
+Normal: ≥ 90 mL/min/1,73m²
+Redução Leve da função renal: 60 a 89 mL/min/1,73m²
+(pode ser normal para idosos, mas sugere monitoramento em adultos jovens)
+Sugestivo de Doença Renal Crônica (DRC): <60 mL/min/1,73m² por mais de 3
+meses
+Método: Cálculo
+> 90 mL/min/1,73m²
+* O valor do eGFR isoladamente não deve ser considerado para o diagnóstico de Doença Renal Crônica (RDC). Outros dados do paciente
+devem ser correlacionados.
+Nota: Mudança no cálculo da estimativa da Taxa de Filtração Glomerular a partir de 16/04/2026 (vide referência)
+Cálculo da estimativa da Taxa de Filtração Glomerular (eGFR) pela fórmula CKD-EPI Versão 2021 que retirou do cálculo o critério de
+afrodescendência.
+Esta equação é válida para pacientes acima de 18 anos. Deve-se ter cautela na interpretação da eGFR em gestantes e em pacientes com
+alterações importantes da massa muscular ou da produção e secreção da creatinina.
+Referência:
+Delgado, C et al. A Unifying Approach for GFR Estimation: Recommendations of the NKF-ASN Task Force on Reassessing the Inclusion of Race
+in Diagnosing Kidney Disease. AM J Kidney Dis. 2022 Feb:79(2):268-288.e1.
+Nota:
+O método utilizado nesta dosagem sofre interferência da presença de dipirona e N-Acetilcisteína provocando diminuição do resultado. Faça
+contato com o laboratório se necessário a repetição por outra metodologia.
+Material: SORO Método: QUIMICA SECA
+Data Assinatura: 17/12/2026 00:51:04
+Data da Impressão: 17/12/2026 17:36:16 Página: 5/6
+Hospital Ficticio
+Rua Ficticia, 100 -
+Bairro Ficticio - SP
+CEP: 00000-000
+RA: 70000099 - PACIENTE FICTICIO DA SILVA - ni - 34 anos 10 meses 11 dias
+Dr.(a): 100000 - MEDICO FICTICIO Entrada: 16/12/2026 09:25:33
+Recebido: 16/12/2026 23:34:22
+Unidade: HF-HOSPITAL FICTICIO - Posto: 000058 - CTI Solicitação: 400000 Local de Entrega:
+43-CTI - Quarto: 1000 - Leito: 1001
+MAGNÉSIO
+Resultado Valor de Referência:
+1,7 1,6 - 2,3 mg/dL mg/dL
+71000003 - 15/12/2026 - 1,8 | 71000002 - 14/12/2026 - 1,9 | 71000001 - 13/12/2026 - 1,9 | 71000000 - 12/12/2026 - 1,9 |
+Material: SORO Método: QUIMICA SECA
+Data Assinatura: 17/12/2026 00:50:50
+FÓSFORO, SORO
+Resultado Valor de Referência:
+3,1 2,5 - 4,5 mg/dL mg/dL
+71000003 - 15/12/2026 - 2,9 | 71000002 - 14/12/2026 - 3,6 | 71000001 - 13/12/2026 - 3,4 | 71000000 - 12/12/2026 - 3,2 |
+Material: SORO Método: QUIMICA SECA
+Data Assinatura: 17/12/2026 00:51:10
+ALBUMINA
+Resultado Valor de Referência:
+ 3,5 a 5,0 g/dL
+1,8 g/dL
+71000003 - 15/12/2026 - 1,9 |
+Material: SORO Método: QUIMICA SECA
+Data Assinatura: 17/12/2026 00:51:10
+PROTEINAS TOTAIS E FRAÇÕES
+ Valor de Referência
+Proteina Total 5,70 g/dL 6,3 - 8,2 g/dL
+71000003 - 15/12/2026 - 6,00 |
+Albumina 1,80 g/dL 3,5 a 5,0 g/dL
+71000003 - 15/12/2026 - 1,90 |
+Globulina 3,90 g/dL
+71000003 - 15/12/2026 - 4,10 |
+Razão Albumina/Globulina 0,46
+71000003 - 15/12/2026 - 0,46 |
+Material: SORO Método: QUIMICA SECA

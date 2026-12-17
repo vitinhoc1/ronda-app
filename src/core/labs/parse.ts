@@ -4,6 +4,8 @@
 import type { ISODate, LabResult, LabStatus } from '../types';
 import { parseBRDate } from '../util';
 import { findLabDef, LAB_BY_CODE, type LabDef } from './catalog';
+import { normalizeMVTable } from './mvTable';
+import { normalizeEvolutiveReport } from './evolutive';
 
 export type ParsedLab = Omit<LabResult, 'id' | 'admissionId' | 'importedAt' | 'source' | 'collectedDate'> & {
   collectedDate?: ISODate;
@@ -211,7 +213,8 @@ export function parseLabText(
   input: string,
   opts: { defaultDate?: ISODate; aliases?: { pattern: string; code: string }[] } = {},
 ): LabParseResult {
-  const text = stripHtml(input).replace(/\r/g, '');
+  const text0 = stripHtml(input).replace(/\r/g, '');
+  const text = normalizeEvolutiveReport(text0) ?? normalizeMVTable(text0) ?? text0;
   const aliases = opts.aliases ?? [];
   const lines = text.split('\n');
   const ctx: Ctx = { status: 'final', corrected: false, date: opts.defaultDate };
@@ -312,7 +315,8 @@ export function parseLabText(
     groups.set(k, g);
   }
   for (const g of groups.values()) {
-    const uniq = Array.from(new Map(g.map((r) => [r.display, r])).values());
+    // "1,8" e "1,80" são o mesmo resultado (exame repetido em outro painel do laudo)
+    const uniq = Array.from(new Map(g.map((r) => [r.value !== null && !/[<>≤≥]/.test(r.display) ? `n${r.value}` : r.display, r])).values());
     if (uniq.length === 1) { final.push(uniq[0]); continue; }
     const corrected = uniq.filter((r) => r.corrected);
     if (corrected.length === 1) { final.push(corrected[0]); continue; }
@@ -328,7 +332,7 @@ export function parseLabText(
   if (final.some((r) => r.status !== 'final')) warnings.push('Há resultados parciais ou preliminares.');
 
   const dates = Array.from(new Set(final.map((r) => r.collectedDate).filter(Boolean) as string[])).sort();
-  return { results: final, conflicts, undated, dates, cleanText: text, warnings };
+  return { results: final, conflicts, undated, dates, cleanText: text0, warnings };
 }
 
 function parseSegment(def: LabDef, seg: string, fseg: string, ctx: Ctx): Omit<ParsedLab, 'name' | 'status' | 'line'>[] {
