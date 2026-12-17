@@ -73,16 +73,19 @@ export function normalizeEvolutiveReport(text: string): string | undefined {
   const cur = (f.match(/RECEBIDO:?\s*(\d{2}\/\d{2}\/\d{4})/) ?? f.match(/COLETA:?\s*(\d{2}\/\d{2}\/\d{4})/) ?? f.match(/ENTRADA:?\s*(\d{2}\/\d{2}\/\d{4})/))?.[1];
   const out: string[] = [];
   const seen = new Set<string>();
-  const add = (date: string | undefined, code: string, value: string, unit = '') => {
+  // "AMOSTRA nº": coletas diferentes no mesmo dia ficam separadas (nunca juntadas)
+  const tag = (date: string | undefined, id?: string) => (date ? `${date}${id ? ` AMOSTRA ${id}` : ''}: ` : '');
+  const add = (date: string | undefined, code: string, value: string, unit = '', id?: string) => {
     if (!value || value === '---') return;
-    const k = `${date}|${code}|${value.replace(',', '.').replace(/0+$/, '')}`;
+    const k = `${date}|${id ?? ''}|${code}|${value.replace(',', '.').replace(/0+$/, '')}`;
     if (seen.has(k)) return;
     seen.add(k);
-    out.push(`${date ? `${date}: ` : ''}${nameOf(code)} ${value}${unit ? ` ${unit}` : ''}`);
+    out.push(`${tag(date, id)}${nameOf(code)} ${value}${unit ? ` ${unit}` : ''}`);
   };
 
   let title: string | undefined; // exame isolado em curso
   let cols: string[] | undefined; // datas das colunas anteriores (tabela)
+  let colIds: string[] = []; // nº da amostra de cada coluna
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const fl = fold(line);
@@ -92,9 +95,10 @@ export function normalizeEvolutiveReport(text: string): string | undefined {
     // cabeçalho de colunas: "74228129" / "15/12/2026" (repetido para cada data anterior)
     if (/^\d{5,}$/.test(line) && DATE.test(lines[i + 1] ?? '')) {
       const ds: string[] = [];
-      while (/^\d{5,}$/.test(lines[i] ?? '') && DATE.test(lines[i + 1] ?? '')) { ds.push(lines[i + 1].match(DATE)![0]); i += 2; }
+      const ids: string[] = [];
+      while (/^\d{5,}$/.test(lines[i] ?? '') && DATE.test(lines[i + 1] ?? '')) { ids.push(lines[i]); ds.push(lines[i + 1].match(DATE)![0]); i += 2; }
       i--;
-      cols = ds; title = undefined;
+      cols = ds; colIds = ids; title = undefined;
       continue;
     }
 
@@ -104,7 +108,7 @@ export function normalizeEvolutiveReport(text: string): string | undefined {
       const n = line.split(/\s+/).length;
       for (let k = i + 1; k <= i + 3 && k < lines.length; k++) {
         const ds = lines[k].match(/\d{2}\/\d{2}\/\d{4}/g);
-        if (ds && ds.length === n && /^[\d/\s]+$/.test(lines[k])) { cols = ds; title = undefined; i = k; break; }
+        if (ds && ds.length === n && /^[\d/\s]+$/.test(lines[k])) { cols = ds; colIds = line.split(/\s+/); title = undefined; i = k; break; }
       }
       if (cols && i > 0 && lines[i].includes('/')) continue;
     }
@@ -113,7 +117,7 @@ export function normalizeEvolutiveReport(text: string): string | undefined {
     HIST.lastIndex = 0;
     if (HIST.test(line)) {
       HIST.lastIndex = 0;
-      if (title) for (const m of line.matchAll(HIST)) add(m[2], title, m[3].replace(/\s+/g, ''));
+      if (title) for (const m of line.matchAll(HIST)) add(m[2], title, m[3].replace(/\s+/g, ''), '', m[1]);
       continue;
     }
 
@@ -134,15 +138,15 @@ export function normalizeEvolutiveReport(text: string): string | undefined {
       while (j < tk.length && !NUM.test(tk[j]) && tk[j] !== '---') { if (!unit) unit = tk[j]; j++; }
       const prev = tk.slice(j, j + cols.length);
       const def = LAB_BY_CODE.get(code);
-      if (code === 'LEUCO') { add(cur, code, abs ?? first); prev.forEach((v, n) => add(cols![n], code, v)); continue; }
+      if (code === 'LEUCO') { add(cur, code, abs ?? first); prev.forEach((v, n) => add(cols![n], code, v, '', colIds[n])); continue; }
       if (def?.percent) {
         if (pct) out.push(`${cur ? `${cur}: ` : ''}${nameOf(code)} ${pct} %${abs ? ` ${abs} /mm³` : ''}`);
         else add(cur, code, first, unit);
-        prev.forEach((v, n) => { if (NUM.test(v)) out.push(`${cols![n]}: ${nameOf(code)} ${v} /mm³`); });
+        prev.forEach((v, n) => { if (NUM.test(v)) out.push(`${tag(cols![n], colIds[n])}${nameOf(code)} ${v} /mm³`); });
         continue;
       }
       add(cur, code, pct ?? first, /^\/u?l$/i.test(unit) ? '' : unit);
-      prev.forEach((v, n) => add(cols![n], code, v));
+      prev.forEach((v, n) => add(cols![n], code, v, '', colIds[n]));
       continue;
     }
 

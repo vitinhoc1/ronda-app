@@ -151,6 +151,8 @@ interface Ctx {
   status: LabStatus;
   corrected: boolean;
   columnDates?: FoundDate[];
+  /** Coleta dentro do dia (amostra do laudo ou ordem: "2" = 2ª coleta). */
+  sample?: string;
 }
 
 const LEAD_NOISE = /^\s*(?:\[[^\]]*\]\s*|\d{2,}\s*[-–:.]\s*|[-*•·>]+\s*|\d+\)\s*)+/;
@@ -225,6 +227,18 @@ export function parseLabText(
   if (docStatus) ctx.status = docStatus;
   const results: ParsedLab[] = [];
   const warnings: string[] = [];
+  // Mesma data em outra linha/cabeçalho = outra coleta (horários diferentes): nunca juntar,
+  // na ordem enviada. Textos normalizados (laudo evolutivo/tabela MV) trazem "AMOSTRA nº".
+  const ordinal = text === text0;
+  const seenDates = new Map<string, number>();
+  const startCollection = (iso: ISODate, time: string | undefined, rest: string) => {
+    const am = rest.match(/^\s*AMOSTRA\s+(\w+)/);
+    if (am) { ctx.sample = am[1]; return; }
+    const k = `${iso}|${time ?? ''}`;
+    const n = (seenDates.get(k) ?? 0) + 1;
+    seenDates.set(k, n);
+    ctx.sample = ordinal && n > 1 ? String(n) : undefined;
+  };
 
   // ano para datas curtas ("- 11/12: HB …"): o da data de referência; se ficar no futuro, ano anterior
   const refISO = opts.defaultDate ?? opts.refDate ?? new Date().toISOString().slice(0, 10);
@@ -274,6 +288,7 @@ export function parseLabText(
         if (collected) {
           ctx.date = collected.iso;
           ctx.time = collected.time;
+          startCollection(collected.iso, collected.time, folded.slice(collected.end));
           ctx.columnDates = undefined;
           ctx.corrected = false;
           if (!docStatus) ctx.status = statusOf(folded) ?? 'final';
@@ -287,6 +302,7 @@ export function parseLabText(
     const lead = dates[0];
     if (lead && cands[0].start > lead.index && /^[\s\-•*]*$/.test(folded.slice(0, lead.index))) {
       ctx.date = lead.iso; ctx.time = lead.time; ctx.columnDates = undefined; ctx.corrected = false;
+      startCollection(lead.iso, lead.time, folded.slice(lead.end));
     }
     for (let ci = 0; ci < cands.length; ci++) {
       const c = cands[ci];
@@ -301,6 +317,7 @@ export function parseLabText(
           name,
           status: ctx.status,
           corrected: lineCorrected || ctx.corrected || undefined,
+          ...(ctx.sample && p.collectedDate === ctx.date ? { sample: ctx.sample } : {}),
           line: line.trim(),
         });
       }
@@ -312,7 +329,7 @@ export function parseLabText(
   const conflicts: LabParseResult['conflicts'] = [];
   const groups = new Map<string, ParsedLab[]>();
   for (const r of results) {
-    const k = `${r.code}|${r.collectedDate ?? '?'}|${r.collectedTime ?? ''}`;
+    const k = `${r.code}|${r.collectedDate ?? '?'}|${r.collectedTime ?? ''}|${r.sample ?? ''}`;
     const g = groups.get(k) ?? [];
     g.push(r);
     groups.set(k, g);

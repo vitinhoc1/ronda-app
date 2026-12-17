@@ -247,6 +247,11 @@ export interface LabResult {
   /** Data (e hora) da coleta. */
   collectedDate: ISODate;
   collectedTime?: string;
+  /**
+   * Coleta, quando há mais de uma no mesmo dia sem horário: número da amostra/pedido do laudo
+   * ("74177451") ou a ordem em que apareceu ("2"). Coletas diferentes nunca são juntadas.
+   */
+  sample?: string;
   releasedAt?: string;
   importedAt: ISODateTime;
   status: LabStatus;

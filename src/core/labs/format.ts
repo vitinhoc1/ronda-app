@@ -2,7 +2,7 @@ import type { ISODate, LabResult } from '../types';
 import { fmtBR } from '../util';
 import { HIDDEN_FROM_LINE, LAB_BY_CODE, LAB_DEFS, STANDARD_ORDER } from './catalog';
 
-type LabLike = Pick<LabResult, 'code' | 'display' | 'value' | 'refLow' | 'refHigh' | 'flag' | 'critical' | 'collectedDate' | 'collectedTime' | 'unit'> & { importedAt?: string; status?: LabResult['status']; corrected?: boolean };
+type LabLike = Pick<LabResult, 'code' | 'display' | 'value' | 'refLow' | 'refHigh' | 'flag' | 'critical' | 'collectedDate' | 'collectedTime' | 'unit'> & { sample?: string } & { importedAt?: string; status?: LabResult['status']; corrected?: boolean };
 
 export type Abnormality = 'high' | 'low' | 'critical' | 'flag' | null;
 
@@ -77,12 +77,45 @@ export function lineItems<T extends LabLike>(results: T[]): { label: string; tex
   return items;
 }
 
-/** "DD/MM/AAAA – HB 10,6 | HT 32,6 | ..." (apenas resultados da mesma data). */
+/** Identifica a coleta dentro do dia: horário e/ou amostra. */
+export const collectionKey = (r: { collectedTime?: string; sample?: string }) => `${r.collectedTime ?? ''}|${r.sample ?? ''}`;
+
+export interface Collection<T> { key: string; time?: string; sample?: string; label: string; results: T[] }
+
+/**
+ * Coletas de uma data, em ordem (horário; depois número da amostra; sem identificação por último
+ * quando há amostras numeradas, pois é o resultado atual do laudo). Coletas nunca são juntadas.
+ */
+export function collectionsOn<T extends LabLike>(results: T[], date: ISODate): Collection<T>[] {
+  const m = new Map<string, T[]>();
+  for (const r of results) if (r.collectedDate === date) m.set(collectionKey(r), [...(m.get(collectionKey(r)) ?? []), r]);
+  const list = [...m.entries()].map(([key, rs]) => ({ key, time: rs[0].collectedTime, sample: rs[0].sample, results: rs }));
+  const rank = (c: { time?: string; sample?: string }) => {
+    if (c.time) return `0${c.time}`;
+    if (c.sample && /^\d+$/.test(c.sample)) return `1${c.sample.padStart(12, '0')}`;
+    if (c.sample) return `1${c.sample}`;
+    // sem horário/amostra: primeira coleta quando as outras são ordinais ("2", "3"); senão, a atual (última)
+    return list.some((x) => x.sample && x.sample.length > 3) ? '2' : '0';
+  };
+  list.sort((a, b) => (rank(a) < rank(b) ? -1 : rank(a) > rank(b) ? 1 : 0));
+  return list.map((c, i) => ({ ...c, label: list.length < 2 ? '' : c.time ? c.time : `${i + 1}ª coleta` }));
+}
+
+/** "DD/MM/AAAA – HB 10,6 | HT 32,6 | ..." (apenas resultados da mesma data; uma linha por coleta). */
 export function formatLabLine<T extends LabLike>(results: T[], date?: ISODate): string {
+  const d = date ?? results[0]?.collectedDate;
+  if (d) {
+    const cols = collectionsOn(results, d);
+    if (cols.length > 1) {
+      return cols
+        .map((c) => { const items = lineItems(c.results); return items.length ? `${fmtBR(d)} ${c.time ?? `(${c.label})`} – ${items.map((i) => i.text).join(' | ')}` : ''; })
+        .filter(Boolean)
+        .join('\n');
+    }
+  }
   const sameDate = date ? results.filter((r) => r.collectedDate === date) : results;
   const items = lineItems(sameDate);
   if (!items.length) return '';
-  const d = date ?? sameDate[0]?.collectedDate;
   return `${d ? fmtBR(d) : 'DATA NÃO CONFIRMADA'} – ${items.map((i) => i.text).join(' | ')}`;
 }
 

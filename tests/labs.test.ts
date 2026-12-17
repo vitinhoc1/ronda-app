@@ -167,8 +167,9 @@ describe('mesclagem com resultados existentes', () => {
   it('evita duplicidade, atualiza parcial, aponta divergência e novos', () => {
     const p = parseLabText('Coleta 15/12/2026\nHemoglobina 10,6\nPotássio 4,0\nSódio 140').results;
     expect(compareWithExisting(p, existing).map((d) => d.kind)).toEqual(['duplicado', 'atualiza', 'novo']);
+    // mesmo dia sem horário e valor diferente: outra coleta (nunca juntar), não divergência
     const q = parseLabText('Coleta 15/12/2026\nHemoglobina 9,1').results;
-    expect(compareWithExisting(q, existing)[0].kind).toBe('diverge');
+    expect(compareWithExisting(q, existing).map((d) => [d.kind, d.parsed.sample])).toEqual([['novo', '2']]);
   });
 });
 

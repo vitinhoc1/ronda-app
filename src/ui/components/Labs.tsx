@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useState } from 'react';
 import type { ISODate, LabResult } from '../../core/types';
-import { abnormality, lineItems, DISPLAY_LABEL } from '../../core/labs/format';
+import { abnormality, collectionKey, collectionsOn, lineItems, DISPLAY_LABEL } from '../../core/labs/format';
 import { LAB_BY_CODE, STANDARD_ORDER, LAB_DEFS } from '../../core/labs/catalog';
 import { fmtBR, fmtBRShort, brNumber } from '../../core/util';
 
@@ -10,11 +10,19 @@ import { fmtBR, fmtBRShort, brNumber } from '../../core/util';
  * Espaços reais entre os itens permitem quebra de linha também no Safari.
  */
 export function LabLine({ results, date, showDate = true }: { results: LabResult[]; date: ISODate; showDate?: boolean; all?: LabResult[] }) {
-  const items = lineItems(results.filter((r) => r.collectedDate === date));
+  // Coletas diferentes no mesmo dia (horários/amostras) ficam em linhas separadas, na ordem
+  const cols = collectionsOn(results, date);
+  if (cols.length > 1) return <>{cols.map((c) => <OneLine key={c.key} results={c.results} date={date} showDate={showDate} label={c.label} />)}</>;
+  return <OneLine results={results.filter((r) => r.collectedDate === date)} date={date} showDate={showDate} />;
+}
+
+function OneLine({ results, date, showDate, label }: { results: LabResult[]; date: ISODate; showDate: boolean; label?: string }) {
+  const items = lineItems(results);
   if (!items.length) return null;
   return (
     <div className="labline">
-      {showDate && <><b className="it">{fmtBR(date)} –</b>{' '}</>}
+      {showDate && <><b className="it">{fmtBR(date)}{label ? ` (${label})` : ''} –</b>{' '}</>}
+      {!showDate && label && <><b className="it">{label} –</b>{' '}</>}
       {items.map((it, i) => {
         const ab = abnormality(it.r);
         const cls = ab === 'critical' ? 'crit' : ab === 'high' ? 'hi' : ab === 'low' ? 'lo' : ab === 'flag' ? 'fl' : '';
@@ -46,8 +54,13 @@ export function LabTable({ results, dates, onSelect }: { results: LabResult[]; d
     for (const c of present) if (!out.includes(c)) out.push(c);
     return out;
   }, [results]);
-  const cell = (code: string, d: ISODate) => {
-    const rs = results.filter((r) => r.code === code && r.collectedDate === d).sort((a, b) => ((a.collectedTime ?? '') < (b.collectedTime ?? '') ? 1 : -1));
+  // Uma coluna por coleta: mesma data com horários/amostras diferentes vira colunas separadas
+  const cols = useMemo(() => dates.flatMap((d) => {
+    const cs = collectionsOn(results, d);
+    return cs.length ? cs.map((c) => ({ d, key: c.key, label: c.label })) : [{ d, key: '', label: '' }];
+  }), [results, dates]);
+  const cell = (code: string, d: ISODate, key: string) => {
+    const rs = results.filter((r) => r.code === code && r.collectedDate === d && collectionKey(r) === key);
     return rs[0];
   };
   return (
@@ -56,20 +69,20 @@ export function LabTable({ results, dates, onSelect }: { results: LabResult[]; d
         <thead>
           <tr>
             <th>Exame</th>
-            {dates.map((d) => <th key={d}>{fmtBRShort(d)}</th>)}
+            {cols.map((c) => <th key={`${c.d}${c.key}`}>{fmtBRShort(c.d)}{c.label && <div className="tiny faint">{c.label}</div>}</th>)}
           </tr>
         </thead>
         <tbody>
           {codes.map((c) => (
             <tr key={c}>
               <td>{DISPLAY_LABEL[c] ?? c.replace('_ABS', ' (abs)')}</td>
-              {dates.map((d) => {
-                const r = cell(c, d);
-                if (!r) return <td key={d} className="faint">–</td>;
+              {cols.map(({ d, key }) => {
+                const r = cell(c, d, key);
+                if (!r) return <td key={`${d}${key}`} className="faint">–</td>;
                 const ab = abnormality(r);
                 const color = ab === 'critical' || ab === 'high' ? 'var(--red)' : ab === 'low' ? 'var(--accent)' : ab === 'flag' ? '#c26f00' : undefined;
                 return (
-                  <td key={d} style={{ color, fontWeight: ab ? 700 : 400, cursor: onSelect ? 'pointer' : undefined }} onClick={() => onSelect?.(r)}>
+                  <td key={`${d}${key}`} style={{ color, fontWeight: ab ? 700 : 400, cursor: onSelect ? 'pointer' : undefined }} onClick={() => onSelect?.(r)}>
                     {r.display}{r.unit === '%' && LAB_BY_CODE.get(c)?.percent ? '%' : ''}{r.status !== 'final' ? '*' : ''}
                   </td>
                 );

@@ -4,7 +4,7 @@ import { AiNote, NavBar, Empty } from '../components/ui';
 import { SourcePicker } from '../components/SourcePicker';
 import { parseLabText, type ParsedLab } from '../../core/labs/parse';
 import { compareWithExisting, type MergeKind } from '../../core/labs/merge';
-import { formatLabLine } from '../../core/labs/format';
+import { collectionKey, collectionsOn, formatLabLine } from '../../core/labs/format';
 import { LAB_BY_CODE } from '../../core/labs/catalog';
 import { bedLabel } from '../../core/beds';
 import { fmtBR, nameKey, norm, todayISO } from '../../core/util';
@@ -153,7 +153,11 @@ export function ImportLabs({ admissionId, integration }: { admissionId?: string;
             {date === visitDate && <span className="tag blue">atuais</span>}
           </div>
           <div className="list">
-            {list.map((r) => {
+            {(() => {
+              // coletas diferentes no mesmo dia: identificadas na ordem enviada, nunca juntadas
+              const lbl = new Map(date === '?' ? [] : collectionsOn(list.map((r) => ({ ...r.p, collectedDate: date })) as never, date).map((c: { key: string; label: string }) => [c.key, c.label]));
+              return list.map((r) => {
+              const coleta = lbl.get(collectionKey(r.p));
               const i = rows.indexOf(rows.find((x) => x.p === r.p)!);
               const def = LAB_BY_CODE.get(r.p.code.replace('_ABS', ''));
               return (
@@ -167,6 +171,7 @@ export function ImportLabs({ admissionId, integration }: { admissionId?: string;
                       <span className={`tag ${KIND[r.kind][1]}`}>{KIND[r.kind][0]}</span>
                       {r.p.status !== 'final' && <span className="tag orange">{r.p.status}</span>}
                       {r.p.corrected && <span className="tag blue">corrigido</span>}
+                      {coleta && <span className="tag blue">{coleta}</span>}
                       {r.p.conflict && <span className="tag red">divergente no laudo</span>}
                       {r.p.flag && <span className="tag">flag {r.p.flag}</span>}
                     </div>
@@ -175,7 +180,8 @@ export function ImportLabs({ admissionId, integration }: { admissionId?: string;
                   </div>
                 </div>
               );
-            })}
+            });
+            })()}
           </div>
           {date !== '?' && (
             <div className="card tight small"><span className="faint">Linha: </span>{formatLabLine(list.filter((r) => r.include).map((r) => ({ ...r.p, display: r.display, collectedDate: date })) as never, date) || <Empty>nada selecionado</Empty>}</div>
