@@ -23,7 +23,7 @@ const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').t
 /** Ordem importa: endoscopia antes de imagem (EDA não é imagem radiológica); prescrição por último. */
 const TASK_RULES: [StatusFlag, RegExp][] = [
   ['transfusao', /TRANSFUS|HEMOTRANSF|CONCENTRADO DE (HEMACIAS|PLAQUETAS)|PLASMA FRESCO|CRIOPRECIPITADO/],
-  ['cross', /\bCROSS\b|REGULACAO (DE VAGA|ESTADUAL)/],
+  ['cross', /\bCROSS?(AR|ADO|ADA)?\b|\bREGULACAO\b(?! GLIC)|\bREGULAR VAGA\b/],
   ['alta', /^ALTA\b|\b(DAR|DADA|DE|RECEBE|RECEBEU|SUMARIO DE|RELATORIO DE|ORIENTACOES DE) ALTA\b/],
   ['endoscopia', /\b(EDA|ENDOSCOPIA|COLONO|COLONOSCOPIA|CPRE|RETOSSIGMOIDOSCOPIA|ECOENDOSCOPIA|ENTEROSCOPIA)\b/],
   ['interconsulta', /PARECER|INTERCONSULTA|\bIC\b|AVALIACAO (DA|DO|DE|COM)\b|SOLICITAR (A )?(CARDIO|NEFRO|NEURO|VASCULAR|CLINICA|INFECTO|UROLOGIA|GINECO|HEMATO|PNEUMO|ORTOPEDIA|PSIQUIATRIA)/],

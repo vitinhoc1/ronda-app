@@ -67,4 +67,16 @@ describe('símbolos de status', () => {
     toggleMark(a, 'alta', '2026-12-17');
     expect(statusOf(a, '2026-12-17')).toEqual([]);
   });
+
+  it('CROSS: variações de escrita, solicitada ou concluída', () => {
+    for (const t of ['COLOCAR NO CROSS', 'Colocar no cross', 'Inserir no Cross', 'Crossar paciente', 'Paciente crossado', 'CROS', 'Colocar na regulação', 'Pedir vaga na regulação estadual'])
+      expect(flagFromText(t)).toBe('cross');
+    expect(flagFromText('Ajustar regulação glicêmica')).toBeUndefined();
+    const a = adm();
+    a.tasks = [{ ...task('Colocar no CROSS', 'done'), doneAt: '2026-12-16T10:00:00' }];
+    expect(statusIcons(a, '2026-12-17')).toBe('©️'); // concluída ontem: continua (CROSS vale até desmarcar)
+    expect(statusIcons(a, '2026-12-15')).toBe('');
+    a.tasks = [task('Colocar no cross', 'requested')];
+    expect(statusIcons(a, '2026-12-17')).toBe('©️');
+  });
 });
