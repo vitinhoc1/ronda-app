@@ -67,7 +67,6 @@ button { cursor: pointer; }
 .screen {
   flex: 1;
   overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
   /* Sem padding-top no contêiner de rolagem: o Safari soma esse padding ao "top" dos
      elementos sticky (barra do modo visita, abas do paciente). O espaço do topo vem do ::before. */
   padding: 0 14px calc(var(--tabbar-h) + var(--safe-bottom) + 24px);
@@ -252,14 +251,14 @@ button.row:active, .row.tappable:active { background: var(--fill); }
 .labtable th, .labtable td { padding: 6px 6px; border-bottom: 0.5px solid var(--sep); text-align: right; white-space: nowrap; }
 .labtable th:first-child, .labtable td:first-child { text-align: left; position: sticky; left: 0; background: var(--card); font-weight: 700; }
 .labtable th { font-size: 11.5px; color: var(--text-2); }
-.scroll-x { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.scroll-x { overflow-x: auto; }
 .chart { width: 100%; height: auto; display: block; touch-action: pan-y; }
 .chart text { fill: var(--text-2); font-size: 10px; }
 
 /* ---------- Formulários ---------- */
 .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
 .field > span { font-size: 12px; font-weight: 700; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.03em; }
-.input, .textarea, .select { width: 100%; border: 0.5px solid var(--sep); background: var(--bg-2); border-radius: 11px; padding: 10px 12px; font-size: 16px; outline: none; }
+.input, .textarea, .select { width: 100%; min-width: 0; max-width: 100%; border: 0.5px solid var(--sep); background: var(--bg-2); border-radius: 11px; padding: 10px 12px; font-size: 16px; outline: none; }
 :root[data-theme='dark'] .input, :root[data-theme='dark'] .textarea, :root[data-theme='dark'] .select { background: #2c2c2e; }
 .input:focus, .textarea:focus, .select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(10, 100, 255, 0.15); }
 .textarea { min-height: 80px; resize: vertical; line-height: 1.4; }
@@ -272,11 +271,11 @@ button.row:active, .row.tappable:active { background: var(--fill); }
 
 /* ---------- Folhas / modais ---------- */
 .sheet-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.35); z-index: 50; display: flex; align-items: flex-end; justify-content: center; animation: fade 0.18s ease; }
-.sheet { background: var(--bg); width: 100%; max-width: 720px; max-height: 92vh; border-radius: 18px 18px 0 0; display: flex; flex-direction: column; animation: up 0.24s cubic-bezier(0.2, 0.9, 0.3, 1); padding-bottom: var(--safe-bottom); }
-.sheet.full { height: 96vh; max-height: 96vh; }
+.sheet { background: var(--bg); width: 100%; max-width: 720px; max-height: 92vh; max-height: calc(100dvh - var(--safe-top) - 10px); border-radius: 18px 18px 0 0; display: flex; flex-direction: column; animation: up 0.24s cubic-bezier(0.2, 0.9, 0.3, 1); padding-bottom: var(--safe-bottom); }
+.sheet.full { height: 96vh; max-height: 96vh; height: calc(100dvh - var(--safe-top) - 10px); max-height: calc(100dvh - var(--safe-top) - 10px); }
 .sheet-head { display: flex; align-items: center; gap: 6px; padding: 8px 8px 6px; border-bottom: 0.5px solid var(--sep); }
 .sheet-head .title { flex: 1; text-align: center; font-weight: 700; }
-.sheet-body { overflow-y: auto; padding: 12px 14px 20px; flex: 1; -webkit-overflow-scrolling: touch; }
+.sheet-body { overflow-y: auto; padding: 12px 14px 20px; flex: 1; min-height: 0; overscroll-behavior: contain; }
 .grabber { width: 36px; height: 5px; border-radius: 3px; background: var(--fill-2); margin: 6px auto 0; }
 .actionsheet .row { justify-content: center; font-size: 17px; color: var(--accent); }
 @keyframes up { from { transform: translateY(40px); opacity: 0.4; } to { transform: none; opacity: 1; } }
@@ -328,3 +327,7 @@ button.row:active, .row.tappable:active { background: var(--fill); }
   .screen::before { display: none; }
   body { background: #fff; color: #000; }
 }
+
+/* iOS: campos de data/hora têm largura mínima própria e transbordavam da grade */
+input[type='date'].input, input[type='time'].input, input[type='datetime-local'].input { -webkit-appearance: none; appearance: none; min-height: 44px; text-align: left; }
+.grid2 > * { min-width: 0; }

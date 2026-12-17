@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon } from './Icon';
 import { useApp } from '../ctx';
@@ -28,7 +29,9 @@ export function Sheet({ title, onClose, children, right, full, left }: { title?:
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
-  return (
+  // Renderizada no <body> (portal): no Safari, um elemento "fixed" dentro da tela rolável
+  // rolava junto com ela e ficava sob a barra de abas, escondendo o botão Salvar.
+  return createPortal(
     <div className="sheet-backdrop" onClick={onClose} role="dialog" aria-modal="true">
       <div className={`sheet ${full ? 'full' : ''}`} onClick={(e) => e.stopPropagation()}>
         <div className="grabber" />
@@ -39,7 +42,8 @@ export function Sheet({ title, onClose, children, right, full, left }: { title?:
         </div>
         <div className="sheet-body">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
