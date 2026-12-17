@@ -131,3 +131,21 @@ export function upper(s: string): string {
 export function clean(s: string | undefined): string {
   return (s ?? '').trim();
 }
+
+/**
+ * Normaliza um link digitado/colado: aceita apenas http(s) (bloqueia javascript:, data: etc.).
+ * Sem esquema, assume https. Retorna undefined se inválido.
+ */
+export function safeLink(raw: string | undefined): string | undefined {
+  const t = (raw ?? '').trim();
+  if (!t) return undefined;
+  const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(t) ? t : `https://${t}`;
+  try {
+    const u = new URL(withScheme);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return undefined;
+    if (!u.hostname.includes('.') && u.hostname !== 'localhost' && !/^\d+\.\d+\.\d+\.\d+$/.test(u.hostname)) return undefined;
+    return u.toString();
+  } catch {
+    return undefined;
+  }
+}

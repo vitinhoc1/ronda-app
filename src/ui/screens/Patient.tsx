@@ -182,6 +182,7 @@ function Overview({ a, onTab }: { a: Admission; onTab: (t: PatientTab) => void }
         <button className="card" style={{ width: '100%', textAlign: 'left', border: 0 }} onClick={() => onTab('imagem')}>
           <h3><Icon name="image" size={15} /> {img.title} {img.date ? `– ${fmtBR(img.date)}` : ''}</h3>
           <div className="small" style={{ display: '-webkit-box', WebkitLineClamp: 4, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{img.summary}</div>
+          {img.link && <a className="btn sm primary" style={{ marginTop: 8 }} href={img.link} target="_blank" rel="noopener noreferrer"><Icon name="image" size={15} /> Abrir exame</a>}
         </button>
       )}
       <div className="grid2" style={{ gap: 10 }}>

@@ -123,6 +123,11 @@ export function RecordTab({ a, onSearch }: { a: Admission; onSearch: () => void 
         </Collapsible>
         <Collapsible id="r-img" title="EXAMES COMPLEMENTARES" defaultOpen={false} right={<button className="btn sm" onClick={(e) => { e.preventDefault(); push({ r: 'importImaging', id: a.id }); }}><Icon name="plus" size={14} /></button>}>
           {imaging.length ? imagingText(imaging) : <Empty>Nenhum exame complementar</Empty>}
+          {imaging.some((r) => r.link) && (
+            <div className="flex wrap" style={{ gap: 6, marginTop: 8, whiteSpace: 'normal' }}>
+              {imaging.filter((r) => r.link).map((r) => <a key={r.id} className="btn sm" href={r.link} target="_blank" rel="noopener noreferrer"><Icon name="image" size={14} /> Abrir {r.title}{r.date ? ` (${fmtBR(r.date)})` : ''}</a>)}
+            </div>
+          )}
         </Collapsible>
         <Collapsible id="r-cd" title="ÚLTIMA CONDUTA MÉDICA" right={<EditBtn e={{ k: 'conduct' }} label="Nova" />}>
           {cd ? <><div className="tiny faint">{fmtDateTime(cd.at)}{cd.date < visitDate ? ' · conduta anterior: revisar se ainda vigente' : ''}</div>{cd.text}</> : <Empty>Nenhuma conduta registrada.</Empty>}

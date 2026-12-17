@@ -13,6 +13,10 @@ App web instalável (PWA) para residentes de Cirurgia Geral organizarem a visita
 
 Depois de aberto uma vez, o app funciona **offline**.
 
+## Usar no computador
+
+Abra o mesmo endereço no Chrome, Edge ou Safari do computador (o PIN pode ser digitado pelo teclado). Os dados ficam **somente no aparelho onde foram cadastrados**: celular e computador não se sincronizam. Para levar os dados de um para o outro, use **Ajustes → Segurança → Exportar backup cifrado** e **Restaurar backup** no outro aparelho (a restauração substitui os dados do destino).
+
 ## Desenvolvimento
 
 ```bash
@@ -33,7 +37,7 @@ Stack: Vite + React + TypeScript, sem backend. OCR com Tesseract.js (português,
 - **Paciente**: cabeçalho compacto (DIH, PO, pendências, críticos, alergias), abas Visão geral, Prontuário, Evolução, Exames, Imagem, Cirúrgico, Histórico e Pendências; navegação anterior/próximo na ordem dos leitos; busca contextual.
 - **Pendências** com círculo de 3 estados (pendente → solicitada → concluída), edição inline, exclusão com desfazer, reordenação por arraste, prioridade, prazo, observação e histórico.
 - **Exames laboratoriais**: importação por texto/HTML, PDF, foto; datas de coleta x liberação; parciais/corrigidos; divergências; linha padronizada (`HB | HT | LEUCO | …`), cores para alterados/críticos, tabela e curvas com faixa de referência e eventos.
-- **Exames de imagem**: resumo extrativo no formato `TC DE ABDOME E PELVE – DD/MM/AAAA:` preservando conclusão, grau de certeza e negativas, com laudo completo.
+- **Exames de imagem**: laudo completo editável, link para o visualizador/PACS (botão "Abrir exame"), resumo extrativo no formato `TC DE ABDOME E PELVE – DD/MM/AAAA:` preservando conclusão, grau de certeza e negativas, com laudo completo.
 - **Prontuário** (estrutura IDENTIFICAÇÃO … PENDÊNCIAS) e **Importar prontuário** (separa evoluções por data, a mais recente como atual, não sobrescreve sem confirmação).
 - **Evolução** "CIRURGIA GERAL – EVOLUÇÃO DIURNA": preenchimento automático, ditado, correção e abreviações, seleção de procedimentos/exames/imagem, rascunho automático, cópia, texto e PDF. Exame físico e sinais vitais nunca são copiados de dias anteriores.
 - **Acompanhamento cirúrgico** diário (dieta, flatos, drenos, diurese, balanço) com gráficos.

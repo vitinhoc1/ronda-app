@@ -76,6 +76,19 @@ export function LockScreen({ onUnlocked }: { onUnlocked: (v: Vault, isNew: boole
     }
   };
 
+  // No computador: digitar o PIN pelo teclado (números, Backspace, Enter)
+  useEffect(() => {
+    if (mode !== 'setup' && mode !== 'confirm' && mode !== 'unlock') return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (/^[0-9]$/.test(e.key)) { e.preventDefault(); press(e.key); }
+      else if (e.key === 'Backspace') { e.preventDefault(); setPin((p) => p.slice(0, -1)); }
+      else if (e.key === 'Enter' && pin.length >= 6) { e.preventDefault(); void submit(pin); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
   useEffect(() => {
     if (mode === 'unlock' && hasPasskey && bioAvail && sessionStorage.getItem('ronda.autobio') !== '0') {
       sessionStorage.setItem('ronda.autobio', '0');

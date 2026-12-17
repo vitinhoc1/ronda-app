@@ -98,17 +98,28 @@ export function summarizeImaging(input: string, opts: { maxSentences?: number } 
   const lines = text.split('\n');
   let mode: 'pre' | 'find' | 'concl' | 'skip' = 'pre';
   const findings: string[] = [];
+  const pre: string[] = [];
+  let sawFindings = false;
   const conclusion: string[] = [];
   for (const raw of lines) {
     const l = raw.trim();
     if (!l) continue;
     const fl = foldSameLength(l);
     if (SECTION_CONCLUSION.test(fl)) { mode = 'concl'; const rest = l.replace(new RegExp(SECTION_CONCLUSION.source, 'i'), ''); if (rest) conclusion.push(rest); continue; }
-    if (SECTION_FINDINGS.test(fl)) { mode = 'find'; const rest = l.replace(new RegExp(SECTION_FINDINGS.source, 'i'), ''); if (rest) findings.push(rest); continue; }
+    if (SECTION_FINDINGS.test(fl)) { mode = 'find'; sawFindings = true; const rest = l.replace(new RegExp(SECTION_FINDINGS.source, 'i'), ''); if (rest) findings.push(rest); continue; }
     if (SECTION_SKIP.test(fl)) { mode = 'skip'; continue; }
     if (/^(DR\.?|DRA\.?|CRM|M[EÉ]DICO|ASSINADO|LAUDADO|RESPONS[AÁ]VEL)/.test(fl)) { mode = 'skip'; continue; }
     if (mode === 'concl') conclusion.push(l);
-    else if (mode === 'find' || mode === 'pre') findings.push(l);
+    else if (mode === 'find') findings.push(l);
+    else if (mode === 'pre') pre.push(l);
+  }
+  // Linhas antes do relatório: cabeçalho (nome do exame, data, identificação). Só entram no resumo
+  // se o laudo não tiver seção de relatório, e ainda assim sem as linhas de título/data.
+  if (!sawFindings) {
+    const header = (fl: string) =>
+      /^(DATA|REALIZADO|EXAME EM|PACIENTE|NOME|ATENDIMENTO|PRONTUARIO|CONVENIO|SOLICITANTE|IDADE)\b/.test(fl) ||
+      (fl.length < 80 && !/[.;:]/.test(fl) && /^(TOMOGRAFIA|TC|ULTRA|USG|US |ECOGRAFIA|RADIOGRAFIA|RX|RESSON|RM|ANGIO|COLANGIO|ENDOSCOPIA|COLONOSCOPIA|ANATOMO|EXAME)/.test(fl));
+    findings.unshift(...pre.filter((l) => !header(foldSameLength(l))));
   }
   const findText = findings.join('\n');
   const all = sentences(findText);

@@ -334,3 +334,4 @@ button.row:active, .row.tappable:active { background: var(--fill); }
 /* iOS: campos de data/hora têm largura mínima própria e transbordavam da grade */
 input[type='date'].input, input[type='time'].input, input[type='datetime-local'].input { -webkit-appearance: none; appearance: none; min-height: 44px; text-align: left; }
 .grid2 > * { min-width: 0; }
+a.btn { text-decoration: none; }

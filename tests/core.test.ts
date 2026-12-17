@@ -257,3 +257,26 @@ describe('evolução', () => {
     expect(h).toContain('PROCEDIMENTO: DRENAGEM DE COLEÇÃO ABDOMINAL (16/12/2026) – 1º PO');
   });
 });
+
+import { safeLink } from '../src/core/util';
+describe('link de exame de imagem', () => {
+  it('aceita http(s), completa https e bloqueia esquemas perigosos', () => {
+    expect(safeLink('https://pacs.hospital.br/viewer?study=123')).toBe('https://pacs.hospital.br/viewer?study=123');
+    expect(safeLink('pacs.hospital.br/estudo/9')).toBe('https://pacs.hospital.br/estudo/9');
+    expect(safeLink('http://10.0.0.5/visualizar')).toBe('http://10.0.0.5/visualizar');
+    expect(safeLink('javascript:alert(1)')).toBeUndefined();
+    expect(safeLink('data:text/html,oi')).toBeUndefined();
+    expect(safeLink('texto qualquer')).toBeUndefined();
+    expect(safeLink('  ')).toBeUndefined();
+  });
+});
+
+describe('resumo de imagem: cabeçalho fora do resumo', () => {
+  it('não mistura título e data do laudo com o primeiro achado', () => {
+    const r = summarizeImaging('TOMOGRAFIA COMPUTADORIZADA DE ABDOME E PELVE\nData do exame: 16/12/2026\nRELATÓRIO: Alça de delgado herniada através de defeito na parede abdominal, com sinais de sofrimento. Não há pneumoperitônio.\nIMPRESSÃO: Hérnia incisional encarcerada com sinais de sofrimento de alça.');
+    expect(r.date).toBe('2026-12-16');
+    expect(r.summary).not.toMatch(/DATA DO EXAME|^TOMOGRAFIA/);
+    expect(r.summary).toMatch(/^AL[CÇ]A DE DELGADO HERNIADA/);
+    expect(r.summary).toMatch(/CONCLUS[AÃ]O: H[EÉ]RNIA INCISIONAL ENCARCERADA/);
+  });
+});

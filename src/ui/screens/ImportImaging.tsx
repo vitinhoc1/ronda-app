@@ -5,20 +5,24 @@ import { SourcePicker } from '../components/SourcePicker';
 import { summarizeImaging, type ImagingSummary } from '../../core/imaging';
 import type { ImagingKind } from '../../core/types';
 import { Icon } from '../components/Icon';
+import { safeLink } from '../../core/util';
 
 export function ImportImaging({ admissionId }: { admissionId: string }) {
   const store = useStore();
   const { pop, toast } = useApp();
   const [s, setS] = useState<(ImagingSummary & { text: string; origin: 'texto' | 'pdf' | 'imagem'; fileName?: string }) | null>(null);
   const [showFull, setShowFull] = useState(false);
+  const [link, setLink] = useState('');
   const a = store.admissions.get(admissionId);
   if (!a) return null;
 
   const save = () => {
     if (!s) return;
     if (!s.date) { toast('Informe a data do exame'); return; }
+    const l = safeLink(link);
+    if (link.trim() && !l) { toast('Link inválido: use um endereço http(s)'); return; }
     const doc = store.addDoc({ admissionId, kind: 'imagem', origin: s.origin, text: s.text, fileName: s.fileName });
-    store.addImaging({ admissionId, kind: s.kind, title: s.title.toUpperCase(), date: s.date, summary: s.summary.toUpperCase(), conclusion: s.conclusion, fullText: s.text, sourceDocId: doc.id, reviewed: true });
+    store.addImaging({ admissionId, kind: s.kind, title: s.title.toUpperCase(), date: s.date, summary: s.summary.toUpperCase(), conclusion: s.conclusion, fullText: s.text, link: l, sourceDocId: doc.id, reviewed: true });
     toast('Laudo incorporado');
     pop();
   };
@@ -48,10 +52,29 @@ export function ImportImaging({ admissionId }: { admissionId: string }) {
       {s.certainty && <div className="small muted" style={{ marginBottom: 8 }}>Grau de certeza do laudo: <b>{s.certainty}</b></div>}
       <Field label="Resumo"><AutoText value={s.summary} onChange={(v) => setS({ ...s, summary: v })} upper minRows={6} /></Field>
       {s.negatives.length > 0 && <div className="card tight small"><b>Achados negativos relevantes:</b> {s.negatives.join(' · ')}</div>}
-      <button className="btn block" onClick={() => setShowFull(!showFull)}><Icon name="doc" size={16} /> {showFull ? 'Ocultar' : 'Ver'} laudo completo</button>
-      {showFull && <div className="card pre small" style={{ marginTop: 8 }}>{s.text}</div>}
+      <LinkField value={link} onChange={setLink} />
+      <button className="btn block" onClick={() => setShowFull(!showFull)}><Icon name="doc" size={16} /> {showFull ? 'Ocultar' : 'Ver / editar'} laudo completo</button>
+      {showFull && (
+        <>
+          <Field label="Laudo completo"><AutoText value={s.text} onChange={(v) => setS({ ...s, text: v })} minRows={10} dictation={false} /></Field>
+          <button className="btn sm" onClick={() => { const r = summarizeImaging(s.text); setS({ ...s, ...r, date: s.date ?? r.date, text: s.text }); toast('Resumo refeito a partir do laudo'); }}><Icon name="sparkles" size={15} /> Refazer resumo</button>
+        </>
+      )}
       <div className="spacer" />
       <button className="btn primary block" onClick={save}><Icon name="check" size={18} /> Salvar no prontuário</button>
     </div>
+  );
+}
+
+/** Campo de link para o exame (PACS / visualizador). */
+export function LinkField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const ok = safeLink(value);
+  return (
+    <Field label="Link para visualizar o exame (opcional)" hint={value.trim() && !ok ? 'Endereço inválido: use um link http(s).' : 'Cole o link do PACS ou do visualizador de imagens. Pode exigir login ou rede do hospital.'}>
+      <div className="flex" style={{ gap: 6 }}>
+        <input className="input" type="url" inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="https://…" value={value} onChange={(e) => onChange(e.target.value)} />
+        {ok && <a className="btn sm" href={ok} target="_blank" rel="noopener noreferrer">Testar</a>}
+      </div>
+    </Field>
   );
 }

@@ -8,8 +8,9 @@ import { LabChart, LabLine, LabTable } from '../components/Labs';
 import { bedLabel } from '../../core/beds';
 import { currentLabs, formatLabLine } from '../../core/labs/format';
 import { formatImagingHeader } from '../../core/imaging';
-import { fmtBR, fmtDateTime, poDay, poLabel, uid, upper } from '../../core/util';
+import { fmtBR, fmtDateTime, poDay, poLabel, safeLink, uid, upper } from '../../core/util';
 import { ProcedureEditor, VitalsExamEditor } from './editors';
+import { LinkField } from './ImportImaging';
 import { rangeFor } from '../../services/labIntegration';
 import { fetchForAdmission } from '../useLabPolling';
 import { LAB_BY_CODE } from '../../core/labs/catalog';
@@ -215,6 +216,7 @@ export function ImagingTab({ a }: { a: Admission }) {
           </div>
           <div className="small pre" style={{ marginTop: 6 }}>{r.summary}</div>
           <div className="flex wrap" style={{ gap: 6, marginTop: 8 }}>
+            {r.link && <a className="btn sm primary" href={r.link} target="_blank" rel="noopener noreferrer"><Icon name="image" size={15} /> Abrir exame</a>}
             <button className="btn sm" onClick={() => setOpen(r)}><Icon name="doc" size={15} /> Laudo completo / editar</button>
             <CopyBtn text={`${formatImagingHeader(r.title, r.date)}\n${r.summary}`} />
           </div>
@@ -230,13 +232,22 @@ function ImagingDetail({ r, onClose }: { r: ImagingReport; onClose: () => void }
   const [title, setTitle] = useState(r.title);
   const [date, setDate] = useState(r.date ?? '');
   const [summary, setSummary] = useState(r.summary);
+  const [fullText, setFullText] = useState(r.fullText);
+  const [link, setLink] = useState(r.link ?? '');
+  const { toast } = useApp();
+  const save = () => {
+    const l = safeLink(link);
+    if (link.trim() && !l) { toast('Link inválido: use um endereço http(s)'); return; }
+    store.updateImaging(r.id, { title: title.toUpperCase(), date: date || undefined, summary: summary.toUpperCase(), fullText, link: l, reviewed: true });
+    onClose();
+  };
   return (
-    <Sheet title="Laudo" onClose={onClose} full right={<button className="navbtn bold" onClick={() => { store.updateImaging(r.id, { title: title.toUpperCase(), date: date || undefined, summary: summary.toUpperCase(), reviewed: true }); onClose(); }}>Salvar</button>}>
+    <Sheet title="Laudo" onClose={onClose} full right={<button className="navbtn bold" onClick={save}>Salvar</button>}>
       <Field label="Exame"><input className="input upper" value={title} onChange={(e) => setTitle(e.target.value)} /></Field>
       <Field label="Data"><input type="date" className="input" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
       <Field label="Resumo (revisado pelo médico)"><AutoText value={summary} onChange={setSummary} upper minRows={5} /></Field>
-      <div className="section-title">Laudo completo</div>
-      <div className="card pre small">{r.fullText}</div>
+      <LinkField value={link} onChange={setLink} />
+      <Field label="Laudo completo"><AutoText value={fullText} onChange={setFullText} minRows={8} dictation={false} /></Field>
       <button className="btn danger block" onClick={() => { store.deleteImaging(r.id); onClose(); }}><Icon name="trash" size={16} /> Excluir</button>
     </Sheet>
   );

@@ -256,6 +256,8 @@ export interface ImagingReport {
   summary: string; // em maiúsculas
   conclusion?: string;
   fullText: string;
+  /** Link para visualizar as imagens (PACS/visualizador institucional). Só http(s). */
+  link?: string;
   sourceDocId?: string;
   importedAt: ISODateTime;
   reviewed: boolean;
