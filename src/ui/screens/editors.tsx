@@ -1,0 +1,244 @@
+// Folhas de edição de itens clínicos (procedimentos, ATB, dispositivos,
+// sinais vitais/exame físico, condutas e seções do prontuário).
+import { useState } from 'react';
+import type { Admission, Antibiotic, ClinicalInfo, Device, PhysicalExam, Procedure, ProcedureStatus, VitalSigns } from '../../core/types';
+import { AutoText, Field, Sheet, Toggle } from '../components/ui';
+import { useApp, useStore } from '../ctx';
+import { fmtBR, fmtDateTime, poDay, poLabel, uid } from '../../core/util';
+import { suggestTasksFromConduct } from '../../core/tasks';
+import { parseVitals } from '../../core/prontuario';
+import { Icon } from '../components/Icon';
+
+export function ProcedureEditor({ a, proc, onClose }: { a: Admission; proc?: Procedure; onClose: () => void }) {
+  const store = useStore();
+  const { visitDate, toast } = useApp();
+  const [p, setP] = useState<Procedure>(proc ?? { id: uid('pr_'), name: '', status: 'realizado', showInEvolution: true, history: [], date: visitDate });
+  const set = (k: keyof Procedure, v: unknown) => setP({ ...p, [k]: v });
+  const save = () => {
+    if (!p.name.trim()) { toast('Informe o nome do procedimento'); return; }
+    if (p.status === 'realizado' && !p.date) { toast('Informe a data da cirurgia para calcular o pós-operatório'); return; }
+    store.updateAdmission(a.id, (adm) => {
+      const now = new Date().toISOString();
+      const summary = proc ? diffSummary(proc, p) : 'Cadastrado';
+      const next = { ...p, history: [...p.history, { at: now, summary }] };
+      const i = adm.procedures.findIndex((x) => x.id === p.id);
+      if (i >= 0) adm.procedures[i] = next; else adm.procedures.push(next);
+      if (p.status === 'realizado' && p.date && !adm.events.some((e) => e.label.startsWith(p.name.slice(0, 10)) && e.date === p.date)) {
+        adm.events.push({ id: uid('ev_'), date: p.date, label: p.name });
+      }
+      if (p.status === 'realizado') adm.awaitingSurgery = adm.procedures.some((x) => x.status === 'programado' && x.id !== p.id);
+    }, proc ? 'Procedimento editado' : 'Procedimento cadastrado');
+    onClose();
+  };
+  const po = p.status === 'realizado' ? poDay(p.date, visitDate) : undefined;
+  return (
+    <Sheet title={proc ? 'Editar procedimento' : 'Novo procedimento'} onClose={onClose} full right={<button className="navbtn bold" onClick={save}>Salvar</button>}>
+      <Field label="Procedimento"><input className="input upper" value={p.name} onChange={(e) => set('name', e.target.value)} placeholder="Ex.: Colecistectomia videolaparoscópica" autoFocus /></Field>
+      <Field label="Situação">
+        <div className="flex wrap">
+          {(['programado', 'realizado', 'adiado', 'cancelado'] as ProcedureStatus[]).map((s) => (
+            <button key={s} className={`chip ${p.status === s ? 'on' : ''}`} onClick={() => set('status', s)}>{s[0].toUpperCase() + s.slice(1)}</button>
+          ))}
+        </div>
+      </Field>
+      <div className="grid2">
+        <Field label="Data" hint={po !== undefined ? `${poLabel(po)} em ${fmtBR(visitDate)}` : undefined}><input type="date" className="input" value={p.date ?? ''} onChange={(e) => set('date', e.target.value || undefined)} /></Field>
+        <Field label="Horário"><input type="time" className="input" value={p.time ?? ''} onChange={(e) => set('time', e.target.value || undefined)} /></Field>
+      </div>
+      <Field label="Equipe (opcional)"><input className="input" value={p.team ?? ''} onChange={(e) => set('team', e.target.value)} /></Field>
+      <Field label="Descrição resumida"><AutoText value={p.description ?? ''} onChange={(v) => set('description', v)} /></Field>
+      <Field label="Achados intraoperatórios"><AutoText value={p.findings ?? ''} onChange={(v) => set('findings', v)} /></Field>
+      <Field label="Intercorrências"><AutoText value={p.complications ?? ''} onChange={(v) => set('complications', v)} /></Field>
+      <Field label="Dispositivos e drenos instalados"><AutoText value={p.devices ?? ''} onChange={(v) => set('devices', v)} minRows={1} /></Field>
+      <Field label="Observações"><AutoText value={p.notes ?? ''} onChange={(v) => set('notes', v)} minRows={1} /></Field>
+      <div className="card switch-row"><span>Exibir na evolução atual</span><Toggle label="Exibir na evolução" checked={p.showInEvolution} onChange={(v) => set('showInEvolution', v)} /></div>
+      {proc && p.history.length > 0 && (
+        <div className="card small">
+          <h3>Histórico de alterações</h3>
+          {p.history.map((h, i) => <div key={i} className="muted">{fmtDateTime(h.at)} – {h.summary}</div>)}
+        </div>
+      )}
+      {proc && (
+        <button className="btn danger block" onClick={() => { store.updateAdmission(a.id, (adm) => { adm.procedures = adm.procedures.filter((x) => x.id !== p.id); }, 'Procedimento excluído'); onClose(); }}>
+          <Icon name="trash" size={18} /> Excluir procedimento
+        </button>
+      )}
+    </Sheet>
+  );
+}
+
+function diffSummary(a: Procedure, b: Procedure): string {
+  const ch: string[] = [];
+  (['name', 'date', 'time', 'status', 'team', 'description', 'findings', 'complications', 'notes', 'devices'] as const).forEach((k) => {
+    if ((a[k] ?? '') !== (b[k] ?? '')) ch.push(k === 'name' ? 'nome' : k === 'date' ? `data ${fmtBR(a.date)}→${fmtBR(b.date)}` : k === 'status' ? `situação ${a.status}→${b.status}` : k);
+  });
+  return ch.length ? `Alterado: ${ch.join(', ')}` : 'Sem alterações';
+}
+
+export function AntibioticEditor({ a, atb, onClose }: { a: Admission; atb?: Antibiotic; onClose: () => void }) {
+  const store = useStore();
+  const { visitDate } = useApp();
+  const [x, setX] = useState<Antibiotic>(atb ?? { id: uid('ab_'), drug: '', start: visitDate, active: true });
+  const save = () => {
+    if (!x.drug.trim()) return;
+    store.updateAdmission(a.id, (adm) => {
+      const i = adm.antibiotics.findIndex((y) => y.id === x.id);
+      if (i >= 0) adm.antibiotics[i] = x; else adm.antibiotics.push(x);
+      if (!atb && x.start) adm.events.push({ id: uid('ev_'), date: x.start, label: `ATB ${x.drug}` });
+    }, atb ? 'ATB editado' : 'ATB iniciado');
+    onClose();
+  };
+  return (
+    <Sheet title="Antibioticoterapia" onClose={onClose} right={<button className="navbtn bold" onClick={save}>Salvar</button>}>
+      <Field label="Antibiótico e dose"><input className="input upper" value={x.drug} onChange={(e) => setX({ ...x, drug: e.target.value })} autoFocus /></Field>
+      <div className="grid2">
+        <Field label="Início (D1)"><input type="date" className="input" value={x.start ?? ''} onChange={(e) => setX({ ...x, start: e.target.value || undefined })} /></Field>
+        <Field label="Duração prevista (dias)"><input type="number" inputMode="numeric" className="input" value={x.plannedDays ?? ''} onChange={(e) => setX({ ...x, plannedDays: e.target.value ? +e.target.value : undefined })} /></Field>
+      </div>
+      <Field label="Observações"><input className="input" value={x.notes ?? ''} onChange={(e) => setX({ ...x, notes: e.target.value })} /></Field>
+      <div className="card switch-row"><span>Em uso</span><Toggle label="Em uso" checked={x.active} onChange={(v) => setX({ ...x, active: v, end: v ? undefined : visitDate })} /></div>
+      {atb && <button className="btn danger block" onClick={() => { store.updateAdmission(a.id, (adm) => { adm.antibiotics = adm.antibiotics.filter((y) => y.id !== x.id); }, 'ATB removido'); onClose(); }}>Excluir registro</button>}
+    </Sheet>
+  );
+}
+
+export function DeviceEditor({ a, dev, onClose }: { a: Admission; dev?: Device; onClose: () => void }) {
+  const store = useStore();
+  const { visitDate } = useApp();
+  const [x, setX] = useState<Device>(dev ?? { id: uid('dv_'), kind: '', insertedAt: visitDate });
+  const save = () => {
+    if (!x.kind.trim()) return;
+    store.updateAdmission(a.id, (adm) => {
+      const i = adm.devices.findIndex((y) => y.id === x.id);
+      if (i >= 0) adm.devices[i] = x; else adm.devices.push(x);
+    }, dev ? 'Dispositivo editado' : 'Dispositivo registrado');
+    onClose();
+  };
+  return (
+    <Sheet title="Dispositivo" onClose={onClose} right={<button className="navbtn bold" onClick={save}>Salvar</button>}>
+      <Field label="Tipo">
+        <div className="chips" style={{ marginBottom: 6 }}>
+          {['Dreno', 'SNG', 'SNE', 'SVD', 'CVC', 'PICC', 'Cateter', 'Gastrostomia', 'Estomia'].map((k) => <button key={k} className={`chip ${x.kind === k ? 'on' : ''}`} onClick={() => setX({ ...x, kind: k })}>{k}</button>)}
+        </div>
+        <input className="input" value={x.kind} onChange={(e) => setX({ ...x, kind: e.target.value })} placeholder="Ex.: Dreno tubular" />
+      </Field>
+      <Field label="Local / descrição"><input className="input" value={x.site ?? ''} onChange={(e) => setX({ ...x, site: e.target.value })} /></Field>
+      <div className="grid2">
+        <Field label="Instalação"><input type="date" className="input" value={x.insertedAt ?? ''} onChange={(e) => setX({ ...x, insertedAt: e.target.value || undefined })} /></Field>
+        <Field label="Retirada"><input type="date" className="input" value={x.removedAt ?? ''} onChange={(e) => setX({ ...x, removedAt: e.target.value || undefined })} /></Field>
+      </div>
+      <Field label="Débito, aspecto, observações"><AutoText value={x.notes ?? ''} onChange={(v) => setX({ ...x, notes: v })} minRows={1} /></Field>
+      {dev && <button className="btn danger block" onClick={() => { store.updateAdmission(a.id, (adm) => { adm.devices = adm.devices.filter((y) => y.id !== x.id); }, 'Dispositivo excluído'); onClose(); }}>Excluir registro</button>}
+    </Sheet>
+  );
+}
+
+export function VitalsExamEditor({ a, onClose }: { a: Admission; onClose: () => void }) {
+  const store = useStore();
+  const { visitDate } = useApp();
+  const existingV = a.vitals.find((v) => v.date === visitDate);
+  const existingE = a.physicalExams.find((e) => e.date === visitDate);
+  const [v, setV] = useState<VitalSigns>(existingV ?? {});
+  const [e, setE] = useState<Partial<PhysicalExam>>(existingE ?? {});
+  const [quick, setQuick] = useState('');
+  const last = [...a.physicalExams].filter((x) => x.date < visitDate).sort((x, y) => (x.at < y.at ? 1 : -1))[0];
+  const save = () => {
+    const now = new Date().toISOString();
+    store.updateAdmission(a.id, (adm) => {
+      if (Object.values(v).some(Boolean)) {
+        adm.vitals = adm.vitals.filter((x) => x.date !== visitDate);
+        adm.vitals.push({ ...v, date: visitDate, at: now });
+      }
+      const exam = { ...e, date: visitDate, at: now } as PhysicalExam;
+      if (['geral', 'neuro', 'cardio', 'resp', 'abdome', 'ferida', 'extremidades', 'outros'].some((k) => (exam as unknown as Record<string, string>)[k]?.trim())) {
+        adm.physicalExams = adm.physicalExams.filter((x) => x.date !== visitDate);
+        adm.physicalExams.push(exam);
+      }
+    }, 'Sinais vitais / exame físico registrados');
+    onClose();
+  };
+  const num = (k: keyof VitalSigns, label: string) => (
+    <Field label={label}><input className="input" inputMode="decimal" value={v[k] ?? ''} onChange={(ev) => setV({ ...v, [k]: ev.target.value })} /></Field>
+  );
+  return (
+    <Sheet title={`SSVV e exame físico · ${fmtBR(visitDate)}`} onClose={onClose} full right={<button className="navbtn bold" onClick={save}>Salvar</button>}>
+      <Field label="Colar/ditar sinais vitais" hint="Ex.: PA 120x80 FC 88 FR 16 TAX 36,4 SAT 97% HGT 132">
+        <div className="flex">
+          <input className="input" value={quick} onChange={(ev) => setQuick(ev.target.value)} />
+          <button className="btn sm" onClick={() => { const p = parseVitals(quick); if (p) setV({ ...v, ...Object.fromEntries(Object.entries(p).filter(([, x]) => x)) }); }}>Preencher</button>
+        </div>
+      </Field>
+      <div className="grid3">
+        {num('temp', 'Temp')}{num('fc', 'FC')}{num('fr', 'FR')}
+        {num('pas', 'PAS')}{num('pad', 'PAD')}{num('pam', 'PAM')}
+        {num('sat', 'SAT %')}{num('glic', 'GLIC')}
+      </div>
+      <div className="section-title">Exame físico de hoje</div>
+      {last && (
+        <div className="card tight small muted">
+          Último exame registrado em {fmtBR(last.date)} (não copiado automaticamente).{' '}
+          <button className="btn sm" onClick={() => setE({ geral: last.geral, neuro: last.neuro, cardio: last.cardio, resp: last.resp, abdome: last.abdome, ferida: last.ferida, extremidades: last.extremidades, outros: last.outros })}>Usar como base e revisar</button>
+        </div>
+      )}
+      {([['geral', 'Estado geral'], ['neuro', 'Neurológico'], ['cardio', 'Cardiovascular'], ['resp', 'Respiratório'], ['abdome', 'Abdome'], ['ferida', 'Ferida operatória'], ['extremidades', 'Extremidades'], ['outros', 'Outros achados']] as [keyof PhysicalExam, string][]).map(([k, l]) => (
+        <Field key={k} label={l}><AutoText value={(e[k] as string) ?? ''} onChange={(val) => setE({ ...e, [k]: val })} minRows={1} upper={store.settings.uppercaseEvolution} /></Field>
+      ))}
+    </Sheet>
+  );
+}
+
+export function ConductEditor({ a, onClose }: { a: Admission; onClose: () => void }) {
+  const store = useStore();
+  const { visitDate, toast } = useApp();
+  const [text, setText] = useState('');
+  const [sugg, setSugg] = useState<string[] | null>(null);
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const save = () => {
+    if (!text.trim()) return;
+    store.updateAdmission(a.id, (adm) => { adm.conducts.push({ id: uid('c_'), text: text.trim(), at: new Date().toISOString(), date: visitDate }); }, 'Conduta registrada');
+    const s = suggestTasksFromConduct(text);
+    if (s.length) { setSugg(s); setPicked(new Set(s.map((_, i) => i))); }
+    else onClose();
+  };
+  if (sugg) {
+    return (
+      <Sheet title="Gerar pendências?" onClose={onClose} right={<button className="navbtn bold" onClick={() => { sugg.forEach((t, i) => picked.has(i) && store.addTask(a.id, t)); toast(`${picked.size} pendência(s) criada(s)`); onClose(); }}>Criar</button>}>
+        <p className="small muted">Ronda AI identificou itens da conduta que podem virar pendências. Confirme os que deseja criar.</p>
+        <div className="list">
+          {sugg.map((t, i) => (
+            <label key={i} className="row">
+              <input type="checkbox" checked={picked.has(i)} onChange={() => { const n = new Set(picked); if (n.has(i)) n.delete(i); else n.add(i); setPicked(n); }} />
+              <span className="grow">{t}</span>
+            </label>
+          ))}
+        </div>
+      </Sheet>
+    );
+  }
+  const last = [...a.conducts].sort((x, y) => (x.at < y.at ? 1 : -1))[0];
+  return (
+    <Sheet title="Nova conduta" onClose={onClose} right={<button className="navbtn bold" onClick={save}>Salvar</button>}>
+      {last && <div className="card tight small muted">Última conduta ({fmtDateTime(last.at)}): {last.text}</div>}
+      <AutoText value={text} onChange={setText} minRows={5} upper={store.settings.uppercaseEvolution} autoFocus placeholder="Uma conduta por linha" />
+    </Sheet>
+  );
+}
+
+const SECTION_FIELDS: Record<string, { key: keyof ClinicalInfo; label: string }[]> = {
+  hd: [{ key: 'diagnosisMain', label: 'Diagnóstico principal' }, { key: 'diagnosesSecondary', label: 'Diagnósticos secundários (um por linha)' }, { key: 'complications', label: 'Complicações na internação' }, { key: 'investigating', label: 'Hipóteses em investigação' }],
+  hpma: [{ key: 'admissionReason', label: 'Motivo da internação' }, { key: 'hpma', label: 'História da moléstia atual' }],
+  ap: [{ key: 'comorbidities', label: 'Comorbidades' }, { key: 'surgicalHistory', label: 'Antecedentes cirúrgicos' }, { key: 'previousAdmissions', label: 'Internações anteriores' }, { key: 'meds', label: 'Medicações de uso contínuo' }, { key: 'allergies', label: 'Alergias' }, { key: 'habits', label: 'Tabagismo, etilismo e hábitos' }, { key: 'familyHistory', label: 'Antecedentes familiares' }],
+};
+
+export function ClinicalEditor({ a, section, onClose }: { a: Admission; section: 'hd' | 'hpma' | 'ap'; onClose: () => void }) {
+  const store = useStore();
+  const [c, setC] = useState<ClinicalInfo>({ ...a.clinical });
+  const save = () => { store.updateAdmission(a.id, (adm) => { adm.clinical = c; }, `Prontuário editado (${section.toUpperCase()})`); onClose(); };
+  return (
+    <Sheet title={section === 'hd' ? 'Hipóteses diagnósticas' : section === 'hpma' ? 'HPMA' : 'Antecedentes pessoais'} onClose={onClose} full right={<button className="navbtn bold" onClick={save}>Salvar</button>}>
+      {SECTION_FIELDS[section].map((f) => (
+        <Field key={f.key} label={f.label}><AutoText value={c[f.key] ?? ''} onChange={(v) => setC({ ...c, [f.key]: v })} minRows={f.key === 'hpma' ? 5 : 1} /></Field>
+      ))}
+    </Sheet>
+  );
+}

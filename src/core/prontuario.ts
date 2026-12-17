@@ -1,0 +1,271 @@
+// Interpretação de prontuário/evoluções colados do MeV (texto, PDF ou OCR).
+// Distribui o conteúdo nos campos; nada é inventado: campos ausentes ficam vazios.
+
+import type { ISODate, VitalSigns } from './types';
+import { stripHtml, foldSameLength } from './labs/parse';
+import { parseBRDate } from './util';
+
+export type SectionKey =
+  | 'identificacao' | 'dih' | 'hd' | 'ap' | 'meds' | 'alergias' | 'hpma' | 'procedimentos' | 'atb'
+  | 'dispositivos' | 'evolucao' | 'sinaisVitais' | 'exameFisico' | 'labs' | 'complementares'
+  | 'condutas' | 'pendencias' | 'cirurgicos' | 'habitos' | 'familiares';
+
+const HEADERS: [RegExp, SectionKey][] = [
+  [/^IDENTIFICA[CÇ][AÃ]O|^ID\b/, 'identificacao'],
+  [/^DIH\b|^DIA DE INTERNA[CÇ][AÃ]O|^DATA DE INTERNA[CÇ][AÃ]O|^D\.?I\.?H\.?\b/, 'dih'],
+  [/^HD\b|^H\.D\.|^HIP[OÓ]TESES? DIAGN[OÓ]STICAS?|^DIAGN[OÓ]STICOS?\b/, 'hd'],
+  [/^AP\b|^A\.P\.|^ANTECEDENTES PESSOAIS|^COMORBIDADES/, 'ap'],
+  [/^ANTECEDENTES CIR[UÚ]RGICOS|^AC\b|^CIRURGIAS PR[EÉ]VIAS/, 'cirurgicos'],
+  [/^ANTECEDENTES FAMILIARES|^AF\b/, 'familiares'],
+  [/^H[AÁ]BITOS|^HV\b|^TABAGISMO|^ETILISMO/, 'habitos'],
+  [/^MUC\b|^MEDICA[CÇ][OÕ]ES (DE USO CONT[IÍ]NUO|EM USO|DOMICILIARES)|^MEDICAMENTOS EM USO|^USO CONT[IÍ]NUO/, 'meds'],
+  [/^ALERGIAS?\b/, 'alergias'],
+  [/^HPMA\b|^HMA\b|^H\.?M\.?A\.?\b|^HIST[OÓ]RIA (PREGRESSA )?DA MOL[EÉ]STIA ATUAL|^HIST[OÓ]RIA CL[IÍ]NICA|^QP\b|^QUEIXA PRINCIPAL/, 'hpma'],
+  [/^PROCEDIMENTOS?( CIR[UÚ]RGICOS?)?\b|^CIRURGIAS?( REALIZADAS?)?\b|^PO\b/, 'procedimentos'],
+  [/^ATB\b|^ANTIBI[OÓ]TICO(TERAPIA|S)?/, 'atb'],
+  [/^DISPOSITIVOS?\b|^DRENOS?\b|^ACESSOS?\b/, 'dispositivos'],
+  [/^EVOLU[CÇ][AÃ]O\b(?!.*(DIURNA|NOTURNA|M[EÉ]DICA))|^S\b|^SUBJETIVO/, 'evolucao'],
+  [/^SSVV|^SINAIS VITAIS|^SV\b|^DADOS VITAIS/, 'sinaisVitais'],
+  [/^EF\b|^E\.F\.|^EXAME F[IÍ]SICO|^O\b|^OBJETIVO/, 'exameFisico'],
+  [/^LABS?\b|^LABORAT[OÓ]RIO|^EXAMES LABORATORIAIS|^EXAMES DE LABORAT/, 'labs'],
+  [/^EXAMES COMPLEMENTARES|^EXAMES DE IMAGEM|^IMAGEM|^COMPLEMENTARES/, 'complementares'],
+  [/^CD\b|^CONDUTAS?\b|^PLANO\b|^P\b/, 'condutas'],
+  [/^PEND[EÊ]NCIAS?\b/, 'pendencias'],
+];
+
+export interface ParsedEvolutionBlock {
+  date?: ISODate;
+  time?: string;
+  title?: string;
+  sections: Partial<Record<SectionKey, string>>;
+  raw: string;
+}
+
+export interface ParsedRecord {
+  identification: { name?: string; age?: number; sex?: 'M' | 'F'; bed?: string; atendimento?: string; prontuario?: string; birthDate?: ISODate };
+  admitDate?: ISODate;
+  blocks: ParsedEvolutionBlock[]; // ordenadas da mais antiga para a mais recente
+  latest?: ParsedEvolutionBlock;
+  merged: Partial<Record<SectionKey, string>>;
+  vitals?: VitalSigns;
+  warnings: string[];
+}
+
+const EVO_HEADER = /^(?:.{0,40}?)(EVOLU[CÇ][AÃ]O( M[EÉ]DICA| DIURNA| NOTURNA| CIRURGIA| DA CIRURGIA| CL[IÍ]NICA)?|NOTA DE ADMISS|ADMISS[AÃ]O (CIRURGIA|M[EÉ]DICA|HOSPITALAR)|INTERCONSULTA|PASSAGEM DE PLANT)/;
+const STRONG_HEADER = /EVOLU[CÇ][AÃ]O (M[EÉ]DICA|DIURNA|NOTURNA)|NOTA DE ADMISS|ADMISS[AÃ]O (CIRURGIA|M[EÉ]DICA|HOSPITALAR)/;
+const DATE_TIME = /(\d{1,2}\/\d{1,2}\/\d{2,4})(?:\s*(?:[-àas,]|ÀS)?\s*(\d{1,2})[:h](\d{2}))?/i;
+
+/** Divide o documento em blocos de evolução datados. */
+export function splitEvolutions(text: string): ParsedEvolutionBlock[] {
+  const lines = text.split('\n');
+  const blocks: { start: number; date?: ISODate; time?: string; title?: string }[] = [];
+  lines.forEach((l, i) => {
+    const f = foldSameLength(l.trim());
+    if (f.length > 120) return;
+    const h = f.match(EVO_HEADER);
+    if (!h) return;
+    if (/^EVOLU[CÇ][AÃ]O\s*:/.test(f) && !STRONG_HEADER.test(f)) return; // seção, não cabeçalho
+    let dm = l.match(DATE_TIME);
+    const strong = STRONG_HEADER.test(f);
+    if (!dm && !strong) return;
+    // procura data nas 2 linhas seguintes
+    for (let k = 1; !dm && k <= 2 && i + k < lines.length; k++) {
+      if (/^\s*(DATA|EM|REALIZAD)/i.test(lines[i + k]) || lines[i + k].trim().length < 30) dm = lines[i + k].match(DATE_TIME);
+    }
+    blocks.push({ start: i, date: dm ? parseBRDate(dm[1]) : undefined, time: dm?.[2] ? `${dm[2].padStart(2, '0')}:${dm[3]}` : undefined, title: l.trim() });
+  });
+  if (!blocks.length) {
+    // Sem cabeçalhos: bloco único; usa a primeira data "isolada" como referência
+    const dm = text.match(/(?:DATA|EM)\s*:?\s*(\d{1,2}\/\d{1,2}\/\d{2,4})/i);
+    return [{ date: parseBRDate(dm?.[1]), sections: splitSections(text), raw: text }];
+  }
+  const out: ParsedEvolutionBlock[] = [];
+  if (blocks[0].start > 0) {
+    const pre = lines.slice(0, blocks[0].start).join('\n');
+    if (pre.trim().length > 20) out.push({ sections: splitSections(pre), raw: pre, title: 'Cabeçalho' });
+  }
+  blocks.forEach((b, bi) => {
+    const end = bi + 1 < blocks.length ? blocks[bi + 1].start : lines.length;
+    const raw = lines.slice(b.start + 1, end).join('\n');
+    out.push({ date: b.date, time: b.time, title: b.title, sections: splitSections(raw), raw });
+  });
+  // ordena por data (sem data mantém posição relativa, no início)
+  return out
+    .map((b, i) => ({ b, i }))
+    .sort((x, y) => {
+      const kx = x.b.date ? `${x.b.date}${x.b.time ?? ''}` : '';
+      const ky = y.b.date ? `${y.b.date}${y.b.time ?? ''}` : '';
+      if (!kx || !ky) return x.i - y.i;
+      return kx < ky ? -1 : kx > ky ? 1 : x.i - y.i;
+    })
+    .map((x) => x.b);
+}
+
+/** Separa um bloco nas seções reconhecidas pelos cabeçalhos "HD:", "AP:" etc. */
+export function splitSections(text: string): Partial<Record<SectionKey, string>> {
+  const out: Partial<Record<SectionKey, string>> = {};
+  let cur: SectionKey | undefined;
+  for (const rawLine of text.split('\n')) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const f = foldSameLength(line);
+    let matched: SectionKey | undefined;
+    let rest = line;
+    for (const [re, key] of HEADERS) {
+      const m = f.match(re);
+      if (!m) continue;
+      const after = f.slice(m[0].length);
+      // Cabeçalho precisa vir com ':' / '-' ou ocupar a linha toda (siglas curtas exigem ':')
+      const short = m[0].length <= 3;
+      const sep = after.match(/^[^:\-–A-Z0-9]*[:\-–]\s*/);
+      if (sep || (!short && /^\s*$/.test(after)) || (!short && /^\s*\(/.test(after))) {
+        matched = key;
+        rest = line.slice(m[0].length + (sep ? sep[0].length : 0)).replace(/^\s*\([^)]*\)\s*:?\s*/, '').trim();
+        break;
+      }
+    }
+    if (matched) {
+      cur = matched;
+      out[cur] = out[cur] ? `${out[cur]}\n${rest}`.trim() : rest;
+    } else if (cur) {
+      out[cur] = out[cur] ? `${out[cur]}\n${line}` : line;
+    }
+  }
+  for (const k of Object.keys(out) as SectionKey[]) if (!out[k]?.trim()) delete out[k];
+  return out;
+}
+
+export function parseVitals(text: string | undefined): VitalSigns | undefined {
+  if (!text) return undefined;
+  const f = foldSameLength(text);
+  const v: VitalSigns = {};
+  const num = '(\\d+(?:[.,]\\d+)?)';
+  const g = (re: RegExp) => f.match(re)?.[1]?.replace('.', ',');
+  const pa = f.match(/\b(?:PA|P\.A\.|PRESSAO ARTERIAL)\s*:?\s*(\d{2,3})\s*[X/]\s*(\d{2,3})/);
+  if (pa) { v.pas = pa[1]; v.pad = pa[2]; }
+  v.pas ??= g(new RegExp(`\\bPAS\\s*:?\\s*${num}`));
+  v.pad ??= g(new RegExp(`\\bPAD\\s*:?\\s*${num}`));
+  v.pam = g(new RegExp(`\\bPAM\\s*:?\\s*${num}`));
+  v.fc = g(new RegExp(`\\b(?:FC|F\\.C\\.|FREQUENCIA CARDIACA)\\s*:?\\s*${num}`));
+  v.fr = g(new RegExp(`\\b(?:FR|F\\.R\\.|FREQUENCIA RESPIRATORIA)\\s*:?\\s*${num}`));
+  v.temp = g(new RegExp(`\\b(?:TAX|TEMP|T\\.?AX|TEMPERATURA|T)\\s*:?\\s*${num}`));
+  v.sat = g(new RegExp(`\\b(?:SATO2|SAT|SPO2|SO2)\\s*:?\\s*${num}`));
+  v.glic = g(new RegExp(`\\b(?:HGT|GLIC|DXT|GLICEMIA|GC)\\s*:?\\s*${num}`));
+  if (!v.pam && v.pas && v.pad) {
+    const pam = Math.round((+v.pas + 2 * +v.pad) / 3);
+    if (Number.isFinite(pam)) v.pam = String(pam);
+  }
+  const has = Object.values(v).some(Boolean);
+  return has ? v : undefined;
+}
+
+export function formatVitals(v: VitalSigns | undefined): string {
+  if (!v) return '';
+  const parts: string[] = [];
+  if (v.temp) parts.push(`TEMP ${v.temp}`);
+  if (v.fc) parts.push(`FC ${v.fc}`);
+  if (v.fr) parts.push(`FR ${v.fr}`);
+  if (v.pas) parts.push(`PAS ${v.pas}`);
+  if (v.pad) parts.push(`PAD ${v.pad}`);
+  if (v.pam) parts.push(`PAM ${v.pam}`);
+  if (v.sat) parts.push(`SAT ${v.sat}%`);
+  if (v.glic) parts.push(`GLIC ${v.glic}`);
+  return parts.join(' | ');
+}
+
+export function parseIdentification(text: string): ParsedRecord['identification'] {
+  const f = foldSameLength(text);
+  const id: ParsedRecord['identification'] = {};
+  const nm = text.match(/(?:PACIENTE|NOME)\s*:?\s*([A-ZÀ-Ýa-zà-ÿ' ]{5,80}?)(?=\s{2,}|\s*[,;|\n]|\s+(?:IDADE|SEXO|DN|NASC|LEITO|PRONT|ATEND|\d))/i);
+  if (nm) id.name = nm[1].trim();
+  const age = f.match(/\b(?:IDADE\s*:?\s*)?(\d{1,3})\s*(?:ANOS|A)\b/);
+  if (age && +age[1] <= 120) id.age = +age[1];
+  const sex = f.match(/\bSEXO\s*:?\s*(MASCULINO|FEMININO|M|F)\b/);
+  if (sex) id.sex = sex[1][0] as 'M' | 'F';
+  const bed = f.match(/\bLEITO\s*:?\s*([A-Z0-9 \-]{1,12}?)(?=\s{2,}|\s*[,;|\n]|$)/m);
+  if (bed) id.bed = bed[1].trim();
+  const at = f.match(/\bATEND(?:IMENTO)?\.?\s*(?:N[º°O]?)?\s*:?\s*(\d{4,})/);
+  if (at) id.atendimento = at[1];
+  const pr = f.match(/\bPRONT(?:UARIO)?\.?\s*(?:N[º°O]?)?\s*:?\s*(\d{4,})/);
+  if (pr) id.prontuario = pr[1];
+  const dn = f.match(/\b(?:DN|NASC(?:IMENTO)?|DATA DE NASCIMENTO)\.?\s*:?\s*(\d{1,2}\/\d{1,2}\/\d{4})/);
+  if (dn) id.birthDate = parseBRDate(dn[1]);
+  return id;
+}
+
+/**
+ * Interpreta o prontuário completo: evoluções datadas, a mais recente como
+ * atual; antecedentes e HPMA preservados (primeiro registro com conteúdo).
+ */
+export function parseRecord(input: string): ParsedRecord {
+  const text = stripHtml(input).replace(/\r/g, '');
+  const blocks = splitEvolutions(text);
+  const warnings: string[] = [];
+  const latest = [...blocks].reverse().find((b) => b.date) ?? blocks[blocks.length - 1];
+
+  // Antecedentes/HPMA: do primeiro bloco que tiver; demais do mais recente
+  const firstWith = (k: SectionKey) => blocks.find((b) => b.sections[k])?.sections[k];
+  const lastWith = (k: SectionKey) => [...blocks].reverse().find((b) => b.sections[k])?.sections[k];
+  const merged: Partial<Record<SectionKey, string>> = {};
+  const historical: SectionKey[] = ['hpma', 'familiares'];
+  const allKeys = new Set<SectionKey>(blocks.flatMap((b) => Object.keys(b.sections) as SectionKey[]));
+  for (const k of allKeys) {
+    if (historical.includes(k)) merged[k] = firstWith(k);
+    else if (k === 'exameFisico' || k === 'sinaisVitais' || k === 'evolucao' || k === 'condutas') merged[k] = latest?.sections[k];
+    else merged[k] = lastWith(k);
+  }
+  for (const k of Object.keys(merged) as SectionKey[]) if (!merged[k]) delete merged[k];
+
+  const identification = parseIdentification(merged.identificacao ?? text.slice(0, 1500));
+  const dihM = foldSameLength(merged.dih ?? text).match(/(?:DIH|INTERNA[CÇ][AÃ]O|ADMISS[AÃ]O)\s*(?:EM)?\s*:?\s*(\d{1,2}\/\d{1,2}\/\d{2,4})/);
+  const admitDate = parseBRDate(dihM?.[1] ?? merged.dih?.match(/\d{1,2}\/\d{1,2}\/\d{2,4}/)?.[0]);
+
+  if (blocks.length > 1 && !latest?.date) warnings.push('Não foi possível identificar a data da evolução mais recente.');
+  if (!admitDate) warnings.push('Data de internação não identificada: confirme antes de salvar.');
+  if (blocks.filter((b) => !b.date && b.title !== 'Cabeçalho').length) warnings.push('Há evoluções sem data identificada.');
+
+  return {
+    identification,
+    admitDate,
+    blocks,
+    latest,
+    merged,
+    vitals: parseVitals(latest?.sections.sinaisVitais ?? merged.sinaisVitais),
+    warnings,
+  };
+}
+
+/** Extrai procedimentos com data: "COLECISTECTOMIA VLP (14/12/2026)". */
+export function parseProcedures(text: string | undefined): { name: string; date?: ISODate }[] {
+  if (!text) return [];
+  return text
+    .split(/\n|;/)
+    .map((l) => l.replace(/^\s*[-•*]\s*/, '').trim())
+    .filter((l) => l.length > 3)
+    .map((l) => {
+      const dm = l.match(/(\d{1,2}\/\d{1,2}\/\d{2,4})/);
+      const name = l.replace(/\(?\s*(EM\s*)?\d{1,2}\/\d{1,2}\/\d{2,4}\s*\)?/i, '').replace(/[-–]\s*(D0|\d+º?)\s*PO\b.*$/i, '').replace(/[\s,:\-–]+$/, '').trim();
+      return { name, date: parseBRDate(dm?.[1]) };
+    })
+    .filter((p) => p.name.length > 2);
+}
+
+/** Extrai antibióticos: "CEFTRIAXONA (D1 = 12/12/2026)" / "METRONIDAZOL desde 10/12". */
+export function parseAntibiotics(text: string | undefined, ref?: ISODate): { drug: string; start?: ISODate }[] {
+  if (!text) return [];
+  if (/^\s*(NEGA|SEM|NAO|NÃO|NENHUM)/i.test(text)) return [];
+  return text
+    .split(/\n|;|,(?![^(]*\))|(?:^|\s)[-•*]\s+|\s\+\s/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 2)
+    .map((l) => {
+      let dm = l.match(/(\d{1,2}\/\d{1,2}\/\d{4})/)?.[1];
+      if (!dm && ref) {
+        const short = l.match(/(\d{1,2})\/(\d{1,2})(?!\/)/);
+        if (short) dm = `${short[1]}/${short[2]}/${ref.slice(0, 4)}`;
+      }
+      const drug = l.replace(/\(.*?\)/g, '').replace(/\b(D\d+|DIA \d+|DESDE|INICIO|INÍCIO|EM)\b.*$/i, '').replace(/\d{1,2}\/\d{1,2}(\/\d{2,4})?/g, '').replace(/[\s,:\-–=]+$/, '').trim();
+      return { drug, start: parseBRDate(dm) };
+    })
+    .filter((a) => a.drug.length > 2);
+}

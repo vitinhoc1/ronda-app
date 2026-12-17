@@ -1,0 +1,300 @@
+import { useEffect, useRef, useState } from 'react';
+import { useApp, useStore } from '../ctx';
+import { Field, NavBar, Toggle, downloadText } from '../components/ui';
+import { Icon, Logo } from '../components/Icon';
+import { Vault, WrongPinError } from '../../data/vault';
+import { validatePin } from '../../data/crypto';
+import { platformAuthAvailable, registerPasskey } from '../../services/passkey';
+import { setHaptics } from '../../services/haptics';
+import { fmtDateTime, uid } from '../../core/util';
+import type { Sector, Settings } from '../../core/types';
+import { DEFAULT_SECTORS } from '../../core/beds';
+import { LAB_DEFS } from '../../core/labs/catalog';
+
+function Row({ icon, label, detail, onClick }: { icon: string; label: string; detail?: string; onClick: () => void }) {
+  return (
+    <button className="row" onClick={onClick}>
+      <span className="iconbtn" style={{ width: 30, height: 30, borderRadius: 8 }}><Icon name={icon} size={17} /></span>
+      <div className="grow">{label}{detail && <div className="small muted">{detail}</div>}</div>
+      <Icon name="chevR" size={16} className="chev" />
+    </button>
+  );
+}
+
+export function SettingsScreen() {
+  const store = useStore();
+  const { push, env, lock } = useApp();
+  const s = store.settings;
+  const set = (p: Partial<Settings>) => store.updateSettings(p);
+  return (
+    <div className="screen">
+      <h1 className="large-title">Ajustes</h1>
+      <p className="subtitle">Ambiente: <b>{env === 'demo' ? 'Demonstração (dados fictícios)' : 'Produção'}</b>{store.lastSavedAt && ` · salvo ${fmtDateTime(store.lastSavedAt).slice(11)}`}{store.saveError && <span style={{ color: 'var(--red)' }}> · erro ao salvar</span>}</p>
+      <div className="list">
+        <Row icon="bed" label="Setores e leitos" detail={`${s.sectors.length} setores · sequência da visita`} onClick={() => push({ r: 'sectors' })} />
+        <Row icon="flask" label="Integração laboratorial" detail={s.labIntegration.mode === 'off' ? 'Desativada' : s.labIntegration.mode === 'demo' ? 'Demonstração' : 'FHIR'} onClick={() => push({ r: 'labSettings' })} />
+        <Row icon="lock" label="Segurança e privacidade" detail={`Bloqueio em ${s.autoLockMin} min · backup · retenção`} onClick={() => push({ r: 'security' })} />
+        <Row icon="edit" label="Texto, abreviações e exames" detail="Maiúsculas, abreviações, apelidos de exames" onClick={() => push({ r: 'textSettings' })} />
+        <Row icon="history" label="Registro de auditoria" onClick={() => push({ r: 'audit' })} />
+      </div>
+      <div className="section-title">Preferências</div>
+      <div className="list">
+        <div className="row"><div className="grow">Tema</div>
+          <div className="chips">{(['auto', 'light', 'dark'] as const).map((t) => <button key={t} className={`chip ${s.theme === t ? 'on' : ''}`} onClick={() => set({ theme: t })}>{t === 'auto' ? 'Automático' : t === 'light' ? 'Claro' : 'Escuro'}</button>)}</div>
+        </div>
+        <div className="row"><div className="grow">Feedback tátil</div><Toggle label="Feedback tátil" checked={s.haptics} onChange={(v) => { set({ haptics: v }); setHaptics(v); }} /></div>
+        <div className="row"><div className="grow">Contagem de DIH<div className="small muted">Dia da internação conta como</div></div>
+          <div className="chips"><button className={`chip ${s.dihCountsAdmissionDayAs === 1 ? 'on' : ''}`} onClick={() => set({ dihCountsAdmissionDayAs: 1 })}>1º DIH</button><button className={`chip ${s.dihCountsAdmissionDayAs === 0 ? 'on' : ''}`} onClick={() => set({ dihCountsAdmissionDayAs: 0 })}>D0</button></div>
+        </div>
+        <div className="row"><div className="grow">Mostrar leitos disponíveis na lista</div><Toggle label="Leitos disponíveis" checked={s.showAvailableBeds} onChange={(v) => set({ showAvailableBeds: v })} /></div>
+      </div>
+      <div className="section-title">Instalar no iPhone</div>
+      <div className="card small">No Safari, toque em <b>Compartilhar</b> → <b>Adicionar à Tela de Início</b>. O Ronda abre em tela cheia, funciona offline e mantém os dados cifrados neste aparelho.</div>
+      <div className="section-title">Sobre</div>
+      <div className="card small">
+        <div className="flex"><Logo size={36} /><div><b>Ronda</b> · assistente de visita hospitalar<div className="muted tiny">Versão {__APP_VERSION__}</div></div></div>
+        <p>Ferramenta auxiliar à visita hospitalar. <b>Não substitui o prontuário institucional.</b> Conteúdos gerados pelo Ronda AI (extração, resumos e sugestões) são sujeitos à revisão médica; o app não prescreve, não solicita exames em sistemas externos e não toma decisões clínicas.</p>
+        <p>O Ronda AI funciona localmente (OCR e interpretação no aparelho). Nenhum dado identificável é enviado a serviços externos de IA.</p>
+      </div>
+      <button className="btn block" onClick={lock}><Icon name="lock" size={18} /> Bloquear agora</button>
+    </div>
+  );
+}
+
+export function SectorsSettings() {
+  const store = useStore();
+  const { toast, ask } = useApp();
+  const sectors = store.settings.sectors;
+  const [editing, setEditing] = useState<string | null>(null);
+  const save = (next: Sector[]) => store.updateSettings({ sectors: next });
+  const move = (i: number, d: number) => { const n = [...sectors]; const [x] = n.splice(i, 1); n.splice(i + d, 0, x); save(n); };
+  const active = store.activeAdmissions();
+  return (
+    <div className="screen with-nav">
+      <NavBar title="Setores e leitos" right={<button className="navbtn" onClick={() => { const id = `S${uid().slice(0, 4).toUpperCase()}`; save([...sectors, { id, name: 'Novo setor', beds: [] }]); setEditing(id); }}><Icon name="plus" /></button>} />
+      <p className="small muted" style={{ marginTop: 0 }}>A ordem dos setores e dos leitos define a sequência física da visita (não alfabética).</p>
+      {sectors.map((sec, i) => (
+        <div key={sec.id} className="card">
+          <div className="flex between">
+            <b>{sec.name}</b>
+            <div className="flex" style={{ gap: 4 }}>
+              <button className="iconbtn" disabled={i === 0} onClick={() => move(i, -1)} aria-label="Subir"><Icon name="chevL" size={16} style={{ transform: 'rotate(90deg)' }} /></button>
+              <button className="iconbtn" disabled={i === sectors.length - 1} onClick={() => move(i, 1)} aria-label="Descer"><Icon name="chevR" size={16} style={{ transform: 'rotate(90deg)' }} /></button>
+              <button className="iconbtn" onClick={() => setEditing(editing === sec.id ? null : sec.id)} aria-label="Editar"><Icon name="edit" size={16} /></button>
+            </div>
+          </div>
+          {editing === sec.id ? (
+            <SectorEditor sector={sec} onSave={(ns) => { save(sectors.map((x) => (x.id === sec.id ? ns : x))); const n = store.reclassifyBeds(); setEditing(null); toast(n ? `${n} paciente(s) reclassificado(s)` : 'Salvo'); }}
+              onDelete={async () => {
+                if (active.some((a) => a.bedKey?.startsWith(sec.id + '|'))) { toast('Há pacientes neste setor. Transfira-os antes.'); return; }
+                const ok = await ask(`Excluir ${sec.name}?`, [{ label: 'Excluir setor', value: true, danger: true }]);
+                if (ok) save(sectors.filter((x) => x.id !== sec.id));
+              }} />
+          ) : (
+            <div className="small muted" style={{ marginTop: 4 }}>{sec.beds.join(' → ') || 'Sem leitos'}</div>
+          )}
+        </div>
+      ))}
+      <button className="btn block" onClick={async () => { const ok = await ask('Restaurar setores padrão?', [{ label: 'Restaurar', value: true, danger: true }], 'Volta à sequência original (SE, SU, E1, E2, B2, CT).'); if (ok) { save(DEFAULT_SECTORS); store.reclassifyBeds(); } }}>Restaurar padrão</button>
+    </div>
+  );
+}
+
+function SectorEditor({ sector, onSave, onDelete }: { sector: Sector; onSave: (s: Sector) => void; onDelete: () => void }) {
+  const [name, setName] = useState(sector.name);
+  const [id, setId] = useState(sector.id);
+  const [beds, setBeds] = useState(sector.beds.join('\n'));
+  return (
+    <div style={{ marginTop: 8 }}>
+      <div className="grid2">
+        <Field label="Nome"><input className="input" value={name} onChange={(e) => setName(e.target.value)} /></Field>
+        <Field label="Sigla"><input className="input" value={id} onChange={(e) => setId(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} disabled={sector.beds.length > 0 && sector.id !== id && false} /></Field>
+      </div>
+      <Field label="Leitos na ordem da visita (um por linha ou separados por →)">
+        <textarea className="textarea mono" rows={8} value={beds} onChange={(e) => setBeds(e.target.value)} />
+      </Field>
+      <div className="flex">
+        <button className="btn danger" onClick={onDelete}><Icon name="trash" size={16} /></button>
+        <button className="btn primary" style={{ marginLeft: 'auto' }} onClick={() => onSave({ id: id || sector.id, name: name.trim() || sector.name, beds: beds.split(/\n|→|->|,/).map((b) => b.trim()).filter(Boolean) })}>Salvar</button>
+      </div>
+    </div>
+  );
+}
+
+export function LabSettings() {
+  const store = useStore();
+  const { env, toast } = useApp();
+  const cfg = store.settings.labIntegration;
+  const [c, setC] = useState(cfg);
+  const save = () => { store.updateSettings({ labIntegration: { ...c, intervalMin: Math.max(5, c.intervalMin || 15) } }); store.log('Integração laboratorial configurada', c.mode); toast('Salvo'); };
+  return (
+    <div className="screen with-nav">
+      <NavBar title="Integração laboratorial" right={<button className="navbtn bold" onClick={save}>Salvar</button>} />
+      <div className="card small">
+        Use somente integrações <b>oficiais e autorizadas</b> pelo hospital e pelo laboratório (API, HL7/FHIR). O Ronda não acessa portais com login de usuário, não contorna CAPTCHA nem restrições de acesso. O <b>CientificaLab</b> só pode ser conectado se o laboratório disponibilizar um endpoint FHIR/API autorizado; até lá, use a importação por texto, PDF ou foto.
+      </div>
+      <Field label="Modo">
+        <div className="chips">
+          <button className={`chip ${c.mode === 'off' ? 'on' : ''}`} onClick={() => setC({ ...c, mode: 'off' })}>Desativada</button>
+          <button className={`chip ${c.mode === 'demo' ? 'on' : ''}`} disabled={env !== 'demo'} onClick={() => setC({ ...c, mode: 'demo' })}>Demonstração</button>
+          <button className={`chip ${c.mode === 'fhir' ? 'on' : ''}`} onClick={() => setC({ ...c, mode: 'fhir' })}>FHIR R4</button>
+        </div>
+      </Field>
+      {c.mode === 'demo' && <div className="warn-note">Gera resultados FICTÍCIOS, sempre identificados como demonstração. Disponível apenas no ambiente de demonstração.</div>}
+      {c.mode === 'fhir' && (
+        <>
+          <Field label="URL base FHIR (HTTPS)"><input className="input" value={c.fhirBaseUrl ?? ''} onChange={(e) => setC({ ...c, fhirBaseUrl: e.target.value.trim() })} placeholder="https://fhir.instituicao.br/r4" inputMode="url" /></Field>
+          <Field label="Sistema do identificador (opcional)" hint="Ex.: urn:oid:… do número de atendimento"><input className="input" value={c.identifierSystem ?? ''} onChange={(e) => setC({ ...c, identifierSystem: e.target.value.trim() })} /></Field>
+          <Field label="Token de acesso institucional" hint="Guardado cifrado no cofre do aparelho; nunca em texto simples."><input className="input" type="password" autoComplete="off" value={c.fhirToken ?? ''} onChange={(e) => setC({ ...c, fhirToken: e.target.value })} /></Field>
+        </>
+      )}
+      {c.mode !== 'off' && (
+        <Field label="Atualização automática (minutos)" hint="Enquanto o app estiver aberto e desbloqueado. O iOS não garante execução em segundo plano: para atualização contínua é necessário um servidor institucional.">
+          <input className="input" inputMode="numeric" value={c.intervalMin} onChange={(e) => setC({ ...c, intervalMin: +e.target.value.replace(/\D/g, '') || 15 })} />
+        </Field>
+      )}
+      <div className="card small muted">A busca combina nome com atendimento/prontuário e bloqueia a importação se o nome retornado não conferir (proteção contra homônimos). Todo resultado entra numa fila de revisão antes de ir ao prontuário.</div>
+      {'Notification' in window && Notification.permission !== 'granted' && (
+        <button className="btn block" onClick={() => void Notification.requestPermission()}>Permitir notificações (sem dados do paciente)</button>
+      )}
+    </div>
+  );
+}
+
+export function SecuritySettings() {
+  const store = useStore();
+  const { env, toast, ask, lock } = useApp();
+  const s = store.settings;
+  const [oldPin, setOld] = useState('');
+  const [newPin, setNew] = useState('');
+  const [bio, setBio] = useState(false);
+  const [hasPk, setHasPk] = useState(!!store.vault?.meta.passkey);
+  const [pinForBio, setPinForBio] = useState('');
+  const [backupPin, setBackupPin] = useState('');
+  const [exportAllowed, setExportAllowed] = useState(localStorage.getItem('ronda.exportAllowed') === '1');
+  const fileRef = useRef<HTMLInputElement>(null);
+  useEffect(() => { void platformAuthAvailable().then(setBio); }, []);
+
+  const changePin = async () => {
+    const v = validatePin(newPin);
+    if (v) { toast(v); return; }
+    try { await store.vault!.changePin(oldPin, newPin); store.log('PIN alterado'); toast('PIN alterado'); setOld(''); setNew(''); }
+    catch (e) { toast(e instanceof WrongPinError ? 'PIN atual incorreto' : String(e)); }
+  };
+  const enableBio = async () => {
+    try {
+      const r = await registerPasskey(`Ronda (${env === 'demo' ? 'demo' : 'produção'})`);
+      await store.vault!.enablePasskey(pinForBio, r.credId, r.prfSalt, r.secret);
+      setHasPk(true); setPinForBio('');
+      store.log('Desbloqueio biométrico ativado');
+      toast('Face ID / Touch ID ativado');
+    } catch (e) { toast(e instanceof WrongPinError ? 'PIN incorreto' : e instanceof Error ? e.message : String(e)); }
+  };
+  const exportBackup = async () => {
+    await store.flush();
+    const json = await store.vault!.exportBackup();
+    downloadText(`ronda-backup-${env}-${new Date().toISOString().slice(0, 10)}.ronda.json`, json, 'application/json');
+    store.log('Backup exportado');
+    toast('Backup cifrado exportado (exige o PIN para restaurar)');
+  };
+  const importBackup = async (f: File | undefined) => {
+    if (!f) return;
+    const pin = backupPin;
+    if (fileRef.current) fileRef.current.value = '';
+    const ok = await ask('Restaurar backup?', [{ label: 'Substituir dados atuais', value: true, danger: true }], 'Todos os dados deste ambiente serão substituídos pelo backup.');
+    if (!ok) return;
+    try {
+      const text = await f.text();
+      store.vault!.close();
+      await Vault.importBackup(env, text, pin);
+      toast('Backup restaurado. Desbloqueie com o PIN do backup.');
+      lock();
+    } catch (e) { toast(e instanceof WrongPinError ? 'PIN do backup incorreto' : String(e)); }
+  };
+  const wipe = async () => {
+    const ok = await ask('Apagar todos os dados?', [{ label: `Apagar dados (${env === 'demo' ? 'demonstração' : 'produção'})`, value: true, danger: true }], 'Exclusão definitiva neste aparelho. Não pode ser desfeita.');
+    if (!ok) return;
+    store.vault!.close();
+    await Vault.wipe(env);
+    sessionStorage.clear();
+    location.reload();
+  };
+
+  return (
+    <div className="screen with-nav">
+      <NavBar title="Segurança e privacidade" />
+      <div className="card small">
+        <b>Proteções ativas:</b> dados cifrados com AES-256-GCM no aparelho; chave derivada do PIN (PBKDF2, 310 mil iterações); bloqueio automático; registro de auditoria; OCR e IA locais; notificações sem dados do paciente; ambientes de demonstração e produção separados.
+      </div>
+      <div className="section-title">Bloqueio</div>
+      <div className="list">
+        <div className="row"><div className="grow">Bloquear após inatividade</div>
+          <select className="select" style={{ width: 120 }} value={s.autoLockMin} onChange={(e) => store.updateSettings({ autoLockMin: +e.target.value })}>
+            {[1, 2, 5, 10, 15].map((m) => <option key={m} value={m}>{m} min</option>)}
+          </select>
+        </div>
+        <div className="row"><div className="grow">Face ID / Touch ID<div className="small muted">{hasPk ? 'Ativado' : bio ? 'Disponível (passkey com PRF)' : 'Indisponível neste navegador'}</div></div>
+          {hasPk && <button className="btn sm danger" onClick={async () => { await store.vault!.disablePasskey(); setHasPk(false); toast('Desativado'); }}>Desativar</button>}
+        </div>
+        {!hasPk && bio && (
+          <div className="row"><input className="input" type="password" inputMode="numeric" placeholder="PIN atual" value={pinForBio} onChange={(e) => setPinForBio(e.target.value)} /><button className="btn sm primary" disabled={pinForBio.length < 6} onClick={() => void enableBio()}>Ativar</button></div>
+        )}
+      </div>
+      <div className="section-title">Alterar PIN</div>
+      <div className="card">
+        <div className="grid2">
+          <input className="input" type="password" inputMode="numeric" placeholder="PIN atual" value={oldPin} onChange={(e) => setOld(e.target.value)} aria-label="PIN atual" />
+          <input className="input" type="password" inputMode="numeric" placeholder="Novo PIN" value={newPin} onChange={(e) => setNew(e.target.value)} aria-label="Novo PIN" />
+        </div>
+        <button className="btn block" style={{ marginTop: 8 }} disabled={!oldPin || !newPin} onClick={() => void changePin()}>Alterar PIN</button>
+      </div>
+      <div className="section-title">Exportação</div>
+      <div className="list">
+        <div className="row"><div className="grow">Permitir exportar PDF no ambiente real<div className="small muted">Ative somente se autorizado pela instituição.</div></div>
+          <Toggle label="Permitir exportação" checked={exportAllowed} onChange={(v) => { setExportAllowed(v); localStorage.setItem('ronda.exportAllowed', v ? '1' : '0'); store.log('Permissão de exportação', v ? 'ativada' : 'desativada'); }} />
+        </div>
+      </div>
+      <div className="section-title">Backup seguro</div>
+      <div className="list">
+        <button className="row" onClick={() => void exportBackup()}><Icon name="download" /><div className="grow">Exportar backup cifrado<div className="small muted">Arquivo protegido pelo PIN; guarde em local seguro.</div></div></button>
+        <div className="row"><Icon name="upload" /><input className="input" type="password" inputMode="numeric" placeholder="PIN do backup" aria-label="PIN do backup" value={backupPin} onChange={(e) => setBackupPin(e.target.value)} /><button className="btn sm" disabled={backupPin.length < 6} onClick={() => fileRef.current?.click()}>Restaurar…</button></div>
+      </div>
+      <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={(e) => void importBackup(e.target.files?.[0])} />
+      <div className="section-title">Retenção de dados</div>
+      <div className="card">
+        <Field label="Excluir internações encerradas após" hint="Aplica-se automaticamente a cada desbloqueio. 0 = manter.">
+          <select className="select" value={s.retentionDays} onChange={(e) => store.updateSettings({ retentionDays: +e.target.value })}>
+            {[0, 7, 15, 30, 60, 90, 180, 365].map((d) => <option key={d} value={d}>{d ? `${d} dias` : 'Não excluir automaticamente'}</option>)}
+          </select>
+        </Field>
+        <button className="btn block" onClick={() => { const n = store.applyRetention(); toast(`${n} internação(ões) excluída(s)`); }}>Aplicar agora</button>
+      </div>
+      <div className="section-title">Zona de risco</div>
+      <button className="btn danger block" onClick={() => void wipe()}><Icon name="trash" size={18} /> Apagar todos os dados deste ambiente</button>
+      <p className="tiny faint">LGPD: use apenas dados necessários à assistência, conforme as políticas da instituição. O Ronda é auxiliar e não substitui o prontuário oficial.</p>
+    </div>
+  );
+}
+
+export function TextSettings() {
+  const store = useStore();
+  const s = store.settings;
+  const [abbr, setAbbr] = useState(s.abbreviations.map((a) => `${a.from} = ${a.to}`).join('\n'));
+  const [aliases, setAliases] = useState(s.labAliases.map((a) => `${a.pattern} = ${a.code}`).join('\n'));
+  const { toast } = useApp();
+  const parse = (t: string) => t.split('\n').map((l) => l.split('=')).filter((p) => p.length === 2 && p[0].trim() && p[1].trim()).map(([a, b]) => [a.trim(), b.trim()] as const);
+  return (
+    <div className="screen with-nav">
+      <NavBar title="Texto e exames" right={<button className="navbtn bold" onClick={() => { store.updateSettings({ abbreviations: parse(abbr).map(([from, to]) => ({ from, to })), labAliases: parse(aliases).map(([pattern, code]) => ({ pattern, code: code.toUpperCase() })) }); toast('Salvo'); }}>Salvar</button>} />
+      <div className="list">
+        <div className="row"><div className="grow">Evolução em letras maiúsculas</div><Toggle label="Maiúsculas" checked={s.uppercaseEvolution} onChange={(v) => store.updateSettings({ uppercaseEvolution: v })} /></div>
+      </div>
+      <Field label="Abreviações médicas (texto = abreviação)" hint="Aplicadas ao tocar em “Corrigir e abreviar” na evolução.">
+        <textarea className="textarea mono" rows={8} value={abbr} onChange={(e) => setAbbr(e.target.value)} />
+      </Field>
+      <Field label="Apelidos de exames (nome no laudo = código)" hint={`Ex.: “HEMOGLOBINA (HB) = HB”, “PROCALCITONINA = PCT”. Códigos conhecidos: ${LAB_DEFS.slice(0, 40).map((d) => d.code).join(', ')}…`}>
+        <textarea className="textarea mono" rows={6} value={aliases} onChange={(e) => setAliases(e.target.value)} />
+      </Field>
+    </div>
+  );
+}

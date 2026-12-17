@@ -1,0 +1,419 @@
+// Estado da aplicação em memória (após desbloqueio) com persistência cifrada
+// incremental. Todas as operações clínicas passam por aqui e são auditadas.
+
+import type {
+  Admission, AdmissionStatus, AuditEntry, ImagingReport, ISODate, LabResult, Patient, Settings, SourceDocument, Task,
+} from '../core/types';
+import { DEFAULT_SECTORS, identifyBed, sortAdmissions } from '../core/beds';
+import { cycleTask, newTask } from '../core/tasks';
+import type { ParsedLab } from '../core/labs/parse';
+import { todayISO, uid, addDays } from '../core/util';
+import type { Kind, Vault } from './vault';
+
+export const DEFAULT_SETTINGS: Settings = {
+  sectors: DEFAULT_SECTORS,
+  dihCountsAdmissionDayAs: 1,
+  autoLockMin: 5,
+  uppercaseEvolution: true,
+  abbreviations: [
+    { from: 'bom estado geral', to: 'BEG' },
+    { from: 'regular estado geral', to: 'REG' },
+    { from: 'mau estado geral', to: 'MEG' },
+    { from: 'ruídos hidroaéreos', to: 'RHA' },
+    { from: 'murmúrio vesicular', to: 'MV' },
+    { from: 'ritmo cardíaco regular', to: 'RCR' },
+    { from: 'ferida operatória', to: 'FO' },
+  ],
+  labAliases: [],
+  showAvailableBeds: false,
+  theme: 'auto',
+  haptics: true,
+  retentionDays: 0,
+  labIntegration: { mode: 'off', intervalMin: 15 },
+  collapsedSectors: [],
+};
+
+export function emptyAdmission(patientId: string, now = new Date().toISOString()): Admission {
+  return {
+    id: uid('a_'), patientId, status: 'active', clinical: {}, procedures: [], antibiotics: [], devices: [], conducts: [],
+    evolutions: [], physicalExams: [], vitals: [], tasks: [], bedHistory: [], postOp: [], visitedDates: [], events: [],
+    createdAt: now, updatedAt: now,
+  };
+}
+
+type Listener = () => void;
+
+export class Store {
+  patients = new Map<string, Patient>();
+  admissions = new Map<string, Admission>();
+  labs = new Map<string, LabResult>();
+  imaging = new Map<string, ImagingReport>();
+  docs = new Map<string, SourceDocument>();
+  audit: AuditEntry[] = [];
+  settings: Settings = structuredClone(DEFAULT_SETTINGS);
+  version = 0;
+  saving = false;
+  lastSavedAt?: string;
+  saveError?: string;
+  /** Resultados trazidos pela integração, aguardando revisão médica (memória). */
+  inbox: { id: string; admissionId: string; results: ParsedLab[]; sourceText: string; fetchedAt: string; demo: boolean; provider: string }[] = [];
+  integrationStatus?: { at: string; ok: boolean; message: string };
+
+  private listeners = new Set<Listener>();
+  private dirty = new Map<string, Kind>();
+  private deleted = new Set<string>();
+  private timer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(public vault: Vault | null) {}
+
+  // ---------- assinatura (useSyncExternalStore) ----------
+  subscribe = (l: Listener) => { this.listeners.add(l); return () => { this.listeners.delete(l); }; };
+  getVersion = () => this.version;
+  private emit() { this.version++; for (const l of this.listeners) l(); }
+
+  // ---------- carga e persistência ----------
+  async load(): Promise<void> {
+    if (!this.vault) return;
+    const rows = await this.vault.loadAll();
+    for (const r of rows) {
+      switch (r.kind) {
+        case 'patient': this.patients.set(r.id, r.value as Patient); break;
+        case 'admission': this.admissions.set(r.id, r.value as Admission); break;
+        case 'lab': this.labs.set(r.id, r.value as LabResult); break;
+        case 'imaging': this.imaging.set(r.id, r.value as ImagingReport); break;
+        case 'doc': this.docs.set(r.id, r.value as SourceDocument); break;
+        case 'audit': this.audit.push(r.value as AuditEntry); break;
+        case 'settings': this.settings = { ...structuredClone(DEFAULT_SETTINGS), ...(r.value as Settings) }; break;
+      }
+    }
+    this.audit.sort((a, b) => (a.at < b.at ? -1 : 1));
+    this.emit();
+  }
+
+  private mark(id: string, kind: Kind) {
+    this.dirty.set(id, kind);
+    this.deleted.delete(id);
+    this.schedule();
+  }
+
+  private markDeleted(id: string) {
+    this.dirty.delete(id);
+    this.deleted.add(id);
+    this.schedule();
+  }
+
+  private schedule() {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => void this.flush(), 250);
+  }
+
+  async flush(): Promise<void> {
+    if (this.timer) { clearTimeout(this.timer); this.timer = undefined; }
+    if (!this.vault || (!this.dirty.size && !this.deleted.size)) return;
+    const items: { id: string; kind: Kind; value: unknown }[] = [];
+    for (const [id, kind] of this.dirty) {
+      const value = this.valueOf(id, kind);
+      if (value !== undefined) items.push({ id, kind, value });
+    }
+    const del = [...this.deleted];
+    this.dirty.clear();
+    this.deleted.clear();
+    this.saving = true;
+    try {
+      await this.vault.putMany(items);
+      await this.vault.deleteMany(del);
+      this.lastSavedAt = new Date().toISOString();
+      this.saveError = undefined;
+    } catch (e) {
+      this.saveError = String(e);
+      for (const it of items) this.dirty.set(it.id, it.kind);
+      for (const d of del) this.deleted.add(d);
+    } finally {
+      this.saving = false;
+      this.emit();
+    }
+  }
+
+  private valueOf(id: string, kind: Kind): unknown {
+    switch (kind) {
+      case 'patient': return this.patients.get(id);
+      case 'admission': return this.admissions.get(id);
+      case 'lab': return this.labs.get(id);
+      case 'imaging': return this.imaging.get(id);
+      case 'doc': return this.docs.get(id);
+      case 'audit': return this.audit.find((a) => a.id === id);
+      case 'settings': return this.settings;
+    }
+  }
+
+  // ---------- auditoria ----------
+  log(action: string, detail?: string, admissionId?: string) {
+    const e: AuditEntry = { id: uid('l_'), at: new Date().toISOString(), action, detail, admissionId };
+    this.audit.push(e);
+    this.mark(e.id, 'audit');
+  }
+
+  // ---------- consultas ----------
+  activeAdmissions(): Admission[] {
+    const names = new Map([...this.patients.values()].map((p) => [p.id, p.name]));
+    return sortAdmissions([...this.admissions.values()].filter((a) => a.status === 'active'), this.settings.sectors, names);
+  }
+  patientOf(a: Admission): Patient {
+    return this.patients.get(a.patientId) ?? { id: a.patientId, name: '(paciente removido)', sex: '', createdAt: '', updatedAt: '' };
+  }
+  labsOf(admissionId: string): LabResult[] {
+    return [...this.labs.values()].filter((l) => l.admissionId === admissionId);
+  }
+  imagingOf(admissionId: string): ImagingReport[] {
+    return [...this.imaging.values()].filter((l) => l.admissionId === admissionId).sort((a, b) => ((a.date ?? '') < (b.date ?? '') ? 1 : -1));
+  }
+  docsOf(admissionId: string): SourceDocument[] {
+    return [...this.docs.values()].filter((d) => d.admissionId === admissionId);
+  }
+  admissionsOfPatient(patientId: string): Admission[] {
+    return [...this.admissions.values()].filter((a) => a.patientId === patientId).sort((a, b) => ((a.admitDate ?? a.createdAt) < (b.admitDate ?? b.createdAt) ? 1 : -1));
+  }
+
+  // ---------- pacientes e internações ----------
+  createPatientAdmission(p: Partial<Patient> & { name: string }, a: Partial<Admission> = {}): Admission {
+    const now = new Date().toISOString();
+    const patient: Patient = { id: uid('p_'), sex: '', createdAt: now, updatedAt: now, ...p, name: p.name.trim() };
+    this.patients.set(patient.id, patient);
+    const adm: Admission = { ...emptyAdmission(patient.id, now), ...a, id: uid('a_'), patientId: patient.id };
+    if (adm.bedKey) adm.bedHistory = [{ at: now, to: adm.bedKey }];
+    this.admissions.set(adm.id, adm);
+    this.mark(patient.id, 'patient');
+    this.mark(adm.id, 'admission');
+    this.log('Paciente cadastrado', `${patient.name}${adm.bedKey ? ' · ' + adm.bedKey : ''}`, adm.id);
+    this.emit();
+    return adm;
+  }
+
+  /** Nova internação de paciente já existente (mesma pessoa, novo atendimento). */
+  readmit(patientId: string, a: Partial<Admission> = {}): Admission {
+    const now = new Date().toISOString();
+    const adm: Admission = { ...emptyAdmission(patientId, now), ...a, id: uid('a_'), patientId };
+    const prev = this.admissionsOfPatient(patientId)[0];
+    if (prev) adm.clinical = { comorbidities: prev.clinical.comorbidities, meds: prev.clinical.meds, allergies: prev.clinical.allergies, surgicalHistory: prev.clinical.surgicalHistory, habits: prev.clinical.habits, familyHistory: prev.clinical.familyHistory };
+    if (adm.bedKey) adm.bedHistory = [{ at: now, to: adm.bedKey }];
+    this.admissions.set(adm.id, adm);
+    this.mark(adm.id, 'admission');
+    this.log('Nova internação', a.atendimento ?? '', adm.id);
+    this.emit();
+    return adm;
+  }
+
+  updatePatient(id: string, patch: Partial<Patient>) {
+    const p = this.patients.get(id);
+    if (!p) return;
+    this.patients.set(id, { ...p, ...patch, updatedAt: new Date().toISOString() });
+    this.mark(id, 'patient');
+    this.emit();
+  }
+
+  updateAdmission(id: string, fn: (a: Admission) => Admission | void, audit?: string) {
+    const a = this.admissions.get(id);
+    if (!a) return;
+    const draft = structuredClone(a);
+    const res = fn(draft) ?? draft;
+    res.updatedAt = new Date().toISOString();
+    this.admissions.set(id, res);
+    this.mark(id, 'admission');
+    if (audit) this.log(audit, undefined, id);
+    this.emit();
+  }
+
+  moveBed(id: string, bedKey: string | undefined, bedRaw?: string) {
+    this.updateAdmission(id, (a) => {
+      if (a.bedKey === bedKey && a.bedRaw === bedRaw) return;
+      a.bedHistory.push({ at: new Date().toISOString(), from: a.bedKey ?? a.bedRaw, to: bedKey ?? bedRaw ?? '' });
+      a.bedKey = bedKey;
+      a.bedRaw = bedKey ? undefined : bedRaw;
+    });
+    this.log('Mudança de leito', `${bedKey ?? bedRaw ?? 'sem leito'}`, id);
+  }
+
+  setOutcome(id: string, status: AdmissionStatus, note?: string) {
+    this.updateAdmission(id, (a) => {
+      a.status = status;
+      a.outcomeAt = status === 'active' ? undefined : new Date().toISOString();
+      a.outcomeNote = note;
+    });
+    this.log(status === 'active' ? 'Internação reaberta' : 'Desfecho registrado', `${status}${note ? ' · ' + note : ''}`, id);
+  }
+
+  /** Exclusão definitiva de uma internação e seus dados (política de retenção ou pedido explícito). */
+  purgeAdmission(id: string) {
+    const a = this.admissions.get(id);
+    if (!a) return;
+    for (const l of this.labsOf(id)) { this.labs.delete(l.id); this.markDeleted(l.id); }
+    for (const i of this.imagingOf(id)) { this.imaging.delete(i.id); this.markDeleted(i.id); }
+    for (const d of this.docsOf(id)) { this.docs.delete(d.id); this.markDeleted(d.id); }
+    this.admissions.delete(id);
+    this.markDeleted(id);
+    if (!this.admissionsOfPatient(a.patientId).length) { this.patients.delete(a.patientId); this.markDeleted(a.patientId); }
+    this.log('Dados excluídos', 'internação removida definitivamente');
+    this.emit();
+  }
+
+  applyRetention(now = new Date()): number {
+    const days = this.settings.retentionDays;
+    if (!days) return 0;
+    const limit = addDays(todayISO(now), -days);
+    let n = 0;
+    for (const a of [...this.admissions.values()]) {
+      if (a.status !== 'active' && a.outcomeAt && a.outcomeAt.slice(0, 10) < limit) { this.purgeAdmission(a.id); n++; }
+    }
+    // Auditoria antiga também respeita a retenção
+    const old = this.audit.filter((e) => e.at.slice(0, 10) < limit);
+    for (const e of old) this.markDeleted(e.id);
+    this.audit = this.audit.filter((e) => e.at.slice(0, 10) >= limit);
+    if (n || old.length) this.emit();
+    return n;
+  }
+
+  // ---------- pendências ----------
+  addTask(admId: string, text: string, priority: Task['priority'] = 'normal'): Task | undefined {
+    if (!text.trim()) return;
+    const t = newTask(text, priority);
+    this.updateAdmission(admId, (a) => { a.tasks.push(t); });
+    this.log('Pendência criada', text, admId);
+    return t;
+  }
+  updateTask(admId: string, taskId: string, patch: Partial<Task>) {
+    this.updateAdmission(admId, (a) => { a.tasks = a.tasks.map((t) => (t.id === taskId ? { ...t, ...patch } : t)); });
+  }
+  cycleTask(admId: string, taskId: string) {
+    let label = '';
+    this.updateAdmission(admId, (a) => {
+      a.tasks = a.tasks.map((t) => {
+        if (t.id !== taskId) return t;
+        const n = cycleTask(t);
+        label = `${t.text} → ${n.state}`;
+        return n;
+      });
+    });
+    this.log('Pendência atualizada', label, admId);
+  }
+  deleteTask(admId: string, taskId: string) {
+    this.updateAdmission(admId, (a) => { a.tasks = a.tasks.map((t) => (t.id === taskId ? { ...t, deletedAt: new Date().toISOString() } : t)); });
+    this.log('Pendência excluída', undefined, admId);
+  }
+  restoreTask(admId: string, taskId: string) {
+    this.updateAdmission(admId, (a) => { a.tasks = a.tasks.map((t) => (t.id === taskId ? { ...t, deletedAt: undefined } : t)); });
+  }
+  reorderTasks(admId: string, orderedIds: string[]) {
+    this.updateAdmission(admId, (a) => {
+      const map = new Map(a.tasks.map((t) => [t.id, t]));
+      const ordered = orderedIds.map((id) => map.get(id)!).filter(Boolean);
+      const rest = a.tasks.filter((t) => !orderedIds.includes(t.id));
+      a.tasks = [...ordered, ...rest];
+    });
+  }
+
+  // ---------- exames ----------
+  addLabs(admId: string, parsed: (ParsedLab & { collectedDate: ISODate })[], source: LabResult['source'], docId?: string, replace: Map<number, string> = new Map()): number {
+    const now = new Date().toISOString();
+    let n = 0;
+    parsed.forEach((p, i) => {
+      const existingId = replace.get(i);
+      const id = existingId ?? uid('r_');
+      const { line: _line, historical: _h, conflict: _c, ...rest } = p;
+      void _line; void _h; void _c;
+      const r: LabResult = { ...rest, id, admissionId: admId, importedAt: now, source, sourceDocId: docId, collectedDate: p.collectedDate };
+      this.labs.set(id, r);
+      this.mark(id, 'lab');
+      n++;
+    });
+    this.log('Exames incorporados', `${n} resultado(s) · ${source}`, admId);
+    this.emit();
+    return n;
+  }
+  updateLab(id: string, patch: Partial<LabResult>) {
+    const l = this.labs.get(id);
+    if (!l) return;
+    this.labs.set(id, { ...l, ...patch });
+    this.mark(id, 'lab');
+    this.log('Exame editado', `${l.code} ${l.collectedDate}`, l.admissionId);
+    this.emit();
+  }
+  deleteLab(id: string) {
+    const l = this.labs.get(id);
+    if (!l) return;
+    this.labs.delete(id);
+    this.markDeleted(id);
+    this.log('Exame excluído', `${l.code} ${l.display} ${l.collectedDate}`, l.admissionId);
+    this.emit();
+  }
+
+  addImaging(r: Omit<ImagingReport, 'id' | 'importedAt'>): ImagingReport {
+    const full: ImagingReport = { ...r, id: uid('i_'), importedAt: new Date().toISOString() };
+    this.imaging.set(full.id, full);
+    this.mark(full.id, 'imaging');
+    this.log('Exame de imagem incorporado', r.title, r.admissionId);
+    this.emit();
+    return full;
+  }
+  updateImaging(id: string, patch: Partial<ImagingReport>) {
+    const r = this.imaging.get(id);
+    if (!r) return;
+    this.imaging.set(id, { ...r, ...patch });
+    this.mark(id, 'imaging');
+    this.emit();
+  }
+  deleteImaging(id: string) {
+    const r = this.imaging.get(id);
+    if (!r) return;
+    this.imaging.delete(id);
+    this.markDeleted(id);
+    this.log('Exame de imagem excluído', r.title, r.admissionId);
+    this.emit();
+  }
+
+  addDoc(d: Omit<SourceDocument, 'id' | 'importedAt'>): SourceDocument {
+    const full: SourceDocument = { ...d, id: uid('d_'), importedAt: new Date().toISOString() };
+    this.docs.set(full.id, full);
+    this.mark(full.id, 'doc');
+    this.emit();
+    return full;
+  }
+
+  // ---------- configurações ----------
+  updateSettings(patch: Partial<Settings> | ((s: Settings) => Settings)) {
+    this.settings = typeof patch === 'function' ? patch(structuredClone(this.settings)) : { ...this.settings, ...patch };
+    this.mark('settings', 'settings');
+    this.emit();
+  }
+
+  /** Reclassifica leitos não reconhecidos após mudança na configuração dos setores. */
+  reclassifyBeds(): number {
+    let n = 0;
+    for (const a of this.admissions.values()) {
+      if (a.status !== 'active' || a.bedKey || !a.bedRaw) continue;
+      const m = identifyBed(a.bedRaw, this.settings.sectors);
+      if (m) { this.moveBed(a.id, m.key); n++; }
+    }
+    return n;
+  }
+
+  addToInbox(item: Omit<Store['inbox'][number], 'id' | 'fetchedAt'>) {
+    this.inbox = this.inbox.filter((i) => i.admissionId !== item.admissionId);
+    if (item.results.length) this.inbox.push({ ...item, id: uid('ib_'), fetchedAt: new Date().toISOString() });
+    this.emit();
+  }
+  removeFromInbox(id: string) {
+    this.inbox = this.inbox.filter((i) => i.id !== id);
+    this.emit();
+  }
+  setIntegrationStatus(ok: boolean, message: string) {
+    this.integrationStatus = { at: new Date().toISOString(), ok, message };
+    this.emit();
+  }
+
+  markVisited(admId: string, date: ISODate, visited = true) {
+    this.updateAdmission(admId, (a) => {
+      a.visitedDates = a.visitedDates.filter((d) => d !== date);
+      if (visited) a.visitedDates.push(date);
+    });
+  }
+}

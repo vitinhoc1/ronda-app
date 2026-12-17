@@ -1,0 +1,55 @@
+# Ronda — assistente de visita hospitalar
+
+App web instalável (PWA) para residentes de Cirurgia Geral organizarem a visita: pacientes na ordem física dos leitos, pendências, exames, prontuário resumido, evolução e passagem de plantão.
+
+> **Ferramenta auxiliar.** O Ronda não substitui o prontuário institucional. Todo conteúdo gerado pelo **Ronda AI** (extração, resumos, sugestões) é sujeito à revisão médica. O app não prescreve, não solicita exames em sistemas externos e não toma decisões clínicas.
+
+## Como usar no iPhone
+
+1. Publique a pasta `dist/` em um servidor **HTTPS** (exigência do iOS para PWA, criptografia e Face ID).
+2. Abra o endereço no **Safari** → **Compartilhar** → **Adicionar à Tela de Início**.
+3. Na primeira abertura, escolha **Demonstração** (dados fictícios) ou **Uso real**, e crie um PIN de 6 a 12 dígitos.
+4. Em Ajustes → Segurança, ative o **Face ID** (requer iOS 18+ / passkeys com PRF).
+
+Depois de aberto uma vez, o app funciona **offline**.
+
+## Desenvolvimento
+
+```bash
+npm install        # copia também os dados de OCR em português para public/ocr
+npm run dev        # servidor local
+npm test           # testes automatizados (vitest)
+npm run build      # typecheck + build de produção em dist/
+npm run preview    # serve o build (com service worker)
+```
+
+Stack: Vite + React + TypeScript, sem backend. OCR com Tesseract.js (português, executado no aparelho) e leitura de PDF com pdf.js.
+
+## O que está implementado
+
+- **Visita**: painel do dia (internados por setor, pendências, solicitadas, feitas, visitados, novos resultados, críticos, altas previstas, aguardando cirurgia), atalhos, busca e filtros, setores recolhíveis, leitos livres opcionais, alerta de conflito de leito, seção de classificação manual.
+- **Ordem física dos leitos** (Sala de Emergência 514 A→E; Urgência Maca 1→18; E1; E2; B2; CT, nas sequências definidas), editável em Ajustes → Setores e leitos.
+- **Importar lista por foto/print/PDF/texto**: OCR local, conciliação (novos, transferências, possíveis duplicidades, homônimos, leitos não reconhecidos), tela de conferência; **nenhum paciente é removido automaticamente**.
+- **Paciente**: cabeçalho compacto (DIH, PO, pendências, críticos, alergias), abas Visão geral, Prontuário, Evolução, Exames, Imagem, Cirúrgico, Histórico e Pendências; navegação anterior/próximo na ordem dos leitos; busca contextual.
+- **Pendências** com círculo de 3 estados (pendente → solicitada → concluída), edição inline, exclusão com desfazer, reordenação por arraste, prioridade, prazo, observação e histórico.
+- **Exames laboratoriais**: importação por texto/HTML, PDF, foto; datas de coleta x liberação; parciais/corrigidos; divergências; linha padronizada (`HB | HT | LEUCO | …`), cores para alterados/críticos, tabela e curvas com faixa de referência e eventos.
+- **Exames de imagem**: resumo extrativo no formato `TC DE ABDOME E PELVE – DD/MM/AAAA:` preservando conclusão, grau de certeza e negativas, com laudo completo.
+- **Prontuário** (estrutura IDENTIFICAÇÃO … PENDÊNCIAS) e **Importar prontuário** (separa evoluções por data, a mais recente como atual, não sobrescreve sem confirmação).
+- **Evolução** "CIRURGIA GERAL – EVOLUÇÃO DIURNA": preenchimento automático, ditado, correção e abreviações, seleção de procedimentos/exames/imagem, rascunho automático, cópia, texto e PDF. Exame físico e sinais vitais nunca são copiados de dias anteriores.
+- **Acompanhamento cirúrgico** diário (dieta, flatos, drenos, diurese, balanço) com gráficos.
+- **Modo visita**, **Passagem de plantão**, **Histórico/arquivo** (alta, transferência, óbito, readmissões).
+
+## Segurança e privacidade
+
+- Dados cifrados no aparelho (AES-256-GCM); chave protegida pelo PIN (PBKDF2-SHA256, 310 mil iterações) e opcionalmente por passkey/Face ID (WebAuthn PRF).
+- Bloqueio automático, bloqueio progressivo após PINs errados, registro de auditoria, retenção configurável, backup cifrado, exclusão total.
+- Ambientes **Demonstração** e **Uso real** separados; a demonstração usa apenas dados fictícios e é sinalizada na tela.
+- OCR e Ronda AI rodam **localmente**: nenhum dado identificável é enviado a serviços externos de IA.
+- Exportação em PDF no uso real fica desativada até ser autorizada (Ajustes → Segurança).
+
+## Limitações conhecidas
+
+- **Integração laboratorial (CientificaLab)**: o app só se conecta a interfaces oficiais e autorizadas (FHIR R4). Não há API pública do CientificaLab; o app não acessa portais com login nem contorna CAPTCHA. Sem autorização institucional, use a importação manual (texto, PDF ou foto), que é totalmente funcional.
+- **Atualização a cada 15 min** ocorre apenas com o app aberto; o iOS não garante execução em segundo plano para PWAs.
+- O **ditado** usa o reconhecimento de fala do navegador (no iPhone, o serviço da Apple).
+- O OCR depende da qualidade da foto; sempre confira a tela de revisão.

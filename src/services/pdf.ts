@@ -1,0 +1,59 @@
+// Extração de texto de PDF no próprio aparelho (pdf.js), reconstruindo linhas
+// pela posição vertical dos itens. PDFs escaneados (sem texto) caem no OCR.
+import * as pdfjs from 'pdfjs-dist';
+import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+
+pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+
+export async function pdfToText(file: Blob): Promise<{ text: string; pages: number; scanned: boolean }> {
+  const data = new Uint8Array(await file.arrayBuffer());
+  const doc = await pdfjs.getDocument({ data, isEvalSupported: false }).promise;
+  const pages: string[] = [];
+  for (let i = 1; i <= doc.numPages; i++) {
+    const page = await doc.getPage(i);
+    const content = await page.getTextContent();
+    const rows = new Map<number, { x: number; s: string }[]>();
+    for (const it of content.items as { str: string; transform: number[] }[]) {
+      if (!('str' in it)) continue;
+      const y = Math.round(it.transform[5] / 3) * 3;
+      const l = rows.get(y) ?? [];
+      l.push({ x: it.transform[4], s: it.str });
+      rows.set(y, l);
+    }
+    const lines = [...rows.entries()]
+      .sort((a, b) => b[0] - a[0])
+      .map(([, items]) => {
+        items.sort((a, b) => a.x - b.x);
+        let line = '';
+        let lastEnd = -1;
+        for (const it of items) {
+          if (lastEnd >= 0 && it.x - lastEnd > 12) line += '\t';
+          else if (line && !line.endsWith(' ')) line += ' ';
+          line += it.s;
+          lastEnd = it.x + it.s.length * 4.5;
+        }
+        return line.trim();
+      })
+      .filter(Boolean);
+    pages.push(lines.join('\n'));
+  }
+  const text = pages.join('\n\n');
+  return { text, pages: doc.numPages, scanned: text.replace(/\s/g, '').length < 30 };
+}
+
+/** Renderiza páginas de PDF escaneado em imagens para OCR. */
+export async function pdfToImages(file: Blob, maxPages = 10): Promise<Blob[]> {
+  const data = new Uint8Array(await file.arrayBuffer());
+  const doc = await pdfjs.getDocument({ data, isEvalSupported: false }).promise;
+  const out: Blob[] = [];
+  for (let i = 1; i <= Math.min(doc.numPages, maxPages); i++) {
+    const page = await doc.getPage(i);
+    const vp = page.getViewport({ scale: 2 });
+    const c = document.createElement('canvas');
+    c.width = vp.width;
+    c.height = vp.height;
+    await page.render({ canvasContext: c.getContext('2d')!, viewport: vp }).promise;
+    out.push(await new Promise<Blob>((res) => c.toBlob((b) => res(b!), 'image/png')));
+  }
+  return out;
+}

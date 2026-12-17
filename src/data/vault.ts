@@ -1,0 +1,230 @@
+// Cofre local: IndexedDB com todos os registros cifrados (AES-GCM).
+// Ambientes separados: "demo" (dados fictícios) e "prod" (uso real).
+
+import { deriveKeyFromPin, importDataKey, keyFromSecret, newDataKey, open, openJSON, PBKDF2_ITERATIONS, randomBytes, b64, unb64, seal, sealJSON, type Sealed } from './crypto';
+
+export type Env = 'demo' | 'prod';
+export type Kind = 'patient' | 'admission' | 'lab' | 'imaging' | 'doc' | 'audit' | 'settings';
+
+interface Row extends Sealed { id: string; kind: Kind }
+
+export interface VaultMeta {
+  version: 1;
+  env: Env;
+  salt: string;
+  iterations: number;
+  wrappedByPin: Sealed;
+  passkey?: { credId: string; prfSalt: string; wrapped: Sealed };
+  createdAt: string;
+  failedAttempts: number;
+  lockedUntil?: number;
+}
+
+const DB_VERSION = 1;
+
+export function dbName(env: Env) {
+  return env === 'demo' ? 'ronda-demo' : 'ronda-prod';
+}
+
+function req<T>(r: IDBRequest<T>): Promise<T> {
+  return new Promise((res, rej) => {
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+
+function txDone(tx: IDBTransaction): Promise<void> {
+  return new Promise((res, rej) => {
+    tx.oncomplete = () => res();
+    tx.onerror = () => rej(tx.error);
+    tx.onabort = () => rej(tx.error ?? new Error('Transação abortada'));
+  });
+}
+
+export function openDB(env: Env): Promise<IDBDatabase> {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open(dbName(env), DB_VERSION);
+    r.onupgradeneeded = () => {
+      const db = r.result;
+      if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta');
+      if (!db.objectStoreNames.contains('records')) {
+        const s = db.createObjectStore('records', { keyPath: 'id' });
+        s.createIndex('kind', 'kind');
+      }
+    };
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+
+async function getMeta(db: IDBDatabase): Promise<VaultMeta | undefined> {
+  const tx = db.transaction('meta', 'readonly');
+  return req(tx.objectStore('meta').get('vault')) as Promise<VaultMeta | undefined>;
+}
+
+async function setMeta(db: IDBDatabase, meta: VaultMeta) {
+  const tx = db.transaction('meta', 'readwrite');
+  tx.objectStore('meta').put(meta, 'vault');
+  await txDone(tx);
+}
+
+export class WrongPinError extends Error {
+  constructor(public remainingMs = 0) { super('PIN incorreto'); }
+}
+
+export class Vault {
+  private constructor(public env: Env, private db: IDBDatabase, private key: CryptoKey, public meta: VaultMeta) {}
+
+  static async exists(env: Env): Promise<boolean> {
+    const db = await openDB(env);
+    try { return !!(await getMeta(db)); } finally { db.close(); }
+  }
+
+  static async readMeta(env: Env): Promise<VaultMeta | undefined> {
+    const db = await openDB(env);
+    try { return await getMeta(db); } finally { db.close(); }
+  }
+
+  static async create(env: Env, pin: string, iterations = PBKDF2_ITERATIONS): Promise<Vault> {
+    const db = await openDB(env);
+    if (await getMeta(db)) { db.close(); throw new Error('Já existe um cofre neste ambiente.'); }
+    const salt = randomBytes(16);
+    const kek = await deriveKeyFromPin(pin, salt, iterations);
+    const { key, raw } = await newDataKey();
+    const meta: VaultMeta = {
+      version: 1, env, salt: b64(salt), iterations, wrappedByPin: await seal(kek, raw),
+      createdAt: new Date().toISOString(), failedAttempts: 0,
+    };
+    raw.fill(0);
+    await setMeta(db, meta);
+    return new Vault(env, db, key, meta);
+  }
+
+  static async unlockWithPin(env: Env, pin: string): Promise<Vault> {
+    const db = await openDB(env);
+    const meta = await getMeta(db);
+    if (!meta) { db.close(); throw new Error('Cofre inexistente.'); }
+    if (meta.lockedUntil && Date.now() < meta.lockedUntil) {
+      db.close();
+      throw new WrongPinError(meta.lockedUntil - Date.now());
+    }
+    const kek = await deriveKeyFromPin(pin, unb64(meta.salt), meta.iterations);
+    let raw: Uint8Array;
+    try {
+      raw = await open(kek, meta.wrappedByPin);
+    } catch {
+      meta.failedAttempts = (meta.failedAttempts ?? 0) + 1;
+      // Atraso progressivo após 5 tentativas
+      if (meta.failedAttempts >= 5) meta.lockedUntil = Date.now() + Math.min(30 * 60_000, 30_000 * 2 ** (meta.failedAttempts - 5));
+      await setMeta(db, meta);
+      db.close();
+      throw new WrongPinError(meta.lockedUntil ? meta.lockedUntil - Date.now() : 0);
+    }
+    meta.failedAttempts = 0;
+    meta.lockedUntil = undefined;
+    await setMeta(db, meta);
+    const key = await importDataKey(raw);
+    raw.fill(0);
+    return new Vault(env, db, key, meta);
+  }
+
+  static async unlockWithSecret(env: Env, secret: Uint8Array): Promise<Vault> {
+    const db = await openDB(env);
+    const meta = await getMeta(db);
+    if (!meta?.passkey) { db.close(); throw new Error('Desbloqueio biométrico não configurado.'); }
+    const kek = await keyFromSecret(secret, 'ronda-passkey');
+    const raw = await open(kek, meta.passkey.wrapped);
+    const key = await importDataKey(raw);
+    raw.fill(0);
+    return new Vault(env, db, key, meta);
+  }
+
+  /** Requer o PIN atual para reembrulhar a chave (não guardamos a chave bruta). */
+  async changePin(oldPin: string, newPin: string): Promise<void> {
+    const kekOld = await deriveKeyFromPin(oldPin, unb64(this.meta.salt), this.meta.iterations);
+    const raw = await open(kekOld, this.meta.wrappedByPin).catch(() => { throw new WrongPinError(); });
+    const salt = randomBytes(16);
+    const kek = await deriveKeyFromPin(newPin, salt, PBKDF2_ITERATIONS);
+    this.meta = { ...this.meta, salt: b64(salt), iterations: PBKDF2_ITERATIONS, wrappedByPin: await seal(kek, raw) };
+    raw.fill(0);
+    await setMeta(this.db, this.meta);
+  }
+
+  async enablePasskey(pin: string, credId: string, prfSalt: Uint8Array, secret: Uint8Array): Promise<void> {
+    const kekPin = await deriveKeyFromPin(pin, unb64(this.meta.salt), this.meta.iterations);
+    const raw = await open(kekPin, this.meta.wrappedByPin).catch(() => { throw new WrongPinError(); });
+    const kek = await keyFromSecret(secret, 'ronda-passkey');
+    this.meta = { ...this.meta, passkey: { credId, prfSalt: b64(prfSalt), wrapped: await seal(kek, raw) } };
+    raw.fill(0);
+    await setMeta(this.db, this.meta);
+  }
+
+  async disablePasskey(): Promise<void> {
+    this.meta = { ...this.meta, passkey: undefined };
+    await setMeta(this.db, this.meta);
+  }
+
+  async putMany(items: { id: string; kind: Kind; value: unknown }[]): Promise<void> {
+    if (!items.length) return;
+    const rows: Row[] = await Promise.all(items.map(async (it) => ({ id: it.id, kind: it.kind, ...(await sealJSON(this.key, it.value)) })));
+    const tx = this.db.transaction('records', 'readwrite');
+    const s = tx.objectStore('records');
+    for (const r of rows) s.put(r);
+    await txDone(tx);
+  }
+
+  async deleteMany(ids: string[]): Promise<void> {
+    if (!ids.length) return;
+    const tx = this.db.transaction('records', 'readwrite');
+    const s = tx.objectStore('records');
+    for (const id of ids) s.delete(id);
+    await txDone(tx);
+  }
+
+  async loadAll(): Promise<{ id: string; kind: Kind; value: unknown }[]> {
+    const tx = this.db.transaction('records', 'readonly');
+    const rows = (await req(tx.objectStore('records').getAll())) as Row[];
+    return Promise.all(rows.map(async (r) => ({ id: r.id, kind: r.kind, value: await openJSON(this.key, r) })));
+  }
+
+  /** Lê registros brutos (cifrados), para conferência de que nada fica em claro. */
+  async rawRows(): Promise<Row[]> {
+    const tx = this.db.transaction('records', 'readonly');
+    return (await req(tx.objectStore('records').getAll())) as Row[];
+  }
+
+  /** Backup: arquivo JSON com metadados e registros ainda cifrados. */
+  async exportBackup(): Promise<string> {
+    const rows = await this.rawRows();
+    return JSON.stringify({ app: 'ronda', format: 1, exportedAt: new Date().toISOString(), meta: { ...this.meta, failedAttempts: 0, lockedUntil: undefined, passkey: undefined }, rows });
+  }
+
+  static async importBackup(env: Env, json: string, pin: string): Promise<Vault> {
+    const data = JSON.parse(json) as { app: string; format: number; meta: VaultMeta; rows: Row[] };
+    if (data.app !== 'ronda' || data.format !== 1) throw new Error('Arquivo de backup inválido.');
+    // valida o PIN do backup antes de substituir qualquer coisa
+    const kek = await deriveKeyFromPin(pin, unb64(data.meta.salt), data.meta.iterations);
+    await open(kek, data.meta.wrappedByPin).catch(() => { throw new WrongPinError(); });
+    await Vault.wipe(env);
+    const db = await openDB(env);
+    await setMeta(db, { ...data.meta, env });
+    const tx = db.transaction('records', 'readwrite');
+    for (const r of data.rows) tx.objectStore('records').put(r);
+    await txDone(tx);
+    db.close();
+    return Vault.unlockWithPin(env, pin);
+  }
+
+  static async wipe(env: Env): Promise<void> {
+    await new Promise<void>((res, rej) => {
+      const r = indexedDB.deleteDatabase(dbName(env));
+      r.onsuccess = () => res();
+      r.onerror = () => rej(r.error);
+      r.onblocked = () => res();
+    });
+  }
+
+  close() {
+    this.db.close();
+  }
+}

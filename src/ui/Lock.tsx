@@ -1,0 +1,166 @@
+import { useEffect, useState } from 'react';
+import { Vault, WrongPinError, type Env } from '../data/vault';
+import { validatePin } from '../data/crypto';
+import { Logo, Icon } from './components/Icon';
+import { platformAuthAvailable, unlockSecret } from '../services/passkey';
+import { tap } from '../services/haptics';
+
+type Mode = 'loading' | 'choose' | 'setup' | 'confirm' | 'unlock';
+
+export function LockScreen({ onUnlocked }: { onUnlocked: (v: Vault, isNew: boolean) => void }) {
+  const [env, setEnv] = useState<Env>(() => (localStorage.getItem('ronda.env') as Env) || 'demo');
+  const [mode, setMode] = useState<Mode>('loading');
+  const [pin, setPin] = useState('');
+  const [first, setFirst] = useState('');
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [shake, setShake] = useState(false);
+  const [hasPasskey, setHasPasskey] = useState(false);
+  const [bioAvail, setBioAvail] = useState(false);
+
+  useEffect(() => {
+    (async () => {
+      const meta = await Vault.readMeta(env);
+      setHasPasskey(!!meta?.passkey);
+      setBioAvail(await platformAuthAvailable());
+      const known = localStorage.getItem('ronda.env');
+      setMode(meta ? 'unlock' : known ? 'setup' : 'choose');
+    })().catch((e) => { setErr(String(e)); setMode('choose'); });
+  }, [env]);
+
+  const fail = (m: string) => { setErr(m); setShake(true); tap('warning'); setTimeout(() => setShake(false), 450); setPin(''); };
+
+  const submit = async (value: string) => {
+    if (busy) return;
+    if (mode === 'setup') {
+      const v = validatePin(value);
+      if (v) return fail(v);
+      setFirst(value); setPin(''); setErr(''); setMode('confirm');
+      return;
+    }
+    setBusy(true);
+    try {
+      if (mode === 'confirm') {
+        if (value !== first) { setMode('setup'); setFirst(''); fail('Os PINs não conferem. Recomece.'); return; }
+        const v = await Vault.create(env, value);
+        localStorage.setItem('ronda.env', env);
+        onUnlocked(v, true);
+      } else {
+        const v = await Vault.unlockWithPin(env, value);
+        onUnlocked(v, false);
+      }
+    } catch (e) {
+      if (e instanceof WrongPinError) fail(e.remainingMs > 0 ? `PIN incorreto. Aguarde ${Math.ceil(e.remainingMs / 1000)} s.` : 'PIN incorreto.');
+      else fail(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const press = (d: string) => {
+    tap();
+    setErr('');
+    const next = (pin + d).slice(0, 12);
+    setPin(next);
+  };
+
+  const bio = async () => {
+    try {
+      const meta = await Vault.readMeta(env);
+      if (!meta?.passkey) return;
+      const secret = await unlockSecret(meta.passkey.credId, meta.passkey.prfSalt);
+      const v = await Vault.unlockWithSecret(env, secret);
+      onUnlocked(v, false);
+    } catch (e) {
+      fail(e instanceof Error ? e.message : 'Falha no desbloqueio biométrico.');
+    }
+  };
+
+  useEffect(() => {
+    if (mode === 'unlock' && hasPasskey && bioAvail && sessionStorage.getItem('ronda.autobio') !== '0') {
+      sessionStorage.setItem('ronda.autobio', '0');
+      void bio();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, hasPasskey, bioAvail]);
+
+  if (mode === 'loading') return <div className="lock"><Logo size={84} /></div>;
+
+  if (mode === 'choose') {
+    return (
+      <div className="lock">
+        <Logo size={84} />
+        <h1>Ronda</h1>
+        <p>Assistente de visita hospitalar · Cirurgia Geral</p>
+        <div className="col" style={{ width: '100%', maxWidth: 340, marginTop: 14 }}>
+          <button className="btn primary block" onClick={() => { setEnv('demo'); localStorage.setItem('ronda.env', 'demo'); setMode('setup'); }}>
+            Ambiente de demonstração
+          </button>
+          <p className="tiny">Pacientes e exames fictícios para conhecer e testar o app.</p>
+          <button className="btn block" onClick={() => { setEnv('prod'); localStorage.setItem('ronda.env', 'prod'); setMode('setup'); }}>
+            Ambiente de uso real
+          </button>
+          <p className="tiny">Começa vazio. Dados cifrados e mantidos apenas neste aparelho. Use conforme a LGPD e as políticas da sua instituição; o Ronda não substitui o prontuário oficial.</p>
+        </div>
+      </div>
+    );
+  }
+
+  const title = mode === 'setup' ? 'Crie um PIN (6+ dígitos)' : mode === 'confirm' ? 'Confirme o PIN' : 'Digite seu PIN';
+  return (
+    <div className="lock">
+      <Logo size={64} />
+      <div className="flex" style={{ justifyContent: 'center' }}>
+        <h1 style={{ fontSize: 26 }}>Ronda</h1>
+        <span className="env-pill" style={{ background: env === 'demo' ? 'var(--orange)' : 'var(--green)' }}>{env === 'demo' ? 'DEMONSTRAÇÃO' : 'PRODUÇÃO'}</span>
+      </div>
+      <p>{title}</p>
+      <div className={`pin-dots ${shake ? 'shake' : ''}`} aria-live="polite" aria-label={`${pin.length} dígitos`}>
+        {Array.from({ length: Math.max(6, pin.length) }, (_, i) => <i key={i} className={i < pin.length ? 'on' : ''} />)}
+      </div>
+      <div style={{ minHeight: 20, color: '#ffb3b3', fontSize: 13, fontWeight: 600 }}>{busy ? 'Verificando…' : err}</div>
+      <input
+        aria-label="PIN"
+        inputMode="numeric"
+        autoComplete={mode === 'unlock' ? 'current-password' : 'new-password'}
+        type="password"
+        value={pin}
+        onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 12))}
+        onKeyDown={(e) => { if (e.key === 'Enter') void submit(pin); }}
+        style={{ position: 'absolute', opacity: 0, width: 1, height: 1 }}
+        id="pin-input"
+      />
+      <div className="keypad">
+        {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => <button key={d} onClick={() => press(d)}>{d}</button>)}
+        {mode === 'unlock' && hasPasskey && bioAvail ? (
+          <button className="txt" onClick={() => void bio()} aria-label="Face ID"><Icon name="face" size={30} /></button>
+        ) : <button className="txt" onClick={() => setPin('')}>Limpar</button>}
+        <button onClick={() => press('0')}>0</button>
+        <button className="txt" onClick={() => setPin(pin.slice(0, -1))} aria-label="Apagar"><Icon name="chevL" size={28} /></button>
+      </div>
+      <button className="btn primary" style={{ minWidth: 220, marginTop: 6 }} disabled={pin.length < 6 || busy} onClick={() => void submit(pin)}>
+        {mode === 'unlock' ? 'Entrar' : 'Continuar'}
+      </button>
+      <div className="flex" style={{ marginTop: 8, gap: 16 }}>
+        <button className="navbtn" style={{ color: '#9cc4ff' }} onClick={() => { setPin(''); setErr(''); setEnv(env === 'demo' ? 'prod' : 'demo'); }}>
+          Trocar para {env === 'demo' ? 'produção' : 'demonstração'}
+        </button>
+      </div>
+      {mode === 'unlock' && <ForgotPin env={env} onDone={() => { setMode('setup'); setPin(''); }} />}
+    </div>
+  );
+}
+
+function ForgotPin({ env, onDone }: { env: Env; onDone: () => void }) {
+  const [step, setStep] = useState(0);
+  if (step === 0) return <button className="navbtn tiny" style={{ color: 'rgba(255,255,255,0.55)' }} onClick={() => setStep(1)}>Esqueci o PIN</button>;
+  return (
+    <div className="col" style={{ maxWidth: 320 }}>
+      <p className="tiny">Sem o PIN não é possível decifrar os dados. A única opção é apagar todos os dados deste ambiente ({env === 'demo' ? 'demonstração' : 'produção'}) e começar de novo (ou restaurar um backup).</p>
+      <div className="flex" style={{ justifyContent: 'center' }}>
+        <button className="btn sm" onClick={() => setStep(0)}>Cancelar</button>
+        <button className="btn sm danger primary" onClick={async () => { await Vault.wipe(env); onDone(); }}>Apagar dados</button>
+      </div>
+    </div>
+  );
+}

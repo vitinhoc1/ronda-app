@@ -1,0 +1,218 @@
+import { useState } from 'react';
+import { useApp, useStore } from '../ctx';
+import { AiNote, Field, NavBar } from '../components/ui';
+import { SourcePicker } from '../components/SourcePicker';
+import { parseAntibiotics, parseProcedures, parseRecord, formatVitals, type ParsedRecord, type SectionKey } from '../../core/prontuario';
+import { parseLabText } from '../../core/labs/parse';
+import { compareWithExisting } from '../../core/labs/merge';
+import { summarizeImaging } from '../../core/imaging';
+import { bedLabel, identifyBed } from '../../core/beds';
+import type { ClinicalInfo, Sex } from '../../core/types';
+import { fmtBR, nameKey, todayISO, uid } from '../../core/util';
+import { Icon } from '../components/Icon';
+import { tap } from '../../services/haptics';
+
+const FIELD_MAP: { sec: SectionKey; key: keyof ClinicalInfo; label: string }[] = [
+  { sec: 'hd', key: 'diagnosisMain', label: 'Hipóteses diagnósticas' },
+  { sec: 'hpma', key: 'hpma', label: 'HPMA' },
+  { sec: 'ap', key: 'comorbidities', label: 'Antecedentes pessoais' },
+  { sec: 'cirurgicos', key: 'surgicalHistory', label: 'Antecedentes cirúrgicos' },
+  { sec: 'meds', key: 'meds', label: 'Medicações de uso contínuo' },
+  { sec: 'alergias', key: 'allergies', label: 'Alergias' },
+  { sec: 'habitos', key: 'habits', label: 'Hábitos' },
+  { sec: 'familiares', key: 'familyHistory', label: 'Antecedentes familiares' },
+];
+
+export function ImportRecord({ admissionId }: { admissionId?: string }) {
+  const store = useStore();
+  const { replace, toast, visitDate, ask } = useApp();
+  const [rec, setRec] = useState<(ParsedRecord & { text: string; origin: 'texto' | 'pdf' | 'imagem' }) | null>(null);
+  const [apply, setApply] = useState<Record<string, boolean>>({});
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [refDate, setRefDate] = useState('');
+  const [ident, setIdent] = useState({ name: '', age: '', sex: '' as Sex, bed: '', atendimento: '', prontuario: '', admitDate: '' });
+  const [showRaw, setShowRaw] = useState(false);
+  const a = admissionId ? store.admissions.get(admissionId) : undefined;
+
+  const interpret = (text: string, origin: 'texto' | 'pdf' | 'imagem') => {
+    const r = parseRecord(text);
+    const ap: Record<string, boolean> = {};
+    const vals: Record<string, string> = {};
+    for (const f of FIELD_MAP) {
+      const v = r.merged[f.sec];
+      if (!v) continue;
+      vals[f.key] = v;
+      const cur = a?.clinical[f.key];
+      ap[f.key] = !cur || cur.trim() === v.trim() ? true : false; // não sobrescreve sem confirmação
+    }
+    ap.evolutions = r.blocks.some((b) => b.date && (b.sections.evolucao || b.sections.condutas || b.sections.exameFisico));
+    ap.procedures = !!r.merged.procedimentos;
+    ap.atb = !!r.merged.atb;
+    ap.labs = r.blocks.some((b) => b.sections.labs);
+    ap.imaging = !!r.merged.complementares;
+    ap.conduct = !!r.latest?.sections.condutas;
+    ap.exam = !!(r.latest?.sections.exameFisico || r.vitals);
+    setApply(ap);
+    setValues(vals);
+    setRefDate(r.latest?.date ?? '');
+    setIdent({
+      name: r.identification.name ?? '', age: r.identification.age?.toString() ?? '', sex: (r.identification.sex ?? '') as Sex,
+      bed: r.identification.bed ?? '', atendimento: r.identification.atendimento ?? '', prontuario: r.identification.prontuario ?? '', admitDate: r.admitDate ?? '',
+    });
+    setRec({ ...r, text, origin });
+  };
+
+  const confirm = async () => {
+    if (!rec) return;
+    if (!refDate) { toast('Confirme a data de referência da evolução mais recente'); return; }
+    let id = a?.id;
+    if (!id) {
+      if (!ident.name.trim()) { toast('Informe o nome do paciente'); return; }
+      const dup = store.activeAdmissions().find((x) => (ident.atendimento && x.atendimento === ident.atendimento) || nameKey(store.patientOf(x).name) === nameKey(ident.name));
+      if (dup) {
+        const choice = await ask(`${store.patientOf(dup).name} já está internado`, [{ label: 'Importar para esse paciente', value: 'same' as const }, { label: 'Criar outro paciente', value: 'new' as const }], 'Evite duplicidade: confira atendimento e leito.');
+        if (!choice) return;
+        if (choice === 'same') id = dup.id;
+      }
+      if (!id) {
+        const m = identifyBed(ident.bed, store.settings.sectors);
+        id = store.createPatientAdmission({ name: ident.name, age: ident.age ? +ident.age : undefined, sex: ident.sex, prontuario: ident.prontuario || undefined }, { bedKey: m?.key, bedRaw: m ? undefined : ident.bed || undefined, atendimento: ident.atendimento || undefined, admitDate: ident.admitDate || undefined }).id;
+      }
+    }
+    const admId = id!;
+    const doc = store.addDoc({ admissionId: admId, kind: 'prontuario', origin: rec.origin, text: rec.text });
+    const now = new Date().toISOString();
+    let labsN = 0;
+    store.updateAdmission(admId, (adm) => {
+      for (const f of FIELD_MAP) if (apply[f.key] && values[f.key]) adm.clinical[f.key] = values[f.key];
+      if (!adm.admitDate && ident.admitDate) adm.admitDate = ident.admitDate;
+      if (!adm.atendimento && ident.atendimento) adm.atendimento = ident.atendimento;
+      if (apply.procedures) {
+        for (const p of parseProcedures(rec.merged.procedimentos)) {
+          if (adm.procedures.some((x) => nameKey(x.name) === nameKey(p.name) && x.date === p.date)) continue;
+          adm.procedures.push({ id: uid('pr_'), name: p.name, date: p.date, status: p.date && p.date <= refDate ? 'realizado' : 'programado', showInEvolution: true, history: [{ at: now, summary: 'Importado do prontuário' }] });
+        }
+      }
+      if (apply.atb) {
+        for (const x of parseAntibiotics(rec.merged.atb, refDate)) {
+          if (adm.antibiotics.some((y) => nameKey(y.drug) === nameKey(x.drug))) continue;
+          adm.antibiotics.push({ id: uid('ab_'), drug: x.drug, start: x.start, active: true });
+        }
+      }
+      if (apply.evolutions) {
+        for (const b of rec.blocks) {
+          if (!b.date || !(b.sections.evolucao || b.sections.condutas || b.sections.exameFisico)) continue;
+          if (adm.evolutions.some((e) => e.source === 'importado' && e.date === b.date && e.text === b.raw.trim())) continue;
+          adm.evolutions.push({ id: uid('e_'), date: b.date, at: `${b.date}T${b.time ?? '00:00'}:00`, title: b.title ?? 'Evolução importada', text: b.raw.trim(), status: 'final', source: 'importado', sections: { evolucao: b.sections.evolucao, condutas: b.sections.condutas, exameFisico: b.sections.exameFisico, sinaisVitais: b.sections.sinaisVitais } });
+        }
+      }
+      if (apply.conduct && rec.latest?.sections.condutas) {
+        const t = rec.latest.sections.condutas;
+        if (!adm.conducts.some((c) => c.text === t && c.date === refDate)) adm.conducts.push({ id: uid('c_'), text: t, at: `${refDate}T${rec.latest.time ?? '00:00'}:00`, date: refDate });
+      }
+      if (apply.exam) {
+        const at = `${refDate}T${rec.latest?.time ?? '00:00'}:00`;
+        if (rec.latest?.sections.exameFisico && !adm.physicalExams.some((e) => e.date === refDate)) adm.physicalExams.push({ date: refDate, at, outros: rec.latest.sections.exameFisico });
+        if (rec.vitals && !adm.vitals.some((v) => v.date === refDate)) adm.vitals.push({ ...rec.vitals, date: refDate, at });
+      }
+    }, 'Prontuário importado');
+    if (apply.labs) {
+      for (const b of rec.blocks) {
+        if (!b.sections.labs) continue;
+        const parsed = parseLabText(b.sections.labs, { defaultDate: b.date, aliases: store.settings.labAliases });
+        const decisions = compareWithExisting(parsed.results, store.labsOf(admId)).filter((d) => d.kind === 'novo' && d.parsed.collectedDate && !d.parsed.conflict);
+        if (decisions.length) labsN += store.addLabs(admId, decisions.map((d) => d.parsed) as never, rec.origin === 'texto' ? 'texto' : rec.origin, doc.id);
+      }
+    }
+    if (apply.imaging && rec.merged.complementares) {
+      const s = summarizeImaging(rec.merged.complementares);
+      store.addImaging({ admissionId: admId, kind: s.kind, title: s.title, date: s.date, summary: s.summary, conclusion: s.conclusion, fullText: rec.merged.complementares, sourceDocId: doc.id, reviewed: false });
+    }
+    tap('success');
+    toast(`Prontuário importado${labsN ? ` · ${labsN} exame(s)` : ''}`);
+    replace({ r: 'patient', id: admId, tab: 'prontuario' });
+  };
+
+  if (!rec) {
+    return (
+      <div className="screen with-nav">
+        <NavBar title="Importar prontuário" />
+        {a && <div className="card tight"><b>{store.patientOf(a).name}</b> <span className="small muted">· {bedLabel(a.bedKey, store.settings.sectors, a.bedRaw)}</span></div>}
+        <SourcePicker onText={interpret} hint="Fotografe a tela do MeV (várias fotos de uma vez), importe PDF ou cole o texto. O Ronda separa as seções (HD, AP, HPMA, EF, condutas…), identifica as evoluções por data e mostra o que será alterado antes de salvar." />
+      </div>
+    );
+  }
+
+  const check = (k: string, label: string, detail?: React.ReactNode) => (
+    <label className="row" style={{ alignItems: 'flex-start' }}>
+      <input type="checkbox" checked={!!apply[k]} onChange={(e) => setApply({ ...apply, [k]: e.target.checked })} style={{ width: 20, height: 20, marginTop: 2 }} />
+      <div className="grow"><div className="bold small">{label}</div>{detail && <div className="small muted pre" style={{ maxHeight: 120, overflow: 'auto' }}>{detail}</div>}</div>
+    </label>
+  );
+  const datedBlocks = rec.blocks.filter((b) => b.date);
+
+  return (
+    <div className="screen with-nav">
+      <NavBar title="Conferir importação" back="Voltar" onBack={() => setRec(null)} right={<button className="navbtn bold" onClick={() => void confirm()}>Salvar</button>} />
+      <AiNote>Ronda AI distribuiu o conteúdo nas seções. Nada foi salvo ainda; informações existentes só são substituídas se você marcar.</AiNote>
+      {rec.warnings.map((w, i) => <div key={i} className="warn-note"><Icon name="alert" size={16} /> {w}</div>)}
+      <div className="card">
+        <Field label="Data de referência (evolução mais recente)" hint={datedBlocks.length ? `${datedBlocks.length} evolução(ões) datada(s): ${datedBlocks.map((b) => fmtBR(b.date)).join(', ')}` : 'Nenhuma data identificada no documento'}>
+          <div className="flex">
+            <input type="date" className="input" value={refDate} onChange={(e) => setRefDate(e.target.value)} />
+            <button className="btn sm" onClick={() => setRefDate(visitDate)}>Visita</button>
+            <button className="btn sm" onClick={() => setRefDate(todayISO())}>Hoje</button>
+          </div>
+        </Field>
+      </div>
+      {!a && (
+        <div className="card">
+          <h3>Identificação (novo paciente)</h3>
+          <Field label="Nome"><input className="input" value={ident.name} onChange={(e) => setIdent({ ...ident, name: e.target.value })} /></Field>
+          <div className="grid3">
+            <Field label="Idade"><input className="input" value={ident.age} onChange={(e) => setIdent({ ...ident, age: e.target.value })} /></Field>
+            <Field label="Sexo"><select className="select" value={ident.sex} onChange={(e) => setIdent({ ...ident, sex: e.target.value as Sex })}><option value="">–</option><option value="M">M</option><option value="F">F</option></select></Field>
+            <Field label="Leito"><input className="input" value={ident.bed} onChange={(e) => setIdent({ ...ident, bed: e.target.value })} /></Field>
+          </div>
+          <div className="grid3">
+            <Field label="Atendimento"><input className="input" value={ident.atendimento} onChange={(e) => setIdent({ ...ident, atendimento: e.target.value })} /></Field>
+            <Field label="Prontuário"><input className="input" value={ident.prontuario} onChange={(e) => setIdent({ ...ident, prontuario: e.target.value })} /></Field>
+            <Field label="Internação"><input type="date" className="input" value={ident.admitDate} onChange={(e) => setIdent({ ...ident, admitDate: e.target.value })} /></Field>
+          </div>
+        </div>
+      )}
+      <div className="section-title">Campos do prontuário</div>
+      <div className="list">
+        {FIELD_MAP.filter((f) => values[f.key]).map((f) => {
+          const cur = a?.clinical[f.key];
+          const differs = !!cur && cur.trim() !== values[f.key].trim();
+          return (
+            <label key={f.key} className="row" style={{ alignItems: 'flex-start' }}>
+              <input type="checkbox" checked={!!apply[f.key]} onChange={(e) => setApply({ ...apply, [f.key]: e.target.checked })} style={{ width: 20, height: 20, marginTop: 2 }} />
+              <div className="grow">
+                <div className="bold small">{f.label} {differs && <span className="tag orange">substituir atual?</span>}</div>
+                <textarea className="textarea small" style={{ minHeight: 50, marginTop: 4 }} value={values[f.key]} onChange={(e) => setValues({ ...values, [f.key]: e.target.value })} />
+                {differs && <div className="tiny faint">Atual: {cur}</div>}
+              </div>
+            </label>
+          );
+        })}
+        {!FIELD_MAP.some((f) => values[f.key]) && <div className="row muted small">Nenhuma seção de antecedentes/HD identificada.</div>}
+      </div>
+      <div className="section-title">Itens adicionais</div>
+      <div className="list">
+        {datedBlocks.length > 0 && check('evolutions', `Evoluções (${datedBlocks.length}) → histórico`, datedBlocks.map((b) => `${fmtBR(b.date)} ${b.time ?? ''} – ${(b.sections.evolucao ?? b.raw).slice(0, 80)}`).join('\n'))}
+        {rec.latest?.sections.condutas && check('conduct', `Última conduta (${fmtBR(refDate)})`, rec.latest.sections.condutas)}
+        {(rec.latest?.sections.exameFisico || rec.vitals) && check('exam', `Exame físico / SSVV de ${fmtBR(refDate)} (não serão usados como atuais em outras datas)`, [rec.vitals ? formatVitals(rec.vitals) : '', rec.latest?.sections.exameFisico ?? ''].filter(Boolean).join('\n'))}
+        {rec.merged.procedimentos && check('procedures', 'Procedimentos cirúrgicos', parseProcedures(rec.merged.procedimentos).map((p) => `${p.name}${p.date ? ` (${fmtBR(p.date)})` : ' (sem data)'}`).join('\n'))}
+        {rec.merged.atb && check('atb', 'Antibioticoterapia', parseAntibiotics(rec.merged.atb, refDate).map((x) => `${x.drug}${x.start ? ` desde ${fmtBR(x.start)}` : ''}`).join('\n'))}
+        {rec.blocks.some((b) => b.sections.labs) && check('labs', 'Exames laboratoriais (organizados por data; sem duplicar)', rec.blocks.filter((b) => b.sections.labs).map((b) => `${b.date ? fmtBR(b.date) : 's/ data'}: ${b.sections.labs!.slice(0, 120)}`).join('\n'))}
+        {rec.merged.complementares && check('imaging', 'Exames complementares (resumo para revisão)', rec.merged.complementares.slice(0, 300))}
+      </div>
+      <button className="btn block" onClick={() => setShowRaw(!showRaw)}>{showRaw ? 'Ocultar' : 'Ver'} texto reconhecido</button>
+      {showRaw && <div className="card mono pre small" style={{ marginTop: 8 }}>{rec.text}</div>}
+      <div className="spacer" />
+      <button className="btn primary block" onClick={() => void confirm()}><Icon name="check" size={18} /> Confirmar importação</button>
+    </div>
+  );
+}

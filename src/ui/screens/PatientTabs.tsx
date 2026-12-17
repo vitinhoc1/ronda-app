@@ -1,0 +1,404 @@
+import { useState } from 'react';
+import type { Admission, ImagingReport, LabResult, PostOpDay } from '../../core/types';
+import { OUTCOME_LABEL } from '../../core/types';
+import { useApp, useStore } from '../ctx';
+import { AutoText, CopyBtn, Empty, Field, Sheet, Toggle } from '../components/ui';
+import { Icon } from '../components/Icon';
+import { LabChart, LabLine, LabTable } from '../components/Labs';
+import { bedLabel } from '../../core/beds';
+import { currentLabs, formatLabLine } from '../../core/labs/format';
+import { formatImagingHeader } from '../../core/imaging';
+import { fmtBR, fmtDateTime, poDay, poLabel, uid, upper } from '../../core/util';
+import { ProcedureEditor, VitalsExamEditor } from './editors';
+import { rangeFor } from '../../services/labIntegration';
+import { fetchForAdmission } from '../useLabPolling';
+import { LAB_BY_CODE } from '../../core/labs/catalog';
+
+// ---------------- Evolução ----------------
+export function EvolutionTab({ a }: { a: Admission }) {
+  const store = useStore();
+  const { push, visitDate } = useApp();
+  const [proc, setProc] = useState<string | null | undefined>(undefined);
+  const [vitals, setVitals] = useState(false);
+  const evos = [...a.evolutions].sort((x, y) => (x.at < y.at ? 1 : -1));
+  const procs = [...a.procedures].sort((x, y) => ((x.date ?? '') < (y.date ?? '') ? -1 : 1));
+  return (
+    <div>
+      <div className="flex wrap" style={{ gap: 6, marginBottom: 10 }}>
+        <button className="btn primary" onClick={() => push({ r: 'evolution', id: a.id })}><Icon name="edit" size={18} /> Nova evolução</button>
+        <button className="btn" onClick={() => setVitals(true)}><Icon name="pulse" size={18} /> SSVV / exame físico</button>
+      </div>
+
+      <div className="section-title"><Icon name="scalpel" size={15} /> Procedimentos cirúrgicos <button className="btn sm" style={{ marginLeft: 'auto' }} onClick={() => setProc(null)}><Icon name="plus" size={14} /> Adicionar</button></div>
+      <div className="list">
+        {procs.length ? procs.map((p) => {
+          const po = p.status === 'realizado' ? poDay(p.date, visitDate) : undefined;
+          return (
+            <div key={p.id} className="row">
+              <Toggle label="Exibir na evolução" checked={p.showInEvolution} onChange={(v) => store.updateAdmission(a.id, (adm) => { adm.procedures = adm.procedures.map((x) => (x.id === p.id ? { ...x, showInEvolution: v } : x)); })} />
+              <button className="grow" style={{ border: 0, background: 'none', textAlign: 'left', padding: 0 }} onClick={() => setProc(p.id)}>
+                <div className="bold">{upper(p.name)}</div>
+                <div className="small muted">{p.date ? fmtBR(p.date) : 'Sem data'}{p.time ? ` ${p.time}` : ''} · {p.status === 'realizado' ? poLabel(po) || 'data futura' : p.status}{p.team ? ` · ${p.team}` : ''}</div>
+              </button>
+              <Icon name="chevR" size={16} className="chev" />
+            </div>
+          );
+        }) : <div className="row"><Empty>Nenhum procedimento. Registre na admissão ou durante a internação.</Empty></div>}
+      </div>
+      <p className="tiny faint">Os marcados aparecem na evolução com o PO calculado (dia da cirurgia = D0 PO).</p>
+
+      <div className="section-title">Evoluções</div>
+      <div className="list">
+        {evos.length ? evos.map((e) => (
+          <button key={e.id} className="row" onClick={() => push({ r: 'evolution', id: a.id, evoId: e.id })}>
+            <div className="grow">
+              <div className="bold">{fmtBR(e.date)} <span className={`tag ${e.status === 'draft' ? 'orange' : 'green'}`}>{e.status === 'draft' ? 'Rascunho' : 'Confirmada'}</span> {e.source === 'importado' && <span className="tag">Importada</span>}</div>
+              <div className="small muted ellipsis">{(e.sections?.evolucao ?? e.text).slice(0, 140)}</div>
+            </div>
+            <Icon name="chevR" size={16} className="chev" />
+          </button>
+        )) : <div className="row"><Empty>Nenhuma evolução registrada.</Empty></div>}
+      </div>
+      {proc !== undefined && <ProcedureEditor a={a} proc={proc ? a.procedures.find((x) => x.id === proc) : undefined} onClose={() => setProc(undefined)} />}
+      {vitals && <VitalsExamEditor a={a} onClose={() => setVitals(false)} />}
+    </div>
+  );
+}
+
+// ---------------- Exames laboratoriais ----------------
+export function LabsTab({ a }: { a: Admission }) {
+  const store = useStore();
+  const { push, visitDate, env, toast } = useApp();
+  const [range, setRange] = useState<'hoje' | '24h' | '48h' | '7d' | 'tudo' | 'data'>('48h');
+  const [date, setDate] = useState(visitDate);
+  const [busy, setBusy] = useState(false);
+  const [view, setView] = useState<'linha' | 'tabela'>('linha');
+  const [sel, setSel] = useState<LabResult | null>(null);
+  const labs = store.labsOf(a.id);
+  const cur = currentLabs(labs, visitDate);
+  const dates = [...new Set(labs.map((l) => l.collectedDate))].sort().reverse();
+  const hist = dates.filter((d) => d !== cur.date);
+  const inbox = store.inbox.filter((i) => i.admissionId === a.id);
+  const integ = store.settings.labIntegration;
+
+  const search = async () => {
+    setBusy(true);
+    try {
+      const r = await fetchForAdmission(store, env, a.id, rangeFor(range, date));
+      toast(r.fresh ? `${r.fresh} resultado(s) novo(s) para revisão` : 'Nenhum resultado novo');
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e));
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <div>
+      <div className="card">
+        <h3><Icon name="search" size={15} /> Buscar exames do paciente</h3>
+        {integ.mode === 'off' ? (
+          <>
+            <div className="small muted" style={{ marginBottom: 8 }}>Integração laboratorial não configurada (exige autorização institucional). Importe manualmente:</div>
+          </>
+        ) : (
+          <>
+            {integ.mode === 'demo' && <div className="warn-note">MODO DEMONSTRAÇÃO: resultados fictícios.</div>}
+            <div className="chips" style={{ marginBottom: 8 }}>
+              {([['hoje', 'Hoje'], ['24h', '24 h'], ['48h', '48 h'], ['7d', '7 dias'], ['tudo', 'Todo histórico'], ['data', 'Data']] as const).map(([v, l]) => <button key={v} className={`chip ${range === v ? 'on' : ''}`} onClick={() => setRange(v)}>{l}</button>)}
+            </div>
+            {range === 'data' && <input type="date" className="input" value={date} onChange={(e) => setDate(e.target.value)} style={{ marginBottom: 8 }} />}
+            <button className="btn primary block" disabled={busy} onClick={() => void search()}><Icon name="refresh" size={18} /> {busy ? 'Consultando…' : 'Buscar exames do paciente'}</button>
+            <div className="tiny faint" style={{ marginTop: 4 }}>Usa nome + {a.atendimento ? `atendimento ${a.atendimento}` : store.patientOf(a).prontuario ? `prontuário ${store.patientOf(a).prontuario}` : 'identificador (cadastre atendimento ou prontuário)'}.</div>
+          </>
+        )}
+        <div className="flex wrap" style={{ gap: 6, marginTop: 8 }}>
+          <button className="btn sm" onClick={() => push({ r: 'importLabs', id: a.id })}><Icon name="doc" size={15} /> Texto / PDF / foto</button>
+          <button className="btn sm" onClick={() => push({ r: 'charts', id: a.id })}><Icon name="chart" size={15} /> Curvas</button>
+        </div>
+      </div>
+
+      {inbox.map((ib) => (
+        <div key={ib.id} className="card" style={{ border: '1.5px solid var(--orange)' }}>
+          <h3 style={{ color: 'var(--orange)' }}><Icon name="alert" size={15} /> {ib.results.length} resultado(s) aguardando revisão {ib.demo && '· DEMONSTRAÇÃO'}</h3>
+          <div className="small mono pre" style={{ maxHeight: 120, overflow: 'auto' }}>{ib.results.map((r) => `${fmtBR(r.collectedDate)} ${r.code} ${r.display}`).join('\n')}</div>
+          <div className="flex" style={{ marginTop: 8 }}>
+            <button className="btn sm primary" onClick={() => push({ r: 'importLabs', id: a.id, integration: true })}>Revisar e incorporar</button>
+            <button className="btn sm danger" onClick={() => store.removeFromInbox(ib.id)}>Descartar</button>
+          </div>
+        </div>
+      ))}
+
+      <div className="card">
+        <div className="flex between">
+          <h3 style={{ margin: 0 }}>Exames atuais</h3>
+          {cur.date && <CopyBtn text={() => formatLabLine(labs, cur.date!)} label="Copiar linha" />}
+        </div>
+        {cur.date ? (
+          <>
+            {!cur.isToday && <div className="small" style={{ color: 'var(--orange)', margin: '4px 0' }}>Sem exames novos em {fmtBR(visitDate)}. Últimos resultados de {fmtBR(cur.date)}.</div>}
+            <div style={{ marginTop: 6 }}><LabLine results={cur.results} date={cur.date} all={labs} /></div>
+          </>
+        ) : <Empty>Nenhum exame registrado.</Empty>}
+      </div>
+
+      {hist.length > 0 && (
+        <>
+          <div className="flex between">
+            <div className="section-title">Histórico de exames</div>
+            <div className="chips"><button className={`chip ${view === 'linha' ? 'on' : ''}`} onClick={() => setView('linha')}>Linhas</button><button className={`chip ${view === 'tabela' ? 'on' : ''}`} onClick={() => setView('tabela')}>Tabela</button></div>
+          </div>
+          {view === 'linha' ? (
+            <div className="card">
+              {hist.map((d) => (
+                <div key={d} className="flex" style={{ alignItems: 'flex-start', padding: '6px 0', borderTop: '0.5px solid var(--sep)' }}>
+                  <div className="grow"><LabLine results={labs} date={d} all={labs} /></div>
+                  <CopyBtn text={() => formatLabLine(labs, d)} label="" />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="card"><LabTable results={labs} dates={dates} onSelect={setSel} /></div>
+          )}
+        </>
+      )}
+      {view === 'linha' && dates.length > 0 && hist.length === 0 && <div className="card"><LabTable results={labs} dates={dates} onSelect={setSel} /></div>}
+      <p className="tiny faint">Cores: <span style={{ color: 'var(--red)' }}>acima</span> · <span style={{ color: 'var(--accent)' }}>abaixo</span> da referência · <span style={{ background: 'var(--red)', color: '#fff', padding: '0 3px', borderRadius: 3 }}>crítico</span> · P = parcial. Toque em um valor na tabela para ver detalhes.</p>
+      {sel && <LabDetail r={sel} onClose={() => setSel(null)} />}
+    </div>
+  );
+}
+
+function LabDetail({ r, onClose }: { r: LabResult; onClose: () => void }) {
+  const store = useStore();
+  const { toast } = useApp();
+  const doc = r.sourceDocId ? store.docs.get(r.sourceDocId) : undefined;
+  const [val, setVal] = useState(r.display);
+  const [date, setDate] = useState(r.collectedDate);
+  const [showDoc, setShowDoc] = useState(false);
+  return (
+    <Sheet title={`${LAB_BY_CODE.get(r.code.replace('_ABS', ''))?.label ?? r.code}`} onClose={onClose} right={<button className="navbtn bold" onClick={() => { const n = parseFloat(val.replace(/[<>]/g, '').replace(',', '.')); store.updateLab(r.id, { display: val, value: Number.isFinite(n) ? n : r.value, collectedDate: date }); toast('Exame atualizado'); onClose(); }}>Salvar</button>}>
+      <dl className="kv">
+        <dt>Nome no laudo</dt><dd>{r.name}</dd>
+        <dt>Unidade</dt><dd>{r.unit ?? '–'}</dd>
+        <dt>Referência</dt><dd>{r.refText ?? (r.refLow !== undefined || r.refHigh !== undefined ? `${r.refLow ?? ''} – ${r.refHigh ?? ''}` : '–')}</dd>
+        <dt>Situação</dt><dd>{r.status}{r.corrected ? ' · corrigido' : ''}{r.flag ? ` · flag ${r.flag}` : ''}</dd>
+        <dt>Coleta</dt><dd>{fmtBR(r.collectedDate)} {r.collectedTime ?? ''}</dd>
+        <dt>Liberação</dt><dd>{r.releasedAt ? fmtDateTime(r.releasedAt.length > 10 ? r.releasedAt.replace(' ', 'T') : r.releasedAt) || r.releasedAt : '–'}</dd>
+        <dt>Importação</dt><dd>{fmtDateTime(r.importedAt)} · {r.source}</dd>
+      </dl>
+      <div className="spacer" />
+      <div className="grid2">
+        <Field label="Valor"><input className="input" value={val} onChange={(e) => setVal(e.target.value)} /></Field>
+        <Field label="Data da coleta"><input type="date" className="input" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
+      </div>
+      {doc && <button className="btn block" onClick={() => setShowDoc(!showDoc)}><Icon name="doc" size={16} /> {showDoc ? 'Ocultar' : 'Ver'} documento original</button>}
+      {showDoc && doc && <div className="card mono pre small" style={{ marginTop: 8, maxHeight: 300, overflow: 'auto' }}>{doc.text}</div>}
+      <div className="spacer" />
+      <button className="btn danger block" onClick={() => { store.deleteLab(r.id); toast('Exame excluído'); onClose(); }}><Icon name="trash" size={16} /> Excluir resultado</button>
+    </Sheet>
+  );
+}
+
+// ---------------- Imagem ----------------
+export function ImagingTab({ a }: { a: Admission }) {
+  const store = useStore();
+  const { push } = useApp();
+  const [open, setOpen] = useState<ImagingReport | null>(null);
+  const list = store.imagingOf(a.id);
+  return (
+    <div>
+      <button className="btn primary block" onClick={() => push({ r: 'importImaging', id: a.id })} style={{ marginBottom: 10 }}><Icon name="plus" size={18} /> Importar laudo (texto, PDF ou foto)</button>
+      {list.length ? list.map((r) => (
+        <div key={r.id} className="card">
+          <div className="flex between" style={{ alignItems: 'flex-start' }}>
+            <b>{formatImagingHeader(r.title, r.date)}</b>
+            {!r.reviewed && <span className="tag orange">Não revisado</span>}
+          </div>
+          <div className="small pre" style={{ marginTop: 6 }}>{r.summary}</div>
+          <div className="flex wrap" style={{ gap: 6, marginTop: 8 }}>
+            <button className="btn sm" onClick={() => setOpen(r)}><Icon name="doc" size={15} /> Laudo completo / editar</button>
+            <CopyBtn text={`${formatImagingHeader(r.title, r.date)}\n${r.summary}`} />
+          </div>
+        </div>
+      )) : <div className="card"><Empty>Nenhum exame de imagem ou complementar.</Empty></div>}
+      {open && <ImagingDetail r={open} onClose={() => setOpen(null)} />}
+    </div>
+  );
+}
+
+function ImagingDetail({ r, onClose }: { r: ImagingReport; onClose: () => void }) {
+  const store = useStore();
+  const [title, setTitle] = useState(r.title);
+  const [date, setDate] = useState(r.date ?? '');
+  const [summary, setSummary] = useState(r.summary);
+  return (
+    <Sheet title="Laudo" onClose={onClose} full right={<button className="navbtn bold" onClick={() => { store.updateImaging(r.id, { title: title.toUpperCase(), date: date || undefined, summary: summary.toUpperCase(), reviewed: true }); onClose(); }}>Salvar</button>}>
+      <Field label="Exame"><input className="input upper" value={title} onChange={(e) => setTitle(e.target.value)} /></Field>
+      <Field label="Data"><input type="date" className="input" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
+      <Field label="Resumo (revisado pelo médico)"><AutoText value={summary} onChange={setSummary} upper minRows={5} /></Field>
+      <div className="section-title">Laudo completo</div>
+      <div className="card pre small">{r.fullText}</div>
+      <button className="btn danger block" onClick={() => { store.deleteImaging(r.id); onClose(); }}><Icon name="trash" size={16} /> Excluir</button>
+    </Sheet>
+  );
+}
+
+// ---------------- Acompanhamento cirúrgico ----------------
+export function SurgeryTab({ a }: { a: Admission }) {
+  const store = useStore();
+  const { visitDate } = useApp();
+  const [editing, setEditing] = useState<PostOpDay | null>(null);
+  const days = [...a.postOp].sort((x, y) => (x.date < y.date ? 1 : -1));
+  const today = a.postOp.find((d) => d.date === visitDate);
+  const last = a.procedures.filter((p) => p.status === 'realizado').sort((x, y) => ((x.date ?? '') < (y.date ?? '') ? 1 : -1))[0];
+  const drainNames = [...new Set(a.postOp.flatMap((d) => d.drenos.map((x) => x.name)))];
+  const series = (name: string) => a.postOp.filter((d) => d.drenos.some((x) => x.name === name && x.ml !== undefined)).map((d) => ({ date: d.date, v: d.drenos.find((x) => x.name === name)!.ml! }));
+  const asLabs = (code: string, pts: { date: string; v: number }[]): LabResult[] => pts.map((p, i) => ({ id: `${code}${i}`, admissionId: a.id, code, name: code, value: p.v, display: String(p.v), unit: 'mL', collectedDate: p.date, importedAt: '', status: 'final', source: 'manual' }));
+  return (
+    <div>
+      <div className="card">
+        <h3><Icon name="scalpel" size={15} /> Cirurgia</h3>
+        {last ? <div><b>{upper(last.name)}</b> · {fmtBR(last.date)} {last.time ?? ''} · <span className="tag purple">{poLabel(poDay(last.date, visitDate))}</span>{last.team && <div className="small muted">Equipe: {last.team}</div>}{last.complications && <div className="small muted">Intercorrências: {last.complications}</div>}</div> : <Empty>Nenhuma cirurgia realizada registrada (cadastre em Evolução → Procedimentos).</Empty>}
+        {a.expectedDischarge && <div className="small" style={{ marginTop: 6 }}>Previsão de alta: <b>{fmtBR(a.expectedDischarge)}</b></div>}
+        <div className="flex" style={{ marginTop: 8 }}>
+          <label className="small muted">Previsão de alta</label>
+          <input type="date" className="input" style={{ maxWidth: 180 }} value={a.expectedDischarge ?? ''} onChange={(e) => store.updateAdmission(a.id, (adm) => { adm.expectedDischarge = e.target.value || undefined; })} />
+        </div>
+      </div>
+      <button className="btn primary block" onClick={() => setEditing(today ?? { id: uid('po_'), date: visitDate, drenos: drainNames.map((n) => ({ name: n })) })} style={{ marginBottom: 10 }}>
+        <Icon name="edit" size={18} /> {today ? 'Editar registro de hoje' : 'Registrar dia de hoje'}
+      </button>
+      {drainNames.map((n) => (
+        <div key={n}><div className="section-title">Débito – {n}</div><LabChart results={asLabs(n, series(n))} codes={[n]} /></div>
+      ))}
+      {a.postOp.some((d) => d.diureseMl !== undefined) && (<><div className="section-title">Diurese</div><LabChart results={asLabs('DIURESE', a.postOp.filter((d) => d.diureseMl !== undefined).map((d) => ({ date: d.date, v: d.diureseMl! })))} codes={['DIURESE']} /></>)}
+      {a.postOp.some((d) => d.balancoHidrico !== undefined) && (<><div className="section-title">Balanço hídrico</div><LabChart results={asLabs('BH', a.postOp.filter((d) => d.balancoHidrico !== undefined).map((d) => ({ date: d.date, v: d.balancoHidrico! })))} codes={['BH']} /></>)}
+      <div className="section-title">Registros diários</div>
+      {days.length ? days.map((d) => (
+        <button key={d.id} className="card" style={{ width: '100%', textAlign: 'left', border: 0 }} onClick={() => setEditing(d)}>
+          <b>{fmtBR(d.date)}</b>{last?.date && <span className="tag purple" style={{ marginLeft: 6 }}>{poLabel(poDay(last.date, d.date))}</span>}
+          <div className="small muted">
+            {[d.dieta && `Dieta ${d.dieta}`, d.aceitacao && `aceitação ${d.aceitacao}`, d.flatos && `flatos ${d.flatos}`, d.evacuacao && `evacuação ${d.evacuacao}`, d.diurese && `diurese ${d.diurese}${d.diureseMl ? ` (${d.diureseMl} mL)` : ''}`, d.dor && `dor ${d.dor}`, d.nauseasVomitos && `N/V ${d.nauseasVomitos}`, d.ferida && `FO ${d.ferida}`, d.deambulacao && `deambulação ${d.deambulacao}`, d.profilaxiaTEV && `TEV ${d.profilaxiaTEV}`, ...d.drenos.filter((x) => x.ml !== undefined || x.aspecto).map((x) => `${x.name} ${x.ml ?? ''} mL ${x.aspecto ?? ''}`.trim())].filter(Boolean).join(' · ') || 'Sem dados'}
+          </div>
+        </button>
+      )) : <div className="card"><Empty>Nenhum registro diário.</Empty></div>}
+      {editing && <PostOpEditor a={a} day={editing} onClose={() => setEditing(null)} />}
+    </div>
+  );
+}
+
+function PostOpEditor({ a, day, onClose }: { a: Admission; day: PostOpDay; onClose: () => void }) {
+  const store = useStore();
+  const [d, setD] = useState<PostOpDay>(structuredClone(day));
+  const [newDrain, setNewDrain] = useState('');
+  const save = () => {
+    store.updateAdmission(a.id, (adm) => {
+      adm.postOp = adm.postOp.filter((x) => x.id !== d.id && x.date !== d.date);
+      adm.postOp.push(d);
+    }, 'Registro pós-operatório salvo');
+    onClose();
+  };
+  const opt = (k: keyof PostOpDay, label: string, choices: string[]) => (
+    <Field label={label}>
+      <div className="chips">
+        {choices.map((c) => <button key={c} className={`chip ${d[k] === c ? 'on' : ''}`} onClick={() => setD({ ...d, [k]: d[k] === c ? undefined : c })}>{c}</button>)}
+      </div>
+    </Field>
+  );
+  return (
+    <Sheet title={`Pós-operatório · ${fmtBR(d.date)}`} onClose={onClose} full right={<button className="navbtn bold" onClick={save}>Salvar</button>}>
+      <Field label="Data"><input type="date" className="input" value={d.date} onChange={(e) => setD({ ...d, date: e.target.value })} /></Field>
+      {opt('dieta', 'Dieta', ['Zero', 'Líquida', 'Pastosa', 'Branda', 'Livre', 'Enteral', 'NPT'])}
+      {opt('aceitacao', 'Aceitação', ['Boa', 'Parcial', 'Ruim'])}
+      {opt('flatos', 'Flatos', ['Sim', 'Não'])}
+      {opt('evacuacao', 'Evacuação', ['Sim', 'Não'])}
+      {opt('nauseasVomitos', 'Náuseas / vômitos', ['Não', 'Náuseas', 'Vômitos'])}
+      {opt('dor', 'Dor', ['Controlada', 'Leve', 'Moderada', 'Intensa'])}
+      {opt('deambulacao', 'Mobilização / deambulação', ['Sim', 'Com auxílio', 'Restrito ao leito'])}
+      {opt('profilaxiaTEV', 'Profilaxia TEV', ['Química', 'Mecânica', 'Ambas', 'Contraindicada'])}
+      <div className="grid2">
+        <Field label="Diurese">{opt('diurese', '', ['Presente', 'Oligúria', 'Ausente'])}</Field>
+        <Field label="Diurese (mL/24h)"><input className="input" inputMode="numeric" value={d.diureseMl ?? ''} onChange={(e) => setD({ ...d, diureseMl: e.target.value ? +e.target.value : undefined })} /></Field>
+      </div>
+      <Field label="Balanço hídrico (mL)"><input className="input" inputMode="numeric" value={d.balancoHidrico ?? ''} onChange={(e) => setD({ ...d, balancoHidrico: e.target.value === '' ? undefined : +e.target.value })} /></Field>
+      <Field label="Ferida operatória"><input className="input" value={d.ferida ?? ''} onChange={(e) => setD({ ...d, ferida: e.target.value })} /></Field>
+      <div className="grid3">
+        <Field label="SNG"><input className="input" value={d.sng ?? ''} onChange={(e) => setD({ ...d, sng: e.target.value })} placeholder="débito/aspecto" /></Field>
+        <Field label="SNE"><input className="input" value={d.sne ?? ''} onChange={(e) => setD({ ...d, sne: e.target.value })} /></Field>
+        <Field label="SVD"><input className="input" value={d.svd ?? ''} onChange={(e) => setD({ ...d, svd: e.target.value })} /></Field>
+      </div>
+      <div className="section-title">Drenos</div>
+      {d.drenos.map((x, i) => (
+        <div key={i} className="grid3" style={{ alignItems: 'end' }}>
+          <Field label="Dreno"><input className="input" value={x.name} onChange={(e) => { const dr = [...d.drenos]; dr[i] = { ...x, name: e.target.value }; setD({ ...d, drenos: dr }); }} /></Field>
+          <Field label="Débito (mL)"><input className="input" inputMode="numeric" value={x.ml ?? ''} onChange={(e) => { const dr = [...d.drenos]; dr[i] = { ...x, ml: e.target.value ? +e.target.value : undefined }; setD({ ...d, drenos: dr }); }} /></Field>
+          <Field label="Aspecto"><input className="input" value={x.aspecto ?? ''} onChange={(e) => { const dr = [...d.drenos]; dr[i] = { ...x, aspecto: e.target.value }; setD({ ...d, drenos: dr }); }} /></Field>
+        </div>
+      ))}
+      <div className="flex"><input className="input" placeholder="Novo dreno (ex.: Dreno FID)" value={newDrain} onChange={(e) => setNewDrain(e.target.value)} /><button className="btn" onClick={() => { if (newDrain.trim()) { setD({ ...d, drenos: [...d.drenos, { name: newDrain.trim() }] }); setNewDrain(''); } }}>Adicionar</button></div>
+      <Field label="Observações"><AutoText value={d.notes ?? ''} onChange={(v) => setD({ ...d, notes: v })} minRows={2} /></Field>
+    </Sheet>
+  );
+}
+
+// ---------------- Histórico do paciente ----------------
+export function PatientHistoryTab({ a }: { a: Admission }) {
+  const store = useStore();
+  const { push } = useApp();
+  const labs = store.labsOf(a.id);
+  const others = store.admissionsOfPatient(a.patientId).filter((x) => x.id !== a.id);
+  const done = a.tasks.filter((t) => t.state === 'done' && !t.deletedAt).sort((x, y) => ((x.doneAt ?? '') < (y.doneAt ?? '') ? 1 : -1));
+  const deleted = a.tasks.filter((t) => t.deletedAt);
+  const events = store.audit.filter((e) => e.admissionId === a.id).slice(-60).reverse();
+  return (
+    <div>
+      <div className="section-title">Evoluções anteriores</div>
+      <div className="list">
+        {a.evolutions.length ? [...a.evolutions].sort((x, y) => (x.at < y.at ? 1 : -1)).map((e) => (
+          <button key={e.id} className="row" onClick={() => push({ r: 'evolution', id: a.id, evoId: e.id })}>
+            <div className="grow"><b>{fmtBR(e.date)}</b> <span className="small muted">{e.title}</span></div>
+            <Icon name="chevR" size={16} className="chev" />
+          </button>
+        )) : <div className="row"><Empty>Nenhuma</Empty></div>}
+      </div>
+      <div className="section-title">Condutas anteriores</div>
+      <div className="card">
+        {a.conducts.length ? [...a.conducts].sort((x, y) => (x.at < y.at ? 1 : -1)).map((c) => <div key={c.id} style={{ padding: '6px 0', borderTop: '0.5px solid var(--sep)' }}><div className="tiny faint">{fmtDateTime(c.at)}</div><div className="pre small">{c.text}</div></div>) : <Empty>Nenhuma</Empty>}
+      </div>
+      <div className="section-title">Exames laboratoriais por data</div>
+      <div className="card">
+        {[...new Set(labs.map((l) => l.collectedDate))].sort().reverse().map((d) => <div key={d} style={{ padding: '4px 0' }}><LabLine results={labs} date={d} /></div>)}
+        {!labs.length && <Empty>Nenhum</Empty>}
+      </div>
+      <div className="section-title">Procedimentos</div>
+      <div className="card">
+        {a.procedures.length ? a.procedures.map((p) => <div key={p.id} className="small" style={{ padding: '4px 0' }}><b>{upper(p.name)}</b> {fmtBR(p.date)} · {p.status}{p.history.length ? <div className="tiny faint">{p.history.map((h) => `${fmtDateTime(h.at)}: ${h.summary}`).join(' · ')}</div> : null}</div>) : <Empty>Nenhum</Empty>}
+      </div>
+      <div className="section-title">Mudanças de leito</div>
+      <div className="card small">
+        {a.bedHistory.length ? a.bedHistory.map((b, i) => <div key={i}>{fmtDateTime(b.at)} – {b.from ? `${bedLabel(b.from.includes('|') ? b.from : undefined, store.settings.sectors, b.from.includes('|') ? undefined : b.from)} → ` : ''}{bedLabel(b.to.includes('|') ? b.to : undefined, store.settings.sectors, b.to.includes('|') ? undefined : b.to)}</div>) : <Empty>Nenhuma</Empty>}
+      </div>
+      <div className="section-title">Pendências concluídas</div>
+      <div className="card small">
+        {done.length ? done.map((t) => <div key={t.id}>✓ {t.text} <span className="faint">· {fmtDateTime(t.doneAt)}</span></div>) : <Empty>Nenhuma</Empty>}
+        {deleted.length > 0 && <div className="tiny faint" style={{ marginTop: 6 }}>Excluídas: {deleted.map((t) => t.text).join('; ')}</div>}
+      </div>
+      {others.length > 0 && (
+        <>
+          <div className="section-title">Outras internações deste paciente</div>
+          <div className="list">
+            {others.map((o) => (
+              <button key={o.id} className="row" onClick={() => push({ r: 'archived', id: o.id })}>
+                <div className="grow"><b>{o.admitDate ? fmtBR(o.admitDate) : 'Data não informada'}</b> · {OUTCOME_LABEL[o.status]}<div className="small muted">Atend. {o.atendimento ?? '–'} · {o.clinical.diagnosisMain ?? ''}</div></div>
+                <Icon name="chevR" size={16} className="chev" />
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+      <div className="section-title">Registro de auditoria</div>
+      <div className="card tiny">
+        {events.map((e) => <div key={e.id} className="muted">{fmtDateTime(e.at)} – {e.action}{e.detail ? `: ${e.detail}` : ''}</div>)}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,307 @@
+// Modelo de dados do Ronda. Datas clínicas em 'YYYY-MM-DD' (data local),
+// instantes em ISO 8601 completo.
+
+export type ISODate = string; // YYYY-MM-DD
+export type ISODateTime = string; // ISO 8601
+
+export interface Sector {
+  id: string;
+  name: string;
+  /** Leitos na sequência física da visita (rótulos de exibição). */
+  beds: string[];
+}
+
+export type Sex = 'M' | 'F' | '';
+
+export interface Patient {
+  id: string;
+  name: string;
+  birthDate?: ISODate;
+  /** Idade informada (quando não há data de nascimento). */
+  age?: number;
+  sex: Sex;
+  prontuario?: string;
+  createdAt: ISODateTime;
+  updatedAt: ISODateTime;
+}
+
+export type AdmissionStatus = 'active' | 'discharged' | 'transferred_out' | 'death' | 'left';
+
+export const OUTCOME_LABEL: Record<AdmissionStatus, string> = {
+  active: 'Internado',
+  discharged: 'Alta',
+  transferred_out: 'Transferência externa',
+  death: 'Óbito',
+  left: 'Saída / evasão',
+};
+
+export type TaskState = 'pending' | 'requested' | 'done';
+export type Priority = 'alta' | 'normal' | 'baixa';
+
+export interface Task {
+  id: string;
+  text: string;
+  state: TaskState;
+  priority: Priority;
+  note?: string;
+  due?: ISODate;
+  createdAt: ISODateTime;
+  requestedAt?: ISODateTime;
+  doneAt?: ISODateTime;
+  /** Excluída (mantida para histórico/auditoria e desfazer). */
+  deletedAt?: ISODateTime;
+}
+
+export type ProcedureStatus = 'programado' | 'realizado' | 'cancelado' | 'adiado';
+
+export interface Procedure {
+  id: string;
+  name: string;
+  date?: ISODate;
+  time?: string; // HH:MM
+  team?: string;
+  description?: string;
+  findings?: string;
+  complications?: string;
+  notes?: string;
+  devices?: string;
+  status: ProcedureStatus;
+  /** Exibir na evolução atual. */
+  showInEvolution: boolean;
+  history: { at: ISODateTime; summary: string }[];
+}
+
+export interface Antibiotic {
+  id: string;
+  drug: string;
+  start?: ISODate;
+  plannedDays?: number;
+  end?: ISODate;
+  active: boolean;
+  notes?: string;
+}
+
+export interface Device {
+  id: string;
+  kind: string; // Dreno, SNG, SNE, SVD, CVC...
+  site?: string;
+  insertedAt?: ISODate;
+  removedAt?: ISODate;
+  notes?: string;
+}
+
+export interface VitalSigns {
+  temp?: string;
+  fc?: string;
+  fr?: string;
+  pas?: string;
+  pad?: string;
+  pam?: string;
+  sat?: string;
+  glic?: string;
+}
+
+export interface Conduct {
+  id: string;
+  text: string;
+  at: ISODateTime;
+  /** Data clínica de referência. */
+  date: ISODate;
+}
+
+export interface Evolution {
+  id: string;
+  date: ISODate;
+  at: ISODateTime;
+  title: string;
+  /** Texto completo (como copiado para o MeV). */
+  text: string;
+  status: 'draft' | 'final';
+  source: 'ronda' | 'importado';
+  sections?: Partial<Record<EvolutionField, string>>;
+}
+
+export type EvolutionField =
+  | 'evolucao' | 'sinaisVitais' | 'exameFisico' | 'condutas';
+
+export interface PhysicalExam {
+  date: ISODate;
+  at: ISODateTime;
+  geral?: string;
+  neuro?: string;
+  cardio?: string;
+  resp?: string;
+  abdome?: string;
+  ferida?: string;
+  extremidades?: string;
+  outros?: string;
+}
+
+export interface BedMove {
+  at: ISODateTime;
+  from?: string; // chave de leito ("SECTOR|LEITO") ou texto livre
+  to: string;
+}
+
+/** Registro diário do acompanhamento cirúrgico (pós-operatório). */
+export interface PostOpDay {
+  id: string;
+  date: ISODate;
+  dieta?: string;
+  aceitacao?: string;
+  flatos?: string;
+  evacuacao?: string;
+  diurese?: string;
+  diureseMl?: number;
+  nauseasVomitos?: string;
+  dor?: string;
+  ferida?: string;
+  deambulacao?: string;
+  profilaxiaTEV?: string;
+  sng?: string;
+  sne?: string;
+  svd?: string;
+  drenos: { name: string; ml?: number; aspecto?: string }[];
+  balancoHidrico?: number;
+  notes?: string;
+}
+
+export interface ClinicalInfo {
+  diagnosisMain?: string;
+  diagnosesSecondary?: string;
+  complications?: string;
+  investigating?: string;
+  comorbidities?: string;
+  surgicalHistory?: string;
+  previousAdmissions?: string;
+  meds?: string;
+  allergies?: string;
+  habits?: string; // tabagismo, etilismo, outros
+  familyHistory?: string;
+  hpma?: string;
+  admissionReason?: string;
+}
+
+export interface Admission {
+  id: string;
+  patientId: string;
+  atendimento?: string;
+  admitDate?: ISODate;
+  /** Chave "setorId|leito" quando reconhecida. */
+  bedKey?: string;
+  /** Texto bruto do leito quando não reconhecido. */
+  bedRaw?: string;
+  status: AdmissionStatus;
+  outcomeAt?: ISODateTime;
+  outcomeNote?: string;
+  clinical: ClinicalInfo;
+  procedures: Procedure[];
+  antibiotics: Antibiotic[];
+  devices: Device[];
+  conducts: Conduct[];
+  evolutions: Evolution[];
+  physicalExams: PhysicalExam[];
+  vitals: (VitalSigns & { date: ISODate; at: ISODateTime })[];
+  tasks: Task[];
+  bedHistory: BedMove[];
+  postOp: PostOpDay[];
+  expectedDischarge?: ISODate;
+  awaitingSurgery?: boolean;
+  /** Datas (YYYY-MM-DD) em que o paciente foi visitado. */
+  visitedDates: ISODate[];
+  /** Marcadores de eventos para curvas (transfusão etc.). */
+  events: { id: string; date: ISODate; label: string }[];
+  createdAt: ISODateTime;
+  updatedAt: ISODateTime;
+}
+
+export type LabStatus = 'final' | 'parcial' | 'preliminar';
+
+export interface LabResult {
+  id: string;
+  admissionId: string;
+  /** Código canônico (HB, HT, LEUCO...). */
+  code: string;
+  /** Nome como veio no laudo. */
+  name: string;
+  /** Valor numérico (null para resultados textuais). */
+  value: number | null;
+  /** Texto de exibição preservando casas decimais, com vírgula. */
+  display: string;
+  unit?: string;
+  refLow?: number;
+  refHigh?: number;
+  refText?: string;
+  flag?: 'H' | 'L' | 'HH' | 'LL' | 'A' | '';
+  critical?: boolean;
+  /** Data (e hora) da coleta. */
+  collectedDate: ISODate;
+  collectedTime?: string;
+  releasedAt?: string;
+  importedAt: ISODateTime;
+  status: LabStatus;
+  corrected?: boolean;
+  sourceDocId?: string;
+  source: 'manual' | 'texto' | 'pdf' | 'imagem' | 'integracao' | 'demo';
+}
+
+export type ImagingKind = 'TC' | 'USG' | 'RX' | 'RM' | 'ENDOSCOPIA' | 'COLANGIO' | 'ANATOMOPATOLOGICO' | 'OUTRO';
+
+export interface ImagingReport {
+  id: string;
+  admissionId: string;
+  kind: ImagingKind;
+  title: string; // "TC DE ABDOME E PELVE"
+  date?: ISODate;
+  summary: string; // em maiúsculas
+  conclusion?: string;
+  fullText: string;
+  sourceDocId?: string;
+  importedAt: ISODateTime;
+  reviewed: boolean;
+}
+
+export interface SourceDocument {
+  id: string;
+  admissionId?: string;
+  kind: 'lab' | 'imagem' | 'prontuario' | 'lista';
+  origin: 'texto' | 'pdf' | 'imagem' | 'integracao';
+  fileName?: string;
+  text: string;
+  importedAt: ISODateTime;
+}
+
+export interface AuditEntry {
+  id: string;
+  at: ISODateTime;
+  action: string;
+  detail?: string;
+  admissionId?: string;
+}
+
+export interface LabIntegrationSettings {
+  mode: 'off' | 'demo' | 'fhir';
+  fhirBaseUrl?: string;
+  identifierSystem?: string;
+  /** Token de acesso fornecido pela instituição (guardado cifrado no cofre). */
+  fhirToken?: string;
+  intervalMin: number;
+  lastSyncAt?: ISODateTime;
+}
+
+export interface Settings {
+  sectors: Sector[];
+  dihCountsAdmissionDayAs: 0 | 1;
+  autoLockMin: number;
+  uppercaseEvolution: boolean;
+  abbreviations: { from: string; to: string }[];
+  /** Abreviações adicionais de exames: nome livre -> código. */
+  labAliases: { pattern: string; code: string }[];
+  showAvailableBeds: boolean;
+  theme: 'auto' | 'light' | 'dark';
+  haptics: boolean;
+  retentionDays: number; // 0 = manter
+  labIntegration: LabIntegrationSettings;
+  collapsedSectors: string[];
+  visitSession?: { date: ISODate; startedAt: ISODateTime; currentAdmissionId?: string; paused?: boolean };
+}

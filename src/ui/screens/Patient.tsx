@@ -1,0 +1,256 @@
+import { useState } from 'react';
+import type { Admission, AdmissionStatus } from '../../core/types';
+import { OUTCOME_LABEL } from '../../core/types';
+import { useApp, useStore, type PatientTab } from '../ctx';
+import { NavBar, Segmented, Sheet, Empty, Field } from '../components/ui';
+import { Icon } from '../components/Icon';
+import { TaskList } from '../components/TaskList';
+import { LabLine } from '../components/Labs';
+import { bedLabel, identifyBed, splitBedKey } from '../../core/beds';
+import { taskCounts } from '../../core/tasks';
+import { abnormality, currentLabs } from '../../core/labs/format';
+import { ageFrom, daysBetween, dihDay, fmtBR, fmtDateTime, poDay, poLabel } from '../../core/util';
+import { antibioticLines, deviceLines, procedureLines, lastConduct } from '../../core/evolution';
+import { RecordTab } from './PatientRecord';
+import { EvolutionTab, LabsTab, ImagingTab, SurgeryTab, PatientHistoryTab } from './PatientTabs';
+import { PatientSearch } from './PatientSearch';
+import { tap } from '../../services/haptics';
+
+export function PatientScreen({ id, initialTab }: { id: string; initialTab?: PatientTab }) {
+  const store = useStore();
+  const { replace, visitDate, ask, toast, pop, push } = useApp();
+  const [tab, setTab] = useState<PatientTab>(initialTab ?? (sessionStorage.getItem('ronda.ptab') as PatientTab) ?? 'geral');
+  const [searching, setSearching] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const a = store.admissions.get(id);
+  if (!a) return <div className="screen with-nav"><NavBar title="Paciente" /><Empty>Registro não encontrado.</Empty></div>;
+  const p = store.patientOf(a);
+  const list = store.activeAdmissions();
+  const idx = list.findIndex((x) => x.id === id);
+  const prev = idx > 0 ? list[idx - 1] : undefined;
+  const next = idx >= 0 && idx < list.length - 1 ? list[idx + 1] : undefined;
+  const changeTab = (t: PatientTab) => { setTab(t); sessionStorage.setItem('ronda.ptab', t); };
+  const go = (x?: Admission) => { if (x) { tap(); replace({ r: 'patient', id: x.id, tab }); } };
+
+  const more = async () => {
+    const v = await ask('Ações', [
+      { label: 'Editar cadastro', value: 'edit' },
+      { label: 'Importar prontuário (MeV)', value: 'import' },
+      { label: 'Nova evolução', value: 'evo' },
+      { label: 'Mudar de leito / transferir', value: 'move' },
+      { label: a.visitedDates.includes(visitDate) ? 'Desmarcar visitado' : 'Marcar como visitado', value: 'visited' },
+      ...(a.status === 'active' ? [
+        { label: 'Registrar alta', value: 'discharged' },
+        { label: 'Transferência externa', value: 'transferred_out' },
+        { label: 'Óbito', value: 'death' },
+        { label: 'Saída / evasão', value: 'left' },
+      ] : [{ label: 'Reabrir internação', value: 'reopen' }]),
+    ] as { label: string; value: string; danger?: boolean }[]);
+    if (!v) return;
+    if (v === 'edit') push({ r: 'patientForm', id });
+    else if (v === 'import') push({ r: 'importRecord', id });
+    else if (v === 'evo') push({ r: 'evolution', id });
+    else if (v === 'move') setMoving(true);
+    else if (v === 'visited') store.markVisited(id, visitDate, !a.visitedDates.includes(visitDate));
+    else if (v === 'reopen') store.setOutcome(id, 'active');
+    else {
+      const ok = await ask(`Confirmar ${OUTCOME_LABEL[v as AdmissionStatus].toLowerCase()}?`, [{ label: 'Confirmar', value: true, danger: true }], 'O paciente sai da lista de visita ativa e vai para o Histórico. Os dados são preservados.');
+      if (!ok) return;
+      store.setOutcome(id, v as AdmissionStatus);
+      toast(`${OUTCOME_LABEL[v as AdmissionStatus]} registrada`, () => store.setOutcome(id, 'active'));
+      pop();
+    }
+  };
+
+  return (
+    <div className="screen with-nav">
+      <NavBar
+        back={a.status === 'active' ? 'Visita' : 'Voltar'}
+        title={bedLabel(a.bedKey, store.settings.sectors, a.bedRaw)}
+        right={<>
+          <button className="navbtn" style={{ minWidth: 36 }} onClick={() => go(prev)} disabled={!prev} aria-label="Paciente anterior"><Icon name="chevL" /></button>
+          <button className="navbtn" style={{ minWidth: 36 }} onClick={() => go(next)} disabled={!next} aria-label="Próximo paciente"><Icon name="chevR" /></button>
+          <button className="navbtn" style={{ minWidth: 36 }} onClick={() => setSearching(true)} aria-label="Buscar neste paciente"><Icon name="search" /></button>
+          <button className="navbtn" style={{ minWidth: 36 }} onClick={() => void more()} aria-label="Mais ações"><Icon name="more" /></button>
+        </>}
+      />
+      <PatientHeader a={a} />
+      <Segmented<PatientTab>
+        value={tab}
+        onChange={changeTab}
+        options={[
+          { value: 'geral', label: 'Visão geral' },
+          { value: 'prontuario', label: 'Prontuário' },
+          { value: 'evolucao', label: 'Evolução' },
+          { value: 'labs', label: 'Exames', badge: store.inbox.filter((i) => i.admissionId === id).reduce((n, i) => n + i.results.length, 0) },
+          { value: 'imagem', label: 'Imagem' },
+          { value: 'cirurgia', label: 'Cirúrgico' },
+          { value: 'historico', label: 'Histórico' },
+          { value: 'pendencias', label: 'Pendências', badge: taskCounts(a.tasks).pending + taskCounts(a.tasks).requested },
+        ]}
+      />
+      {tab === 'geral' && <Overview a={a} onTab={changeTab} />}
+      {tab === 'prontuario' && <RecordTab a={a} onSearch={() => setSearching(true)} />}
+      {tab === 'evolucao' && <EvolutionTab a={a} />}
+      {tab === 'labs' && <LabsTab a={a} />}
+      {tab === 'imagem' && <ImagingTab a={a} />}
+      {tab === 'cirurgia' && <SurgeryTab a={a} />}
+      {tab === 'historico' && <PatientHistoryTab a={a} />}
+      {tab === 'pendencias' && <TaskList admissionId={a.id} showDone />}
+      {a.status === 'active' && (
+        <div className="flex" style={{ justifyContent: 'space-between', marginTop: 14 }}>
+          <button className="btn" disabled={!prev} onClick={() => go(prev)}><Icon name="chevL" size={18} /> Anterior</button>
+          <button className={`btn ${a.visitedDates.includes(visitDate) ? '' : 'primary'}`} onClick={() => { store.markVisited(id, visitDate, !a.visitedDates.includes(visitDate)); tap('success'); }}>
+            <Icon name="check" size={18} /> {a.visitedDates.includes(visitDate) ? 'Visitado' : 'Marcar visitado'}
+          </button>
+          <button className="btn" disabled={!next} onClick={() => go(next)}>Próximo <Icon name="chevR" size={18} /></button>
+        </div>
+      )}
+      {searching && <PatientSearch a={a} onClose={() => setSearching(false)} onGo={(t) => { changeTab(t); setSearching(false); }} />}
+      {moving && <MoveBed a={a} onClose={() => setMoving(false)} />}
+      <p className="tiny faint" style={{ textAlign: 'center', marginTop: 12 }}>Paciente: {p.name} · atualizado {fmtDateTime(a.updatedAt)}</p>
+    </div>
+  );
+}
+
+export function PatientHeader({ a }: { a: Admission }) {
+  const store = useStore();
+  const { visitDate } = useApp();
+  const p = store.patientOf(a);
+  const s = store.settings;
+  const age = ageFrom(p.birthDate, visitDate, p.age);
+  const dih = dihDay(a.admitDate, visitDate, s.dihCountsAdmissionDayAs);
+  const pos = a.procedures.filter((x) => x.status === 'realizado' && x.date).sort((x, y) => (x.date! < y.date! ? 1 : -1));
+  const po = pos[0] ? poDay(pos[0].date, visitDate) : undefined;
+  const c = taskCounts(a.tasks);
+  const labs = store.labsOf(a.id);
+  const cur = currentLabs(labs, visitDate);
+  const crit = cur.results.filter((r) => abnormality(r) === 'critical');
+  const sector = a.bedKey ? s.sectors.find((x) => x.id === splitBedKey(a.bedKey!).sectorId)?.name : undefined;
+  return (
+    <div className="pt-header">
+      <div className="flex between" style={{ alignItems: 'flex-start' }}>
+        <div style={{ minWidth: 0 }}>
+          <div className="name">{p.name}</div>
+          <div className="muted small">
+            {[age !== undefined ? `${age} anos` : 'Idade não informada', p.sex === 'M' ? 'Masc.' : p.sex === 'F' ? 'Fem.' : '', sector, a.bedKey ? splitBedKey(a.bedKey).bed : a.bedRaw].filter(Boolean).join(' · ')}
+          </div>
+        </div>
+        {a.status !== 'active' && <span className="tag red">{OUTCOME_LABEL[a.status]}</span>}
+      </div>
+      <div className="meta">
+        {dih !== undefined ? <span className="tag blue">{dih}º DIH</span> : <span className="tag orange">DIH: data não confirmada</span>}
+        {po !== undefined && <span className="tag purple">{poLabel(po)}</span>}
+        {(c.pending + c.requested) > 0 && <span className="tag orange">{c.pending + c.requested} pendência(s)</span>}
+        {crit.length > 0 && <span className="tag red">⚠ {crit.map((r) => `${r.code} ${r.display}`).join(', ')}</span>}
+        {a.clinical.allergies && !/^\s*(nega|nkda|sem|não|nao)/i.test(a.clinical.allergies) && <span className="tag red">Alergia: {a.clinical.allergies}</span>}
+        {a.expectedDischarge && <span className="tag green">Alta prevista {fmtBR(a.expectedDischarge)}</span>}
+      </div>
+      {a.clinical.diagnosisMain && <div style={{ marginTop: 6, fontWeight: 600 }}>{a.clinical.diagnosisMain}</div>}
+    </div>
+  );
+}
+
+function Overview({ a, onTab }: { a: Admission; onTab: (t: PatientTab) => void }) {
+  const store = useStore();
+  const { visitDate, push } = useApp();
+  const labs = store.labsOf(a.id);
+  const cur = currentLabs(labs, visitDate);
+  const procs = procedureLines(a, visitDate, a.procedures.map((p) => p.id));
+  const atb = antibioticLines(a, visitDate);
+  const dev = deviceLines(a);
+  const cd = lastConduct(a);
+  const c = a.clinical;
+  const img = store.imagingOf(a.id)[0];
+  return (
+    <div>
+      <div className="card">
+        <h3>Resumo clínico</h3>
+        <dl className="kv">
+          <dt>HD</dt><dd>{[c.diagnosisMain, c.diagnosesSecondary].filter(Boolean).join('\n') || <Empty>Não informado</Empty>}</dd>
+          {c.complications && <><dt>Complicações</dt><dd>{c.complications}</dd></>}
+          <dt>AP</dt><dd>{c.comorbidities || <Empty>Não informado</Empty>}</dd>
+          <dt>Alergias</dt><dd>{c.allergies || <Empty>Não informado</Empty>}</dd>
+          {c.meds && <><dt>MUC</dt><dd>{c.meds}</dd></>}
+        </dl>
+      </div>
+      <button className="card" style={{ width: '100%', textAlign: 'left', border: 0 }} onClick={() => onTab('labs')}>
+        <h3><Icon name="flask" size={15} /> Exames {cur.date ? (cur.isToday ? 'de hoje' : `– sem exames novos hoje; últimos de ${fmtBR(cur.date)}`) : ''}</h3>
+        {cur.date ? <LabLine results={cur.results} date={cur.date} all={labs} /> : <Empty>Nenhum exame registrado.</Empty>}
+      </button>
+      {img && (
+        <button className="card" style={{ width: '100%', textAlign: 'left', border: 0 }} onClick={() => onTab('imagem')}>
+          <h3><Icon name="image" size={15} /> {img.title} {img.date ? `– ${fmtBR(img.date)}` : ''}</h3>
+          <div className="small" style={{ display: '-webkit-box', WebkitLineClamp: 4, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{img.summary}</div>
+        </button>
+      )}
+      <div className="grid2" style={{ gap: 10 }}>
+        <button className="card" style={{ textAlign: 'left', border: 0, margin: 0 }} onClick={() => onTab('evolucao')}>
+          <h3><Icon name="scalpel" size={15} /> Cirurgia</h3>
+          <div className="small pre">{procs.length ? procs.join('\n').replace(/^- /gm, '') : <Empty>Nenhum procedimento</Empty>}</div>
+        </button>
+        <button className="card" style={{ textAlign: 'left', border: 0, margin: 0 }} onClick={() => onTab('prontuario')}>
+          <h3><Icon name="pill" size={15} /> ATB</h3>
+          <div className="small pre">{atb.length ? atb.join('\n').replace(/^- /gm, '') : <Empty>Sem antibiótico</Empty>}</div>
+        </button>
+      </div>
+      <div className="spacer" />
+      {dev.length > 0 && <div className="card"><h3>Dispositivos</h3><div className="small pre">{dev.join('\n').replace(/^- /gm, '')}</div></div>}
+      <div className="card">
+        <div className="flex between"><h3 style={{ margin: 0 }}>Última conduta</h3><button className="btn sm" onClick={() => onTab('prontuario')}>Nova</button></div>
+        {cd ? <><div className="tiny faint" style={{ margin: '4px 0' }}>{fmtDateTime(cd.at)}{cd.date < visitDate ? ' · anterior à visita de hoje: revisar' : ''}</div><div className="pre small">{cd.text}</div></> : <Empty>Nenhuma conduta registrada.</Empty>}
+      </div>
+      <div className="section-title">Pendências</div>
+      <TaskList admissionId={a.id} compact />
+      <div className="flex wrap" style={{ marginTop: 6 }}>
+        <button className="btn sm" onClick={() => push({ r: 'evolution', id: a.id })}><Icon name="edit" size={16} /> Evolução</button>
+        <button className="btn sm" onClick={() => push({ r: 'importLabs', id: a.id })}><Icon name="flask" size={16} /> Importar exames</button>
+        <button className="btn sm" onClick={() => push({ r: 'importRecord', id: a.id })}><Icon name="doc" size={16} /> Importar prontuário</button>
+        <button className="btn sm" onClick={() => push({ r: 'charts', id: a.id })}><Icon name="chart" size={16} /> Curvas</button>
+      </div>
+      {a.admitDate && <p className="tiny faint">Internação em {fmtBR(a.admitDate)} ({daysBetween(a.admitDate, visitDate)} dia(s) até {fmtBR(visitDate)}).</p>}
+    </div>
+  );
+}
+
+function MoveBed({ a, onClose }: { a: Admission; onClose: () => void }) {
+  const store = useStore();
+  const { toast } = useApp();
+  const [raw, setRaw] = useState('');
+  const sectors = store.settings.sectors;
+  const occupied = new Map(store.activeAdmissions().filter((x) => x.bedKey && x.id !== a.id).map((x) => [x.bedKey!, store.patientOf(x).name]));
+  const move = (key: string | undefined, bedRaw?: string) => {
+    const from = a.bedKey;
+    store.moveBed(a.id, key, bedRaw);
+    toast(`Leito alterado${occupied.has(key ?? '') ? ' (atenção: leito ocupado)' : ''}`, () => store.moveBed(a.id, from, a.bedRaw));
+    onClose();
+  };
+  const match = raw ? identifyBed(raw, sectors) : undefined;
+  return (
+    <Sheet title="Mudar de leito" onClose={onClose} full>
+      <Field label="Digite o leito" hint={raw ? (match ? `Reconhecido: ${bedLabel(match.key, sectors)}` : 'Não reconhecido – será enviado para classificação manual') : 'Ex.: 514 B, Maca 4, 2323'}>
+        <div className="flex">
+          <input className="input" value={raw} onChange={(e) => setRaw(e.target.value)} autoFocus />
+          <button className="btn primary" disabled={!raw.trim()} onClick={() => move(match?.key, match ? undefined : raw.trim())}>Mover</button>
+        </div>
+      </Field>
+      {sectors.map((s) => (
+        <div key={s.id}>
+          <div className="section-title">{s.name}</div>
+          <div className="flex wrap" style={{ gap: 6 }}>
+            {s.beds.map((b) => {
+              const key = `${s.id}|${b}`;
+              const occ = occupied.get(key);
+              return (
+                <button key={b} className={`chip ${a.bedKey === key ? 'on' : occ ? 'orange' : ''}`} onClick={() => move(key)} title={occ ? `Ocupado: ${occ}` : 'Livre'}>
+                  {b}{occ ? ' •' : ''}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+      <p className="tiny faint">• leito ocupado por outro paciente (gera alerta de conflito).</p>
+    </Sheet>
+  );
+}
