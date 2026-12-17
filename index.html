@@ -15,10 +15,25 @@
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
     <title>Ronda</title>
-    <script src="./boot-check.js"></script>
+    <style>
+      /* Tela de carregamento em HTML puro: aparece antes de qualquer script (nunca fica branco). */
+      html, body { margin: 0; background: #0B1F3A; }
+      .boot-splash { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: radial-gradient(120% 80% at 50% 0%, #1d4a86 0%, #0B1F3A 55%, #060f1e 100%); color: #fff; font: 600 16px -apple-system, system-ui, sans-serif; text-align: center; padding: 24px; }
+      .boot-splash .bs-spin { width: 28px; height: 28px; border: 3px solid rgba(255,255,255,.25); border-top-color: #fff; border-radius: 50%; animation: bs-spin .9s linear infinite; }
+      .boot-splash .bs-help { opacity: 0; animation: bs-show .3s ease 8s forwards; font-weight: 500; font-size: 14px; color: rgba(255,255,255,.8); max-width: 320px; }
+      .boot-splash .bs-help a { display: inline-block; margin-top: 10px; padding: 12px 18px; border-radius: 12px; background: #fff; color: #0B1F3A; text-decoration: none; font-weight: 700; }
+      @keyframes bs-spin { to { transform: rotate(360deg); } }
+      @keyframes bs-show { to { opacity: 1; } }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div class="boot-splash" id="boot-splash">
+      <svg width="64" height="64" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15" fill="#0E2747"/><path d="M12 33h10l5-11 8 22 5-11h12" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <div>Carregando o Ronda…</div>
+      <div class="bs-spin" aria-hidden="true"></div>
+      <div class="bs-help">Está demorando? A conexão pode estar lenta.<br />Seus dados continuam salvos no aparelho.<br /><a href="./?reset">Tentar de novo</a></div>
+    </div></div>
+    <script src="./boot-check.js"></script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

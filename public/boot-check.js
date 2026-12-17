@@ -15,9 +15,11 @@
   var errors = [];
   window.addEventListener('error', function (e) { errors.push((e.message || 'erro') + (e.filename ? ' @ ' + e.filename.split('/').pop() + ':' + e.lineno : '')); });
   window.addEventListener('unhandledrejection', function (e) { errors.push('promise: ' + (e.reason && e.reason.message ? e.reason.message : String(e.reason))); });
-  setTimeout(function () {
+  // Com erro: mostra o motivo após 5 s. Sem erro (rede lenta): a tela de carregamento já oferece "Tentar de novo"; só após 25 s mostra o diagnóstico.
+  function check(final) {
     var root = document.getElementById('root');
-    if (!root || root.childElementCount > 0) return;
+    if (!root || !document.getElementById('boot-splash')) return; // o app já abriu
+    if (!errors.length && !final) { setTimeout(function () { check(true); }, 20000); return; }
     var box = document.createElement('div');
     box.style.cssText = 'font:16px -apple-system,system-ui,sans-serif;padding:48px 20px;color:#0B1F3A;max-width:520px;margin:auto';
     box.innerHTML = '<h2 style="margin:0 0 8px">O Ronda não conseguiu abrir</h2>' +
@@ -26,6 +28,8 @@
       '<pre style="white-space:pre-wrap;font-size:12px;background:#eef1f6;padding:10px;border-radius:10px;margin-top:14px"></pre>';
     box.querySelector('pre').textContent = (errors.join('\n') || 'Nenhum erro registrado (o script principal não executou).') + '\n\n' + navigator.userAgent;
     box.querySelector('#rb-reset').onclick = hardReset;
+    box.style.cssText += ';position:fixed;inset:0;z-index:9;background:#fff;overflow:auto';
     document.body.appendChild(box);
-  }, 5000);
+  }
+  setTimeout(function () { check(false); }, 5000);
 })();

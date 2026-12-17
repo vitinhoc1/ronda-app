@@ -35,11 +35,35 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
   // Recarrega só quando seguro: sem janela de edição aberta e sem campo em edição.
   const safeToReload = () => !document.querySelector('.sheet') && !(document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement);
   const tryReload = () => { if (pendingReload && safeToReload()) setTimeout(() => location.reload(), 600); };
+  let forceReload = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (forceReload) { location.reload(); return; }
     if (!hadController) return; // primeira instalação: nada a atualizar
     pendingReload = true;
     tryReload();
   });
+  /**
+   * Atualização segura: baixa a versão nova ANTES de trocar (a cópia atual continua no aparelho);
+   * troca e recarrega quando estiver pronta. Só apaga o cache se a atualização normal não for possível.
+   */
+  (window as unknown as { __rondaSafeUpdate?: (onState?: (s: string) => void) => void }).__rondaSafeUpdate = (onState) => {
+    const hard = () => (window as unknown as { __rondaHardReset?: () => void }).__rondaHardReset?.();
+    if (!navigator.onLine) { onState?.('Sem conexão: tente quando estiver online'); return; }
+    forceReload = true;
+    onState?.('Baixando versão nova…');
+    navigator.serviceWorker.getRegistration().then(async (reg) => {
+      if (!reg) { hard(); return; }
+      await reg.update().catch(() => undefined);
+      const sw = reg.installing ?? reg.waiting;
+      if (!sw) {
+        // nada novo para instalar: o próprio navegador pode estar com a página antiga em cache
+        if (navigator.serviceWorker.controller && reg.active) { location.reload(); return; }
+        hard(); return;
+      }
+      sw.addEventListener('statechange', () => { if (sw.state === 'redundant') hard(); });
+      setTimeout(() => { onState?.('Demorando… recarregando'); hard(); }, 60000);
+    }).catch(hard);
+  };
   /** Pergunta ao servidor qual é a versão publicada; se for outra, avisa com um botão "Atualizar". */
   const checkVersion = () => {
     if (!navigator.onLine) return;
@@ -71,7 +95,11 @@ function showUpdateBanner() {
   b.setAttribute('role', 'status');
   b.innerHTML = '<span>Nova versão do Ronda disponível</span><button type="button">Atualizar</button><button type="button" aria-label="Agora não">✕</button>';
   const [upd, close] = Array.from(b.querySelectorAll('button'));
-  upd.onclick = () => { upd.textContent = 'Atualizando…'; (window as unknown as { __rondaHardReset?: () => void }).__rondaHardReset?.(); };
+  upd.onclick = () => {
+    upd.disabled = true;
+    const label = b.querySelector('span')!;
+    (window as unknown as { __rondaSafeUpdate?: (f: (s: string) => void) => void }).__rondaSafeUpdate?.((st) => { label.textContent = st; upd.textContent = '…'; });
+  };
   close.onclick = () => b.remove();
   document.body.appendChild(b);
 }

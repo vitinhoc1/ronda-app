@@ -23,7 +23,7 @@ function Row({ icon, label, detail, onClick }: { icon: string; label: string; de
 
 export function SettingsScreen() {
   const store = useStore();
-  const { push, env, lock } = useApp();
+  const { push, env, lock, toast } = useApp();
   const s = store.settings;
   const set = (p: Partial<Settings>) => store.updateSettings(p);
   return (
@@ -52,7 +52,7 @@ export function SettingsScreen() {
       <div className="card small">No Safari, toque em <b>Compartilhar</b> → <b>Adicionar à Tela de Início</b>. O Ronda abre em tela cheia, funciona offline e mantém os dados cifrados neste aparelho.</div>
       <div className="section-title">Sobre</div>
       <div className="card small">
-        <div className="flex"><Logo size={36} /><div><b>Ronda</b> · assistente de visita hospitalar<div className="muted tiny">Versão {__APP_VERSION__}</div><button className="navbtn tiny" style={{ padding: 0, minHeight: 0 }} onClick={() => (window as unknown as { __rondaHardReset?: () => void }).__rondaHardReset?.()}>Forçar atualização do app</button></div></div>
+        <div className="flex"><Logo size={36} /><div><b>Ronda</b> · assistente de visita hospitalar<div className="muted tiny">Versão {__APP_VERSION__}</div><button className="navbtn tiny" style={{ padding: 0, minHeight: 0 }} onClick={() => { const w = window as unknown as { __rondaSafeUpdate?: (f: (s: string) => void) => void; __rondaHardReset?: () => void }; if (w.__rondaSafeUpdate) w.__rondaSafeUpdate((st) => toast(st)); else w.__rondaHardReset?.(); }}>Forçar atualização do app</button></div></div>
         <p>Ferramenta auxiliar à visita hospitalar. <b>Não substitui o prontuário institucional.</b> Conteúdos gerados pelo Ronda AI (extração, resumos e sugestões) são sujeitos à revisão médica; o app não prescreve, não solicita exames em sistemas externos e não toma decisões clínicas.</p>
         <p>O Ronda AI funciona localmente (OCR e interpretação no aparelho). Nenhum dado identificável é enviado a serviços externos de IA.</p>
       </div>
