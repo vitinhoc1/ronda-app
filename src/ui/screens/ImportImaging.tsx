@@ -2,7 +2,9 @@ import { useState } from 'react';
 import { useApp, useStore } from '../ctx';
 import { AiNote, AutoText, Field, NavBar } from '../components/ui';
 import { SourcePicker } from '../components/SourcePicker';
-import { composeImagingSummary, summarizeImaging, type ImagingSentence, type ImagingSummary } from '../../core/imaging';
+import { cleanImagingReport, composeImagingSummary, reportPatientName, splitImagingReports, summarizeImaging, type ImagingSentence, type ImagingSummary } from '../../core/imaging';
+import { similarity } from '../../core/patientList';
+import { nameKey } from '../../core/util';
 import type { ImagingKind } from '../../core/types';
 import { Icon } from '../components/Icon';
 import { safeLink } from '../../core/util';
@@ -10,7 +12,21 @@ import { safeLink } from '../../core/util';
 export function ImportImaging({ admissionId }: { admissionId: string }) {
   const store = useStore();
   const { pop, toast } = useApp();
-  const [s, setS] = useState<(ImagingSummary & { text: string; origin: 'texto' | 'pdf' | 'imagem'; fileName?: string }) | null>(null);
+  type Draft = ImagingSummary & { text: string; origin: 'texto' | 'pdf' | 'imagem'; fileName?: string };
+  // Um PDF pode ter mais de um exame (ex.: RM de abdome + colangiorressonância): conferidos um a um
+  const [queue, setQueue] = useState<{ drafts: Draft[]; i: number; original: string; docId?: string; otherName?: string } | null>(null);
+  const s = queue ? queue.drafts[queue.i] : null;
+  const setS = (d: Draft | null) => {
+    if (!d) { setQueue(null); return; }
+    setQueue((q) => (q ? { ...q, drafts: q.drafts.map((x, j) => (j === q.i ? d : x)) } : q));
+  };
+  const load = (text: string, origin: Draft['origin'], fileName?: string) => {
+    const p = store.admissions.get(admissionId);
+    const found = reportPatientName(text);
+    const otherName = found && p && similarity(nameKey(found), nameKey(store.patientOf(p).name)) < 0.6 ? found : undefined;
+    const drafts = splitImagingReports(text).map((part) => ({ ...summarizeImaging(part), text: cleanImagingReport(part), origin, fileName }));
+    setQueue({ drafts, i: 0, original: text, otherName });
+  };
   const [showFull, setShowFull] = useState(false);
   const [link, setLink] = useState('');
   const a = store.admissions.get(admissionId);
@@ -21,9 +37,17 @@ export function ImportImaging({ admissionId }: { admissionId: string }) {
     if (!s.date) { toast('Informe a data do exame'); return; }
     const l = safeLink(link);
     if (link.trim() && !l) { toast('Link inválido: use um endereço http(s)'); return; }
-    const doc = store.addDoc({ admissionId, kind: 'imagem', origin: s.origin, text: s.text, fileName: s.fileName });
-    store.addImaging({ admissionId, kind: s.kind, title: s.title.toUpperCase(), date: s.date, summary: s.summary.toUpperCase(), conclusion: s.conclusion, fullText: s.text, link: l, sourceDocId: doc.id, reviewed: true });
-    toast('Laudo incorporado');
+    if (!queue) return;
+    const docId = queue.docId ?? store.addDoc({ admissionId, kind: 'imagem', origin: s.origin, text: queue.original, fileName: s.fileName }).id;
+    store.addImaging({ admissionId, kind: s.kind, title: s.title.toUpperCase(), date: s.date, summary: s.summary.toUpperCase(), conclusion: s.conclusion, fullText: s.text, link: l, sourceDocId: docId, reviewed: true });
+    if (queue.i + 1 < queue.drafts.length) {
+      toast(`Laudo incorporado · confira o próximo (${queue.i + 2} de ${queue.drafts.length})`);
+      setQueue({ ...queue, i: queue.i + 1, docId });
+      setLink('');
+      setShowFull(false);
+      return;
+    }
+    toast(queue.drafts.length > 1 ? `${queue.drafts.length} laudos incorporados` : 'Laudo incorporado');
     pop();
   };
 
@@ -32,7 +56,7 @@ export function ImportImaging({ admissionId }: { admissionId: string }) {
       <div className="screen with-nav">
         <NavBar title="Importar laudo" />
         <div className="card tight"><b>{store.patientOf(a).name}</b></div>
-        <SourcePicker onText={(text, origin, fileName) => setS({ ...summarizeImaging(text), text, origin, fileName })} hint="Tomografia, ultrassonografia, radiografia, ressonância, endoscopia, colangiografia ou anatomopatológico. O resumo usa apenas frases do próprio laudo, priorizando achados de interesse cirúrgico." />
+        <SourcePicker onText={(text, origin, fileName) => load(text, origin, fileName)} hint="PDF do laudo, foto ou texto: tomografia, ultrassonografia, radiografia, ressonância, colangiorressonância, endoscopia ou anatomopatológico. Cabeçalho e rodapé de cada página são ignorados; um PDF com mais de um exame vira um laudo para cada. O resumo usa apenas frases do próprio laudo." />
       </div>
     );
   }
@@ -40,6 +64,8 @@ export function ImportImaging({ admissionId }: { admissionId: string }) {
     <div className="screen with-nav">
       <NavBar title="Conferir laudo" back="Voltar" onBack={() => setS(null)} right={<button className="navbtn bold" onClick={save}>Salvar</button>} />
       <AiNote>Resumo extrativo gerado pelo Ronda AI: não acrescenta diagnósticos. Revise e edite antes de salvar.</AiNote>
+      {queue?.otherName && <div className="err-note">Atenção: o laudo parece ser de outro paciente ({queue.otherName}). Confira antes de salvar em {store.patientOf(a).name}.</div>}
+      {queue && queue.drafts.length > 1 && <div className="warn-note">Este documento tem {queue.drafts.length} exames: conferindo o {queue.i + 1}º ({queue.drafts.map((d) => d.title).join(' · ')}).</div>}
       <div className="grid2">
         <Field label="Tipo">
           <select className="select" value={s.kind} onChange={(e) => setS({ ...s, kind: e.target.value as ImagingKind })}>
@@ -64,7 +90,7 @@ export function ImportImaging({ admissionId }: { admissionId: string }) {
         </>
       )}
       <div className="spacer" />
-      <button className="btn primary block" onClick={save}><Icon name="check" size={18} /> Salvar no prontuário</button>
+      <button className="btn primary block" onClick={save}><Icon name="check" size={18} /> {queue && queue.i + 1 < queue.drafts.length ? `Salvar e conferir o próximo (${queue.i + 2} de ${queue.drafts.length})` : 'Salvar no prontuário'}</button>
     </div>
   );
 }

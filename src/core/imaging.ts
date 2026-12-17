@@ -36,6 +36,7 @@ const REGION_RULES: [RegExp, string][] = [
   [/ABDOME SUPERIOR/, 'ABDOME SUPERIOR'],
   [/TORAX|TORACICA/, 'TÓRAX'],
   [/CRANIO|ENCEFALO/, 'CRÂNIO'],
+  [/TRANSVAGINAL|ENDOVAGINAL/, 'PELVE (TRANSVAGINAL)'],
   [/PELVE|PELVICA/, 'PELVE'],
   [/ABDOME|ABDOMEN|ABDOMINAL/, 'ABDOME'],
   [/VIAS BILIARES/, 'VIAS BILIARES'],
@@ -46,19 +47,26 @@ const REGION_RULES: [RegExp, string][] = [
 
 const NEGATIVE = /(N[AÃ]O (H[AÁ]|SE OBSERVA|SE CARACTERIZ|FORAM|SE IDENTIFIC|SE EVIDENCI)|AUS[EÊ]NCIA DE|SEM SINAIS DE|SEM EVID[EÊ]NCIAS? DE|SEM )/;
 
-const SECTION_FINDINGS = /^(RELAT[OÓ]RIO|ACHADOS|AN[AÁ]LISE|DESCRI[CÇ][AÃ]O|LAUDO|RESULTADO|ESTUDO)\s*:?\s*/;
-const SECTION_CONCLUSION = /^(IMPRESS[AÃ]O( DIAGN[OÓ]STICA)?|CONCLUS[AÃ]O|OPINI[AÃ]O|DIAGN[OÓ]STICO|HIP[OÓ]TESE DIAGN[OÓ]STICA)\s*:?\s*/;
-const SECTION_SKIP = /^(T[EÉ]CNICA|INDICA[CÇ][AÃ]O|INFORMA[CÇ][OÕ]ES CL[IÍ]NICAS|PROTOCOLO|M[EÉ]TODO|CONTRASTE|DOSE|NOTA|OBSERVA[CÇ][AÃ]O)\s*:?/;
+// Títulos de seção: com ":" ou sozinhos na linha ("contraste de seus componentes…" é texto do laudo)
+const SECTION_FINDINGS = /^(RELAT[OÓ]RIO|ACHADOS(?: [A-Z ]{0,40})?|AN[AÁ]LISE|DESCRI[CÇ][AÃ]O|LAUDO|RESULTADO|ESTUDO)\s*(?::\s*|$)/;
+const SECTION_CONCLUSION = /^(IMPRESS[AÃ]O( DIAGN[OÓ]STICA)?|CONCLUS[AÃ]O|OPINI[AÃ]O|DIAGN[OÓ]STICO|HIP[OÓ]TESE DIAGN[OÓ]STICA)\s*(?::\s*|$)/;
+const SECTION_SKIP = /^(T[EÉ]CNICA|INDICA[CÇ][AÃ]O|INFORMA[CÇ][OÕ]ES CL[IÍ]NICAS|PROTOCOLO|M[EÉ]TODO|CONTRASTE|DOSE|NOTA|OBSERVA[CÇ][AÃ]O)\s*(?::|$)/;
 
 function sentences(text: string): string[] {
   return text
+    // "… que evidenciam:" no fim da linha encerra a frase (introdução da técnica)
+    .replace(/:[ \t]*\n/g, ':\u0000')
+    // palavra hifenizada na quebra de linha do PDF ("pós-\ncontraste")
+    .replace(/(\S)-[ \t]*\n[ \t]*(?=[a-zà-ú])/g, '$1-')
     .replace(/\s*\n\s*[-•*]\s*/g, '. ')
     .replace(/\n+/g, ' ')
     // sem lookbehind (não suportado no Safari < 16.4): marca a quebra e divide
     .replace(/([.;])\s+(?=[A-ZÀ-Ú0-9])/g, '$1\u0000')
     .split('\u0000')
     .map((s) => s.trim())
-    .filter((s) => s.length > 3);
+    .filter((s) => s.length > 3)
+    // introdução de técnica ("Realizados cortes tomográficos … que evidenciam:") não é achado
+    .filter((s) => !(/:$/.test(s) && /^(REALIZAD|FORAM REALIZAD|OS CORTES|AS V[AÁ]RIAS SEQU|ESTUDO REALIZAD|EXAME REALIZAD)/i.test(foldSameLength(s.toUpperCase()))));
 }
 
 export function detectKind(text: string): { kind: ImagingKind; title: string } {
@@ -77,9 +85,12 @@ export function detectKind(text: string): { kind: ImagingKind; title: string } {
 }
 
 export function summarizeImaging(input: string): ImagingSummary {
-  const text = stripHtml(input).replace(/\r/g, '');
-  const { kind, title } = detectKind(text);
-  const f = foldSameLength(text);
+  const raw = stripHtml(input).replace(/\r/g, '');
+  // cabeçalho/rodapé de página repetidos (paciente, médico, assinatura, "pág. 1/2") saem antes da leitura
+  const text = cleanImagingReport(raw);
+  const tl = titleLine(text);
+  const { kind, title } = tl ? detectKind(tl) : detectKind(text);
+  const f = foldSameLength(raw);
   const dm = f.match(/(?:DATA( DO EXAME| DE REALIZA[CÇ][AÃ]O)?|REALIZADO EM|EXAME EM|EM)\s*:?\s*(\d{1,2}\/\d{1,2}\/\d{2,4})/) ?? f.match(/(\d{1,2}\/\d{1,2}\/\d{4})/);
   const date = parseBRDate(dm?.[2] ?? dm?.[1]);
 
@@ -88,14 +99,13 @@ export function summarizeImaging(input: string): ImagingSummary {
   let mode: 'pre' | 'find' | 'concl' | 'skip' = 'pre';
   const findings: string[] = [];
   const pre: string[] = [];
-  let sawFindings = false;
   const conclusion: string[] = [];
   for (const raw of lines) {
     const l = raw.trim();
     if (!l) continue;
     const fl = foldSameLength(l);
     if (SECTION_CONCLUSION.test(fl)) { mode = 'concl'; const rest = l.replace(new RegExp(SECTION_CONCLUSION.source, 'i'), ''); if (rest) conclusion.push(rest); continue; }
-    if (SECTION_FINDINGS.test(fl)) { mode = 'find'; sawFindings = true; const rest = l.replace(new RegExp(SECTION_FINDINGS.source, 'i'), ''); if (rest) findings.push(rest); continue; }
+    if (SECTION_FINDINGS.test(fl)) { mode = 'find'; const rest = l.replace(new RegExp(SECTION_FINDINGS.source, 'i'), ''); if (rest) findings.push(rest); continue; }
     if (SECTION_SKIP.test(fl)) { mode = 'skip'; continue; }
     if (/^(DR\.?|DRA\.?|CRM|M[EÉ]DICO|ASSINADO|LAUDADO|RESPONS[AÁ]VEL)/.test(fl)) { mode = 'skip'; continue; }
     if (mode === 'concl') conclusion.push(l);
@@ -104,7 +114,7 @@ export function summarizeImaging(input: string): ImagingSummary {
   }
   // Linhas antes do relatório: cabeçalho (nome do exame, data, identificação). Só entram no resumo
   // se o laudo não tiver seção de relatório, e ainda assim sem as linhas de título/data.
-  if (!sawFindings) {
+  {
     const header = (fl: string) =>
       /^(DATA|REALIZADO|EXAME EM|PACIENTE|NOME|ATENDIMENTO|PRONTUARIO|CONVENIO|SOLICITANTE|IDADE)\b/.test(fl) ||
       (fl.length < 80 && !/[.;:]/.test(fl) && /^(TOMOGRAFIA|TC|ULTRA|USG|US |ECOGRAFIA|RADIOGRAFIA|RX|RESSON|RM|ANGIO|COLANGIO|ENDOSCOPIA|COLONOSCOPIA|ANATOMO|EXAME)/.test(fl));
@@ -137,7 +147,7 @@ export function summarizeImaging(input: string): ImagingSummary {
 const ABNORMAL = new RegExp([
   'AUMENTAD', 'REDUZID', 'ESPESSAD', 'ESPESSAMENTO', 'DISTENDID', 'DISTENSAO', 'DILATAD', 'DILATACAO', 'ECTASIA', 'ESTENOSE', 'ESTREITAMENTO',
   'HETEROGEN', 'HIPODENS', 'HIPERDENS', 'HIPOECO', 'HIPERECOGEN', 'HIPOATENUA', 'HIPERATENUA', 'HIPERCAPTA', 'REALCE (ANOMALO|PERIFERICO|PARIETAL|ANELAR)',
-  'IRREGULAR', 'NODUL', '\\bCISTOS?\\b', '(FORMACAO|LESAO|IMAGEM) CISTICA', 'CALCUL', 'LITIASE', 'COLELIT', 'COLEDOCOLIT', 'CALCIFICA', 'LESAO', 'LESOES', 'MASSA',
+  'IRREGULAR', 'NODUL', '\\bCISTOS?\\b', '(FORMACA?O?E?S?|LESA?O?E?S?|IMAGE[MN]S?) CISTICAS?', 'CALCUL', 'LITIASE', 'COLELIT', 'COLEDOCOLIT', 'CALCIFICA', 'LESAO', 'LESOES', 'MASSA',
   'FORMACAO (EXPANSIVA|SOLIDA|NODULAR|HIPO|HIPER|HETERO)', 'COLECAO', 'COLECOES', 'ABSCESS', 'LIQUIDO LIVRE', 'LAMINA LIQUIDA', 'ASCITE', 'PNEUMOPERIT', 'AR LIVRE',
   'GAS EXTRALUMINAL', 'DENSIFICA', 'BORRAMENTO', 'INFLAMAT', 'EDEMA', 'FLEIM', 'DIVERTICUL', 'COLITE', 'ENTERITE', 'APENDICITE', 'COLECISTITE', 'COLANGITE',
   'PANCREATITE', 'NECROSE', 'OBSTRU', 'SUBOCLUS', 'OCLUS', 'NIVEIS HIDROAEREOS', 'ZONA DE TRANSICAO', 'HERNIA', 'EVENTRA', 'DEISCENCIA', 'FISTULA', 'PERFURA',
@@ -253,4 +263,85 @@ export function splitImagingList(input: string, ref?: ISODate): ImagingEntry[] {
 /** Laudo de um item da lista: põe "CONCLUSÃO:" em linha própria para o resumo encontrá-la. */
 export function imagingEntryReport(e: ImagingEntry): string {
   return e.text.replace(/\s+(CONCLUS[AÃ]O|IMPRESS[AÃ]O(?: DIAGN[OÓ]STICA)?)\s*:/gi, '\n$1:');
+}
+
+// ---------- Laudo em PDF: páginas com cabeçalho/rodapé repetidos e mais de um exame ----------
+
+/** Linhas do cabeçalho de página (dados do paciente/solicitação). */
+const PAGE_HEADER = /^(NOME D[OA] PACI\S*|PACIENTE|DATA DE NASCIMENTO|NASCIMENTO|DN|SEXO|IDADE|DATA DO EXAME|DATA DE REALIZA\S*|M[EÉ]DICO SOLICITANTE|SOLICITANTE|N[UÚ]MERO DO ATENDIMENTO|ATENDIMENTO|PRONTU[AÁ]RIO|CONV[EÊ]NIO|REGISTRO)\s*:/i;
+/** Título de exame em linha própria ("TOMOGRAFIA COMPUTADORIZADA DO ABDOME E PELVE"). */
+const TITLE_LINE = /^(TOMOGRAFIA|ANGIOTOMOGRAFIA|ANGIO-?TC|TC\b|ULTRA-?SSONOGRAFIA|ULTRASSOM|ECOGRAFIA|USG?\b|DOPPLER|RESSON[AÂ]NCIA|ANGIORRESSON|RM\b|COLANGIO|RADIOGRAFIA|RX\b|RAIO-?X|ENDOSCOPIA|COLONOSCOPIA|CINTILOGRAFIA|MAMOGRAFIA|ECOCARDIO|ELASTOGRAFIA|(\()?COLANGIORRESSON)/i;
+
+/**
+ * Remove o que o PDF repete em cada página: dados do paciente, assinatura do médico, CRM,
+ * "pág. 1/2" e a nota padrão do laboratório de imagem. O texto do exame fica intacto.
+ */
+export function cleanImagingReport(input: string): string {
+  const lines = input.replace(/\r/g, '').split('\n').map((l) => l.trim());
+  const out: string[] = [];
+  let inNote = false;
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    const f = foldSameLength(l.toUpperCase());
+    if (!l) { inNote = false; continue; }
+    if (inNote) { if (/\.\s*$/.test(l)) inNote = false; continue; }
+    // nota padrão do rodapé ("Obs: As informações contidas neste laudo …")
+    if (/^OBS\.?:\s*AS INFORMACOES CONTIDAS/.test(f)) { inNote = !/METODOS DIAGNOSTICOS\.?\s*$/.test(f); continue; }
+    if (PAGE_HEADER.test(f)) continue;
+    if (/^P[AÁ]G(INA)?\.?\s*\d+\s*(\/|DE)\s*\d+$/i.test(l)) continue;
+    if (/^(CRM|RQE)\b|\bCRM\s*[:\-]?\s*\d{3,}/.test(f)) continue;
+    // assinatura: "Dr. Fulano" ou nome isolado logo acima do CRM
+    if (/^DRA?\.?\s+[A-Z]/.test(f) && l.length < 60 && !/[:;]/.test(l)) continue;
+    const next = foldSameLength((lines[i + 1] ?? '').toUpperCase());
+    if (/^(CRM|RQE)\b/.test(next) && l.length < 60 && !/[.:;\d]/.test(l)) continue;
+    out.push(l);
+  }
+  return out.join('\n');
+}
+
+function titleLine(text: string): string | undefined {
+  const ls = text.split('\n').slice(0, 4);
+  const i = ls.findIndex((l) => l.length < 100 && TITLE_LINE.test(foldSameLength(l.toUpperCase())));
+  if (i < 0) return undefined;
+  // título em duas linhas: "Ressonância Magnética das Vias Biliares" + "(Colangioressonância)"
+  const nxt = ls[i + 1] ?? '';
+  return /^\(.*\)$/.test(nxt.trim()) ? `${ls[i]} ${nxt}` : ls[i];
+}
+
+/** Nome do paciente no cabeçalho do laudo (para conferir se é o paciente certo). */
+export function reportPatientName(input: string): string | undefined {
+  const m = input.match(/Nome d[oa] Paci\S*\s*:\s*([A-Za-zÀ-ÿ' ]{5,80}?)\s*$/im) ?? input.match(/^\s*Paciente\s*:\s*([A-Za-zÀ-ÿ' ]{5,80}?)\s*$/im);
+  return m?.[1]?.trim();
+}
+
+/**
+ * Um PDF pode trazer mais de um exame ("RM de abdome superior" + "Colangiorressonância"),
+ * cada um com título, relatório e conclusão. Separa em laudos; a data do exame vale para todos.
+ */
+export function splitImagingReports(input: string): string[] {
+  const raw = stripHtml(input).replace(/\r/g, '');
+  const text = cleanImagingReport(raw);
+  const lines = text.split('\n');
+  const starts: number[] = [];
+  let sawConclusion = false;
+  lines.forEach((l, i) => {
+    const f = foldSameLength(l.toUpperCase());
+    if (SECTION_CONCLUSION.test(f)) sawConclusion = true;
+    // novo exame: linha de título depois de um laudo já concluído, seguida de técnica/relatório
+    const near = [lines[i + 1], lines[i + 2]].map((x) => foldSameLength((x ?? '').toUpperCase()));
+    if (sawConclusion && l.length < 100 && !/[:;]/.test(l) && TITLE_LINE.test(f) && near.some((x) => /^(TECNICA|RELATORIO|REALIZAD|\()/.test(x))) {
+      starts.push(i);
+      sawConclusion = false;
+    }
+  });
+  if (!starts.length) return [raw];
+  // a data do exame (cabeçalho) vai para cada parte
+  const dateLine = raw.split('\n').find((l) => /DATA DO EXAME|DATA DE REALIZA/i.test(foldSameLength(l.toUpperCase())));
+  const cuts = [0, ...starts, lines.length];
+  const parts: string[] = [];
+  for (let k = 0; k < cuts.length - 1; k++) {
+    const body = lines.slice(cuts[k], cuts[k + 1]).join('\n').trim();
+    if (body) parts.push(`${dateLine ? dateLine.trim() + '\n' : ''}${body}`);
+  }
+  return parts;
 }
