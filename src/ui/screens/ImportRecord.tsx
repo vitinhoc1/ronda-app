@@ -45,7 +45,7 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
       const cur = a?.clinical[f.key];
       ap[f.key] = !cur || cur.trim() === v.trim() ? true : false; // não sobrescreve sem confirmação
     }
-    ap.evolutions = r.blocks.some((b) => b.date && (b.sections.evolucao || b.sections.condutas || b.sections.exameFisico));
+    ap.evolutions = r.blocks.some((b) => (b.date || r.blocks.length === 1) && (b.sections.evolucao || b.sections.condutas || b.sections.exameFisico));
     ap.procedures = !!r.merged.procedimentos;
     ap.atb = !!r.merged.atb;
     ap.labs = r.blocks.some((b) => b.sections.labs);
@@ -80,6 +80,8 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
       }
     }
     const admId = id!;
+    // Documento único sem data (ex.: admissão colada do SMU): usa a data de referência confirmada
+    const dateOf = (b: ParsedRecord['blocks'][number]) => b.date ?? (rec.blocks.length === 1 ? refDate : undefined);
     const doc = store.addDoc({ admissionId: admId, kind: 'prontuario', origin: rec.origin, text: rec.text });
     const now = new Date().toISOString();
     let labsN = 0;
@@ -101,9 +103,10 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
       }
       if (apply.evolutions) {
         for (const b of rec.blocks) {
-          if (!b.date || !(b.sections.evolucao || b.sections.condutas || b.sections.exameFisico)) continue;
-          if (adm.evolutions.some((e) => e.source === 'importado' && e.date === b.date && e.text === b.raw.trim())) continue;
-          adm.evolutions.push({ id: uid('e_'), date: b.date, at: `${b.date}T${b.time ?? '00:00'}:00`, title: b.title ?? 'Evolução importada', text: b.raw.trim(), status: 'final', source: 'importado', sections: { evolucao: b.sections.evolucao, condutas: b.sections.condutas, exameFisico: b.sections.exameFisico, sinaisVitais: b.sections.sinaisVitais } });
+          const date = dateOf(b);
+          if (!date || !(b.sections.evolucao || b.sections.condutas || b.sections.exameFisico)) continue;
+          if (adm.evolutions.some((e) => e.source === 'importado' && e.date === date && e.text === b.raw.trim())) continue;
+          adm.evolutions.push({ id: uid('e_'), date, at: `${date}T${b.time ?? '00:00'}:00`, title: b.title ?? (b.sections.hpma ? 'Admissão (importada)' : 'Evolução importada'), text: b.raw.trim(), status: 'final', source: 'importado', sections: { evolucao: b.sections.evolucao, condutas: b.sections.condutas, exameFisico: b.sections.exameFisico, sinaisVitais: b.sections.sinaisVitais } });
         }
       }
       if (apply.conduct && rec.latest?.sections.condutas) {
@@ -119,7 +122,7 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
     if (apply.labs) {
       for (const b of rec.blocks) {
         if (!b.sections.labs) continue;
-        const parsed = parseLabText(b.sections.labs, { defaultDate: b.date, aliases: store.settings.labAliases });
+        const parsed = parseLabText(b.sections.labs, { defaultDate: dateOf(b), aliases: store.settings.labAliases });
         const decisions = compareWithExisting(parsed.results, store.labsOf(admId)).filter((d) => d.kind === 'novo' && d.parsed.collectedDate && !d.parsed.conflict);
         if (decisions.length) labsN += store.addLabs(admId, decisions.map((d) => d.parsed) as never, rec.origin === 'texto' ? 'texto' : rec.origin, doc.id);
       }
@@ -150,6 +153,8 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
     </label>
   );
   const datedBlocks = rec.blocks.filter((b) => b.date);
+  const single = rec.blocks.length === 1 && !rec.blocks[0].date ? rec.blocks[0] : undefined;
+  const labNotes = [...new Set(rec.blocks.flatMap((b) => (b.sections.labs ? parseLabText(b.sections.labs).warnings : [])))];
 
   return (
     <div className="screen with-nav">
@@ -201,12 +206,13 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
       </div>
       <div className="section-title">Itens adicionais</div>
       <div className="list">
+        {single && (single.sections.evolucao || single.sections.condutas || single.sections.exameFisico) && check('evolutions', `${single.sections.hpma ? 'Admissão' : 'Evolução'} → histórico, com a data de referência (${refDate ? fmtBR(refDate) : 'escolha acima'})`, (single.sections.hd ? `HD: ${single.sections.hd}\n` : '') + (single.sections.condutas ?? single.sections.exameFisico ?? '').slice(0, 200))}
         {datedBlocks.length > 0 && check('evolutions', `Evoluções (${datedBlocks.length}) → histórico`, datedBlocks.map((b) => `${fmtBR(b.date)} ${b.time ?? ''} – ${(b.sections.evolucao ?? b.raw).slice(0, 80)}`).join('\n'))}
         {rec.latest?.sections.condutas && check('conduct', `Última conduta (${fmtBR(refDate)})`, rec.latest.sections.condutas)}
         {(rec.latest?.sections.exameFisico || rec.vitals) && check('exam', `Exame físico / SSVV de ${fmtBR(refDate)} (não serão usados como atuais em outras datas)`, [rec.vitals ? formatVitals(rec.vitals) : '', rec.latest?.sections.exameFisico ?? ''].filter(Boolean).join('\n'))}
         {rec.merged.procedimentos && check('procedures', 'Procedimentos cirúrgicos', parseProcedures(rec.merged.procedimentos).map((p) => `${p.name}${p.date ? ` (${fmtBR(p.date)})` : ' (sem data)'}`).join('\n'))}
         {rec.merged.atb && check('atb', 'Antibioticoterapia', parseAntibiotics(rec.merged.atb, refDate).map((x) => `${x.drug}${x.start ? ` desde ${fmtBR(x.start)}` : ''}`).join('\n'))}
-        {rec.blocks.some((b) => b.sections.labs) && check('labs', 'Exames laboratoriais (organizados por data; sem duplicar)', rec.blocks.filter((b) => b.sections.labs).map((b) => `${b.date ? fmtBR(b.date) : 's/ data'}: ${b.sections.labs!.slice(0, 120)}`).join('\n'))}
+        {rec.blocks.some((b) => b.sections.labs) && check('labs', 'Exames laboratoriais (organizados por data; sem duplicar)', rec.blocks.filter((b) => b.sections.labs).map((b) => `${b.date ? fmtBR(b.date) : single && refDate ? fmtBR(refDate) : 's/ data'}: ${b.sections.labs!.slice(0, 120)}`).join('\n') + (labNotes.length ? `\n⚠️ ${labNotes.join(' ')}` : ''))}
         {rec.merged.complementares && check('imaging', 'Exames complementares (resumo para revisão)', rec.merged.complementares.slice(0, 300))}
       </div>
       <button className="btn block" onClick={() => setShowRaw(!showRaw)}>{showRaw ? 'Ocultar' : 'Ver'} texto reconhecido</button>

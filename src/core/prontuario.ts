@@ -17,10 +17,10 @@ const HEADERS: [RegExp, SectionKey][] = [
   [/^AP\b|^A\.P\.|^ANTECEDENTES PESSOAIS|^COMORBIDADES/, 'ap'],
   [/^ANTECEDENTES CIR[UÚ]RGICOS|^AC\b|^CIRURGIAS PR[EÉ]VIAS/, 'cirurgicos'],
   [/^ANTECEDENTES FAMILIARES|^AF\b/, 'familiares'],
-  [/^H[AÁ]BITOS|^HV\b|^TABAGISMO|^ETILISMO/, 'habitos'],
+  [/^H[AÁ]BITOS( E V[IÍ]CIOS)?|^HV\b|^TABAGISMO|^ETILISMO/, 'habitos'],
   [/^MUC\b|^MEDICA[CÇ][OÕ]ES (DE USO CONT[IÍ]NUO|EM USO|DOMICILIARES)|^MEDICAMENTOS EM USO|^USO CONT[IÍ]NUO/, 'meds'],
   [/^ALERGIAS?\b/, 'alergias'],
-  [/^HPMA\b|^HMA\b|^H\.?M\.?A\.?\b|^HIST[OÓ]RIA (PREGRESSA )?DA MOL[EÉ]STIA ATUAL|^HIST[OÓ]RIA CL[IÍ]NICA|^QP\b|^QUEIXA PRINCIPAL/, 'hpma'],
+  [/^HPMA\b|^HMA\b|^HDA\b|^H\.D\.A\.|^H\.?M\.?A\.?\b|^HIST[OÓ]RIA (PREGRESSA )?DA MOL[EÉ]STIA ATUAL|^HIST[OÓ]RIA CL[IÍ]NICA|^QP\b|^QUEIXA PRINCIPAL/, 'hpma'],
   [/^PROCEDIMENTOS?( CIR[UÚ]RGICOS?)?\b|^CIRURGIAS?( REALIZADAS?)?\b|^PO\b/, 'procedimentos'],
   [/^ATB\b|^ANTIBI[OÓ]TICO(TERAPIA|S)?/, 'atb'],
   [/^DISPOSITIVOS?\b|^DRENOS?\b|^ACESSOS?\b/, 'dispositivos'],
@@ -29,7 +29,7 @@ const HEADERS: [RegExp, SectionKey][] = [
   [/^EF\b|^E\.F\.|^EXAME F[IÍ]SICO|^O\b|^OBJETIVO/, 'exameFisico'],
   [/^LABS?\b|^LABORAT[OÓ]RIO|^EXAMES LABORATORIAIS|^EXAMES DE LABORAT/, 'labs'],
   [/^EXAMES COMPLEMENTARES|^EXAMES DE IMAGEM|^IMAGEM|^COMPLEMENTARES/, 'complementares'],
-  [/^CD\b|^CONDUTAS?\b|^PLANO\b|^P\b/, 'condutas'],
+  [/^(CD|CONDUTAS?)( (ORIENTADA|DISCUTIDA|DEFINIDA|PROPOSTA|DISCUTIDO|ORIENTADO)S?\b[^:]{0,60}(?=:))?|^PLANO\b|^P\b/, 'condutas'],
   [/^PEND[EÊ]NCIAS?\b/, 'pendencias'],
 ];
 
@@ -101,14 +101,45 @@ export function splitEvolutions(text: string): ParsedEvolutionBlock[] {
     .map((x) => x.b);
 }
 
+/** Marcadores de tópico no início/fim da linha: "# HDA:", "• COMORBIDADES:", "# SMU #". */
+const LEAD_MARK = /^[\s#•*>●▪◦·]+|^-\s+/;
+const TRAIL_MARK = /\s*#+\s*$/;
+/** Cabeçalhos que costumam vir no meio da linha ("CIRURGIAS PRÉVIAS: NEGA HÁBITOS E VÍCIOS: NEGA"). */
+const INLINE_HEADER = /(?:^|[\s|•;])(?=(H[AÁ]BITOS( E V[IÍ]CIOS)?|ALERGIAS?|MEDICA[CÇ][OÕ]ES (EM USO|DE USO CONT[IÍ]NUO)|MUC|CIRURGIAS PR[EÉ]VIAS|ANTECEDENTES (CIR[UÚ]RGICOS|FAMILIARES|PESSOAIS)|COMORBIDADES|HDA|HPMA|HD|CD|EXAME F[IÍ]SICO|SSVV|SINAIS VITAIS)\s*:)/g;
+
+/** Quebra a linha antes de cabeçalhos no meio dela. */
+function splitInline(line: string): string[] {
+  const f = foldSameLength(line);
+  const cuts: number[] = [];
+  INLINE_HEADER.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = INLINE_HEADER.exec(f))) {
+    const at = m.index + m[0].length;
+    if (at > 0) cuts.push(at);
+    if (m[0].length === 0) INLINE_HEADER.lastIndex++;
+  }
+  if (!cuts.length) return [line];
+  const out: string[] = [];
+  let prev = 0;
+  for (const c of cuts) { out.push(line.slice(prev, c)); prev = c; }
+  out.push(line.slice(prev));
+  return out.map((s) => s.replace(/[\s|•;]+$/, '').trim()).filter(Boolean);
+}
+
 /** Separa um bloco nas seções reconhecidas pelos cabeçalhos "HD:", "AP:" etc. */
 export function splitSections(text: string): Partial<Record<SectionKey, string>> {
   const out: Partial<Record<SectionKey, string>> = {};
   let cur: SectionKey | undefined;
-  for (const rawLine of text.split('\n')) {
-    const line = rawLine.trim();
+  for (const rawLine of text.split('\n').flatMap((l) => splitInline(l.replace(LEAD_MARK, '').replace(TRAIL_MARK, '')))) {
+    const line = rawLine.replace(LEAD_MARK, '').trim();
     if (!line) continue;
     const f = foldSameLength(line);
+    // "NEGA ALERGIAS" sem cabeçalho
+    if (/^(NEGA|NEGOU|NAO TEM|SEM|DESCONHECE) ALERGIAS?\b/.test(f)) {
+      out.alergias = out.alergias ? `${out.alergias}\n${line}` : line;
+      cur = 'alergias';
+      continue;
+    }
     let matched: SectionKey | undefined;
     let rest = line;
     for (const [re, key] of HEADERS) {
@@ -121,6 +152,9 @@ export function splitSections(text: string): Partial<Record<SectionKey, string>>
       if (sep || (!short && /^\s*$/.test(after)) || (!short && /^\s*\(/.test(after))) {
         matched = key;
         rest = line.slice(m[0].length + (sep ? sep[0].length : 0)).replace(/^\s*\([^)]*\)\s*:?\s*/, '').trim();
+        // "CD ORIENTADA POR DRA X:" → mantém quem orientou
+        const by = key === 'condutas' ? line.slice(0, m[0].length).match(/^\S+\s+(.+)$/)?.[1] : undefined;
+        if (by) rest = `(${by.trim()})${rest ? `\n${rest}` : ''}`;
         break;
       }
     }
@@ -131,7 +165,10 @@ export function splitSections(text: string): Partial<Record<SectionKey, string>>
       out[cur] = out[cur] ? `${out[cur]}\n${line}` : line;
     }
   }
-  for (const k of Object.keys(out) as SectionKey[]) if (!out[k]?.trim()) delete out[k];
+  for (const k of Object.keys(out) as SectionKey[]) {
+    out[k] = out[k]!.split('\n').map((l) => l.replace(/[\s|]+$/, '')).join('\n').trim();
+    if (!out[k]) delete out[k];
+  }
   return out;
 }
 
@@ -193,6 +230,16 @@ export function parseIdentification(text: string): ParsedRecord['identification'
   return id;
 }
 
+/** Texto antes da primeira seção (onde ficam nome, idade, leito): evita pegar "HÁ 4 ANOS" da história. */
+function headerText(text: string): string {
+  const lines = text.split('\n');
+  const i = lines.findIndex((l) => {
+    const f = foldSameLength(l.replace(LEAD_MARK, '').trim());
+    return HEADERS.some(([re, key]) => key !== 'identificacao' && re.test(f) && /^[^:]{0,60}:/.test(f));
+  });
+  return (i < 0 ? text : lines.slice(0, i).join('\n')).slice(0, 1500);
+}
+
 /**
  * Interpreta o prontuário completo: evoluções datadas, a mais recente como
  * atual; antecedentes e HPMA preservados (primeiro registro com conteúdo).
@@ -216,13 +263,13 @@ export function parseRecord(input: string): ParsedRecord {
   }
   for (const k of Object.keys(merged) as SectionKey[]) if (!merged[k]) delete merged[k];
 
-  const identification = parseIdentification(merged.identificacao ?? text.slice(0, 1500));
+  const identification = parseIdentification(merged.identificacao ?? headerText(text));
   const dihM = foldSameLength(merged.dih ?? text).match(/(?:DIH|INTERNA[CÇ][AÃ]O|ADMISS[AÃ]O)\s*(?:EM)?\s*:?\s*(\d{1,2}\/\d{1,2}\/\d{2,4})/);
   const admitDate = parseBRDate(dihM?.[1] ?? merged.dih?.match(/\d{1,2}\/\d{1,2}\/\d{2,4}/)?.[0]);
 
   if (blocks.length > 1 && !latest?.date) warnings.push('Não foi possível identificar a data da evolução mais recente.');
   if (!admitDate) warnings.push('Data de internação não identificada: confirme antes de salvar.');
-  if (blocks.filter((b) => !b.date && b.title !== 'Cabeçalho').length) warnings.push('Há evoluções sem data identificada.');
+  if (blocks.length > 1 && blocks.filter((b) => !b.date && b.title !== 'Cabeçalho').length) warnings.push('Há evoluções sem data identificada.');
 
   return {
     identification,

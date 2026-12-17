@@ -204,6 +204,9 @@ function matchDefAt(rest: string, extra: { pattern: string; code: string }[]): {
   return undefined;
 }
 
+const URINE = /(?:^|[|;,\s])(URINA\s*(?:1|I|TIPO\s*(?:1|I))\b|EAS\b|SUMARIO DE URINA|URINALISE|PARCIAL DE URINA)/;
+const URINE_NOTE = 'Urina 1 (EAS) não foi importada como exame de sangue: confira no texto.';
+
 export function parseLabText(
   input: string,
   opts: { defaultDate?: ISODate; aliases?: { pattern: string; code: string }[] } = {},
@@ -217,7 +220,12 @@ export function parseLabText(
   const results: ParsedLab[] = [];
   const warnings: string[] = [];
 
-  for (const rawLine of lines) {
+  for (const rawLine0 of lines) {
+    // Urina 1 / EAS na mesma linha do sangue ("… | URINA 1 … | LEUCO 27000"): leucócitos e hemácias
+    // urinários não são do hemograma — ficam fora (o texto continua no documento).
+    const um = foldSameLength(rawLine0).match(URINE);
+    if (um && !warnings.includes(URINE_NOTE)) warnings.push(URINE_NOTE);
+    const rawLine = um ? rawLine0.slice(0, um.index) : rawLine0;
     const line = rawLine.replace(/\s+$/, '');
     if (!line.trim()) continue;
     const folded = foldSameLength(line);
@@ -383,6 +391,8 @@ function parseSegment(def: LabDef, seg: string, fseg: string, ctx: Ctx): Omit<Pa
   } else {
     let n = nums[0].n;
     if (def.thousands && /MIL|10\s*[³^]|10\s*E\s*3|X\s*10|K\s*\/\s*[UM]/.test(unitZone + ' ' + fseg) && n.value < 2000) n = multiplyDisplay(n, 1000);
+    // "PLAQ 258" na evolução = 258 mil
+    if (def.code === 'PLAQ' && Number.isInteger(n.value) && n.value >= 10 && n.value < 1000) n = multiplyDisplay(n, 1000);
     const plaus = PLAUSIBLE[def.code];
     if (plaus && (n.value < plaus[0] || n.value > plaus[1])) return out;
     out.push(makeResult(def, n, false, fseg, tail, base));
