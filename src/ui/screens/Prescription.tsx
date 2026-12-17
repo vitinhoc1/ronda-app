@@ -4,7 +4,7 @@ import { AiNote, AutoText, CopyBtn, Empty, Field, NavBar, Sheet } from '../compo
 import { Icon } from '../components/Icon';
 import { SourcePicker } from '../components/SourcePicker';
 import { comparePrescriptions, formatPrescription, itemName, KIND_LABEL, KIND_ORDER, parsePrescription, type ItemChange, classifyItem } from '../../core/prescription';
-import { isMVPrescription, parseMVPrescription } from '../../core/prescriptionMV';
+import { isMVPrescription, isMVPrescriptionText, parseMVPrescription, parseMVPrescriptionText } from '../../core/prescriptionMV';
 import { foldSameLength } from '../../core/labs/parse';
 import type { Admission, ISODate, Prescription, PrescriptionItem, PrescriptionKind } from '../../core/types';
 import { fmtBR, uid, upper } from '../../core/util';
@@ -239,6 +239,14 @@ export function ImportPrescription({ admissionId }: { admissionId: string }) {
             // PDF do sistema MV: leitura pelas colunas (quantidade, via, frequência, horários, aprazamento)
             if (extra?.pdfPages && isMVPrescription(extra.pdfPages)) {
               const r = parseMVPrescription(extra.pdfPages, text);
+              if (r.items.length) {
+                setD({ date: r.date ?? '', items: r.items.map((i) => ({ ...i, include: true })), skipped: r.skipped, text, origin, fileName, mv: true, patientName: r.patientName, bed: r.bed });
+                return;
+              }
+            }
+            // texto copiado do MV (colunas misturadas nas linhas)
+            if (isMVPrescriptionText(text)) {
+              const r = parseMVPrescriptionText(text);
               if (r.items.length) {
                 setD({ date: r.date ?? '', items: r.items.map((i) => ({ ...i, include: true })), skipped: r.skipped, text, origin, fileName, mv: true, patientName: r.patientName, bed: r.bed });
                 return;

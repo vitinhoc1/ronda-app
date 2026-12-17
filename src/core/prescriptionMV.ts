@@ -194,13 +194,26 @@ function buildItem(start: PdfItem, region: PdfItem[], cols: Cols, section: strin
   const qtd = join(linesOf(top('qtd')).flat());
   const unid = linesOf(top('unid')).map(join).join('').replace(/\s+/g, ''); // "FRASCO/AM" + "POLA"
   const doseStd = join(linesOf(top('dose')).flat());
-  const freqRaw = all('freq').join(' ');
-  const acm = /\b(ACM|A CRIT[EÉ]RIO M[EÉ]DICO)\b/i.test([freqRaw, ...main, ...obs].join(' '));
-  const sn = !acm && (/^S$/i.test(all('sn').join('').trim()) || /^S\s*\/\s*N$/i.test(freqRaw.trim()));
-  const apl = all('apl').join(' ').trim().toUpperCase() || undefined;
-  const duration = all('dur').join(' ').trim() || undefined;
-  const schedule = mvSchedule(all('datas'));
+  return assembleItem({
+    section, main, obs, subs, qtd, unid, doseStd,
+    freqRaw: all('freq').join(' '),
+    snCol: all('sn').join('').trim(),
+    apl: all('apl').join(' ').trim().toUpperCase() || undefined,
+    duration: all('dur').join(' ').trim() || undefined,
+    schedule: mvSchedule(all('datas')),
+  });
+}
 
+interface ItemParts {
+  section: string; main: string[]; obs: string[]; subs: string[][];
+  qtd: string; unid: string; doseStd: string; freqRaw: string; snCol: string;
+  apl?: string; duration?: string; schedule?: string[];
+}
+
+/** Item a partir das colunas já separadas (PDF ou texto colado). */
+function assembleItem({ section, main, obs, subs, qtd, unid, doseStd, freqRaw, snCol, apl, duration, schedule }: ItemParts): PrescriptionItem {
+  const acm = /\b(ACM|A CRIT[EÉ]RIO M[EÉ]DICO)\b/i.test([freqRaw, ...main, ...obs].join(' '));
+  const sn = !acm && (/^S$/i.test(snCol) || /^S\s*\/\s*N$/i.test(freqRaw.trim()));
   // escalas (ex.: insulina "180 - 200 = 2 UI") ficam separadas por ";"
   const obsText = obs.reduce((acc, l) => (acc ? acc + (/=/.test(l) ? '; ' : ' ') : '') + l, '').replace(/\s+/g, ' ').trim();
   const cc = obs[0] && /^(C\.C\.\s*)?[A-Z]/.test(obs[0]) ? obs[0] : undefined;
@@ -244,4 +257,122 @@ function buildItem(start: PdfItem, region: PdfItem[], cols: Cols, section: strin
     obs: !sn && !obsRedundant ? obsText.slice(0, 200) : undefined,
     section: section || undefined,
   };
+}
+
+// ---------- texto colado (copiado do PDF/tela do MV): as colunas vêm misturadas nas linhas ----------
+
+const T_SECTION = /^(?:Qtde Prescrita\s+)?(.*?)\s*Dose Padr[aã]o\b/i;
+/** Início de rodapé/cabeçalho de página: ignora até o próximo cabeçalho de tabela. */
+const T_PAGE = /^(MV \||MV PEP|P[aá]gina:|Emitido por|IRMANDADE|SANTA CASA|HOSPITAL\b|Atendimento:|Prescri[cç][aã]o\.*:|Paciente\.*:|\dª VIA|Rubrica)/i;
+const T_UNIT = /^(AMPOLAS?|AMP|BOLSAS?|UNIDADES?|FRASCO\S*|COMPRIMID\S*|CP|C[AÁ]PSULAS?|UI|ML|MG|MCG|G|GOTAS?|GTS|ENVELOPES?|SACH[EÊ]S?|TUBOS?|APLICA[CÇ][AÃ]O|DOSES?|BISNAGAS?|ADESIVOS?|SUPOSIT\S*|JATOS?|PUFFS?|LITROS?|L|FA|SERINGAS?|CANETAS?)$/i;
+const T_QTY = /^(\d+(?:[.,]\d+)?)\s+(\S+)\s*(.*)$/;
+const T_ROUTE = /^(IV|EV|VO|SC|IM|SNE|SNG|SL|ID|IT|VR|INAL|TOP|GTT|OFT|NAS|VAG|RET|TD)$/i;
+/** Começo da coluna de frequência dentro de uma linha de descrição ("SINAIS VITAIS 6/6H - 6/6H"). */
+const T_FREQ = /\s(?=\d{1,2}\/\d{1,2}H\b|S\/N\b|ACM\b|CONT[IÍ]NU|\d+X\s+(?:AO\s+)?DIA\b|\[\d{1,2}\/\d{1,2}\])/i;
+
+/** O texto colado parece uma prescrição do MV? */
+export function isMVPrescriptionText(text: string): boolean {
+  return /Dose Padr[aã]o/i.test(text) && /Datas\/Hor/i.test(text) && /^\s*\d{1,3}\s+\S/m.test(text);
+}
+
+/** "1X AO DIA - 1X DIA AS 20:00" → "1X AO DIA - 1X AO DIA AS 20:00" (para mvFrequency). */
+function textFrequency(raw: string) {
+  const f = raw.replace(/\s+/g, ' ').trim();
+  const m = f.match(/^(.+?)\s+-\s+(.*)$/);
+  if (m && !squash(m[2]).startsWith(squash(m[1]))) return mvFrequency(`${m[1]} - ${m[1]} ${m[2].replace(/^.*?(?=\bAS\b|\b\d{1,2}(?::\d{2})?(?:[/\s]|$))/i, '')}`);
+  return mvFrequency(f);
+}
+
+export function parseMVPrescriptionText(text: string): ParsedMV {
+  const lines = text.replace(/\r/g, '').split('\n').map((l) => l.replace(/\s+/g, ' ').trim());
+  const items: PrescriptionItem[] = [];
+  const skipped: string[] = [];
+  let section = '';
+  let skipping = true; // até o primeiro cabeçalho de tabela
+  let expect = 1;
+  type Cur = { section: string; desc: string[]; descDone: boolean; qtd: string; unid: string; post: string[]; obs: string[]; subs: string[][]; mode: 'desc' | 'post' | 'obs' | 'sub' };
+  let cur: Cur | undefined;
+  const finish = () => {
+    if (!cur) return;
+    const c = cur; cur = undefined;
+    let post = c.post.join(' ');
+    const schedule = mvSchedule(post.match(/\[\d{1,2}\/\d{1,2}\][^[]*/g) ?? []);
+    post = post.replace(/\[\d{1,2}\/\d{1,2}\][^[]*/g, ' ').replace(/\s+/g, ' ').trim();
+    // via (coluna Apl) e "S" (coluna SN) ficam no meio do texto da frequência
+    const tk = post.split(' ').filter(Boolean);
+    let apl: string | undefined;
+    const ri = tk.map((t, i) => (T_ROUTE.test(t) ? i : -1)).filter((i) => i >= 0).pop();
+    if (ri !== undefined) { apl = tk[ri].toUpperCase(); tk.splice(ri, 1); }
+    const si = tk.findIndex((t) => t === 'S');
+    const snCol = si >= 0 ? 'S' : '';
+    if (si >= 0) tk.splice(si, 1);
+    const freqRaw = tk.join(' ').replace(/\s+-\s*$/, '').trim();
+    // aprazamento que escapou para a observação ("… ALTERACOES 16")
+    const lastObs = c.obs[c.obs.length - 1];
+    const leak = lastObs?.match(/\s(\d{1,2})$/);
+    if (leak && schedule?.length) { c.obs[c.obs.length - 1] = lastObs.replace(/\s\d{1,2}$/, ''); schedule[schedule.length - 1] += ` ${leak[1].padStart(2, '0')}h`; }
+    const it = assembleItem({ section: c.section, main: c.desc, obs: c.obs, subs: c.subs, qtd: c.qtd, unid: c.unid, doseStd: '', freqRaw, snCol, apl, schedule });
+    if (freqRaw && !/^(ACM|S\/N)$/i.test(freqRaw) && !it.frequency?.startsWith('ACM')) {
+      const { frequency, times } = textFrequency(freqRaw);
+      if (frequency) { it.frequency = it.kind === 'sn' ? `${frequency} S/N` : frequency; it.times = it.kind === 'sn' ? undefined : times; }
+    }
+    items.push(it);
+  };
+  const qtyOf = (s: string) => { const m = s.match(T_QTY); return m && T_UNIT.test(m[2].replace(/[.,]$/, '')) ? m : null; };
+
+  for (const l of lines) {
+    if (!l) continue;
+    const sec = l.match(T_SECTION);
+    if (sec) { finish(); section = sec[1].trim(); skipping = false; continue; }
+    if (T_PAGE.test(l)) { finish(); skipping = true; skipped.push(l); continue; }
+    if (skipping) { skipped.push(l); continue; }
+    if (/^Qtd Unidade/i.test(l)) continue;
+    // novo item: o próximo número da sequência, sem ser "1 AMPOLA"
+    const st = l.match(/^(\d{1,3})\s+(.+)$/);
+    if (st && Number(st[1]) === expect && !qtyOf(l)) {
+      finish();
+      expect++;
+      cur = { section, desc: [], descDone: false, qtd: '', unid: '', post: [], obs: [], subs: [], mode: 'desc' };
+      let rest = st[2];
+      const mk = rest.match(/^(.*?)\s*\[M\]\.?\s*(.*)$/i);
+      if (mk) { rest = mk[1]; cur.desc.push(rest); cur.mode = 'post'; if (mk[2]) { const q = qtyOf(mk[2]); if (q) { cur.qtd = q[1]; cur.unid = q[2]; if (q[3]) cur.post.push(q[3]); } else cur.post.push(mk[2]); } continue; }
+      const fi = rest.search(T_FREQ);
+      if (fi > 0) { cur.desc.push(rest.slice(0, fi)); cur.post.push(rest.slice(fi + 1)); cur.mode = 'post'; } else cur.desc.push(rest);
+      continue;
+    }
+    if (!cur) { skipped.push(l); continue; }
+    if (/^\|->/.test(l)) { cur.mode = 'sub'; cur.subs.push([l.replace(/^\|->\s*/, '').replace(/\s*\[M\].*$/i, '')]); continue; }
+    if (/^Obs\.?:/i.test(l)) {
+      if (cur.mode === 'sub') continue; // observação do material/diluente: repete o nome
+      cur.mode = 'obs'; const t = l.replace(/^Obs\.?:\s*/i, ''); if (t && t !== '.') cur.obs.push(t); continue;
+    }
+    if (cur.mode === 'sub') {
+      const sub = cur.subs[cur.subs.length - 1];
+      if (qtyOf(l)) continue; // quantidade do material
+      if (!/\[M\]/i.test(sub.join(' ')) || true) sub.push(l.replace(/\s*\[M\].*$/i, ''));
+      continue;
+    }
+    if (cur.mode === 'obs') { cur.obs.push(l); continue; }
+    if (cur.mode === 'desc') {
+      const mk = l.match(/^(.*?)\s*\[M\]\.?\s*(.*)$/i);
+      if (mk) { if (mk[1]) cur.desc.push(mk[1]); cur.mode = 'post'; if (mk[2]) { const q = qtyOf(mk[2]); if (q) { cur.qtd = q[1]; cur.unid = q[2]; if (q[3]) cur.post.push(q[3]); } } continue; }
+      const q = qtyOf(l);
+      if (q) { cur.qtd = q[1]; cur.unid = q[2]; if (q[3]) cur.post.push(q[3]); cur.mode = 'post'; continue; }
+      const fi = (' ' + l).search(T_FREQ);
+      if (fi === 0) { cur.post.push(l); cur.mode = 'post'; continue; }
+      if (fi > 0) { cur.desc.push(l.slice(0, fi - 1)); cur.post.push(l.slice(fi)); cur.mode = 'post'; continue; }
+      cur.desc.push(l);
+      continue;
+    }
+    // depois da descrição: quantidade, resto da unidade ("COMPRIMID" + "O"), frequência, escala, aprazamento
+    if (!cur.qtd) { const q = qtyOf(l); if (q) { cur.qtd = q[1]; cur.unid = q[2]; if (q[3]) cur.post.push(q[3]); continue; } }
+    if (cur.unid && !cur.post.length && /^[A-Z]{1,3}$/.test(l)) { cur.unid += l; continue; }
+    if (/=/.test(l)) { cur.obs.push(l); continue; } // escala (insulina)
+    cur.post.push(l);
+  }
+  finish();
+  const name = text.match(/Atendimento:\s*\d+\s*-?\s*([A-ZÀ-Ú' ]+?)\s+Interna[cç][aã]o/i)?.[1]?.trim();
+  const bed = text.match(/Leito\.*:\s*([0-9A-Z]+(?:\s*-\s*[A-Z0-9]+)?)/i)?.[1]?.replace(/\s+/g, ' ');
+  const dm = text.match(/Prescri[cç][aã]o\.*:\s*\d*\s*Data:\s*(\d{1,2}\/\d{1,2}\/\d{4})/i);
+  return { date: dm ? parseBRDate(dm[1]) : undefined, items: items.filter((i) => i.text), skipped, patientName: name, bed };
 }
