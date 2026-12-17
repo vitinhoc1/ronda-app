@@ -14,6 +14,8 @@ export const SYNC_ITERATIONS = 600_000;
 const META_ID = '__meta';
 /** Chave de criptografia cifrada pela senha da conta (permite entrar só com e-mail e senha). */
 const ACCT_KEY_ID = '__acctkey';
+/** Chave de cada usuário da equipe (cifrada pela senha dele). */
+const acctKeyId = (userId: string) => `__acctkey:${userId}`;
 /** Linhas de controle (não são registros do app). */
 const isSystemRow = (id: string) => id.startsWith('__');
 
@@ -42,6 +44,34 @@ grant select, insert, update, delete on public.ronda_records to authenticated;
 grant usage on sequence public.ronda_seq to authenticated;
 revoke all on public.ronda_records from anon;`;
 
+/** Equipe: outros usuários (contas do Supabase) acessam os dados do dono. Pode ser rodado depois, à parte. */
+export const TEAM_SQL = `-- Ronda: equipe (usuários criados no app acessam os mesmos pacientes)
+create table if not exists public.ronda_members (
+  owner uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  member uuid not null references auth.users(id) on delete cascade,
+  email text not null,
+  name text,
+  created_at timestamptz not null default now(),
+  primary key (owner, member)
+);
+alter table public.ronda_members enable row level security;
+drop policy if exists ronda_membros_dono on public.ronda_members;
+create policy ronda_membros_dono on public.ronda_members for all to authenticated
+  using (owner = auth.uid()) with check (owner = auth.uid());
+drop policy if exists ronda_membros_eu on public.ronda_members;
+create policy ronda_membros_eu on public.ronda_members for select to authenticated using (member = auth.uid());
+grant select, insert, update, delete on public.ronda_members to authenticated;
+revoke all on public.ronda_members from anon;
+create or replace function public.ronda_is_member(o uuid) returns boolean
+  language sql security definer stable set search_path = public
+  as $$ select exists (select 1 from public.ronda_members where owner = o and member = auth.uid()) $$;
+revoke all on function public.ronda_is_member(uuid) from public, anon;
+grant execute on function public.ronda_is_member(uuid) to authenticated;
+drop policy if exists ronda_dono on public.ronda_records;
+create policy ronda_dono on public.ronda_records for all to authenticated
+  using (owner = auth.uid() or public.ronda_is_member(owner))
+  with check (owner = auth.uid() or public.ronda_is_member(owner));`;
+
 export class SyncError extends Error {
   constructor(message: string, public kind: 'auth' | 'network' | 'setup' | 'key' | 'saved' | 'server' = 'server') { super(message); }
 }
@@ -68,6 +98,7 @@ export function normalizeUrl(u: string): string {
 // ---------- cliente mínimo do Supabase (Auth + PostgREST) ----------
 interface Session { accessToken: string; refreshToken: string; expiresAt: number; userId: string }
 export interface RemoteRow { id: string; seq: number; data: string }
+export interface TeamMember { member: string; email: string; name?: string; created_at?: string }
 
 export class SupabaseClient {
   constructor(public url: string, public anon: string, private fetchFn: typeof fetch = (...a) => fetch(...a)) {}
@@ -122,15 +153,67 @@ export class SupabaseClient {
   }
 
   /** Lista leve (sem conteúdo) do que mudou depois de `afterSeq`. */
-  async listSince(token: string, space: string, afterSeq: number, limit = 1000): Promise<{ id: string; seq: number }[]> {
-    const q = `/rest/v1/ronda_records?select=id,seq&space=eq.${encodeURIComponent(space)}&seq=gt.${afterSeq}&order=seq.asc&limit=${limit}`;
+  async listSince(token: string, space: string, afterSeq: number, limit = 1000, owner?: string): Promise<{ id: string; seq: number }[]> {
+    const q = `/rest/v1/ronda_records?select=id,seq&space=eq.${encodeURIComponent(space)}${owner ? `&owner=eq.${owner}` : ''}&seq=gt.${afterSeq}&order=seq.asc&limit=${limit}`;
     return (await this.check(await this.call(q, { token }))).json();
   }
-  async fetchRows(token: string, space: string, ids: string[]): Promise<RemoteRow[]> {
+  async fetchRows(token: string, space: string, ids: string[], owner?: string): Promise<RemoteRow[]> {
     const list = ids.map((i) => `"${i.replace(/"/g, '')}"`).join(',');
-    const q = `/rest/v1/ronda_records?select=id,seq,data&space=eq.${encodeURIComponent(space)}&id=in.(${encodeURIComponent(list)})`;
+    const q = `/rest/v1/ronda_records?select=id,seq,data&space=eq.${encodeURIComponent(space)}${owner ? `&owner=eq.${owner}` : ''}&id=in.(${encodeURIComponent(list)})`;
     return (await this.check(await this.call(q, { token }))).json();
   }
+  // ---------- equipe ----------
+  private async team(r: Response): Promise<Response> {
+    if (r.ok) return r;
+    const t = await r.text().catch(() => '');
+    if (r.status === 404 || /ronda_members|does not exist|schema cache/i.test(t)) throw new SyncError('A equipe ainda não foi ativada no Supabase: rode o SQL de equipe (Ajustes → Sincronização → Usuários).', 'setup');
+    if (r.status === 401 || /JWT expired/i.test(t)) throw new SyncError('Sessão expirada', 'auth');
+    throw new SyncError(`Erro do servidor (${r.status}) ${t.slice(0, 160)}`, r.status >= 500 ? 'server' : 'setup');
+  }
+  /** Dono dos dados para quem é membro de uma equipe (undefined: usa os próprios dados). */
+  async membershipOwner(token: string, me: string): Promise<string | undefined> {
+    const r = await this.call(`/rest/v1/ronda_members?select=owner&member=eq.${me}&limit=1`, { token });
+    if (!r.ok) return undefined; // equipe não ativada: segue com os próprios dados
+    const j = (await r.json().catch(() => [])) as { owner: string }[];
+    return j[0]?.owner && j[0].owner !== me ? j[0].owner : undefined;
+  }
+  async listMembers(token: string, owner: string): Promise<TeamMember[]> {
+    return (await this.team(await this.call(`/rest/v1/ronda_members?select=member,email,name,created_at&owner=eq.${owner}&order=created_at.asc`, { token }))).json();
+  }
+  async addMember(token: string, owner: string, m: { member: string; email: string; name?: string }): Promise<void> {
+    await this.team(await this.call('/rest/v1/ronda_members?on_conflict=owner,member', { method: 'POST', token, body: JSON.stringify({ owner, ...m }), headers: { Prefer: 'resolution=merge-duplicates' } }));
+  }
+  async removeMember(token: string, owner: string, member: string): Promise<void> {
+    await this.team(await this.call(`/rest/v1/ronda_members?owner=eq.${owner}&member=eq.${member}`, { method: 'DELETE', token }));
+  }
+  async deleteRows(token: string, owner: string, space: string, ids: string[]): Promise<void> {
+    const list = ids.map((i) => `"${i.replace(/"/g, '')}"`).join(',');
+    await this.check(await this.call(`/rest/v1/ronda_records?owner=eq.${owner}&space=eq.${encodeURIComponent(space)}&id=in.(${encodeURIComponent(list)})`, { method: 'DELETE', token }));
+  }
+  /** Cria a conta de outra pessoa sem trocar a sessão atual. */
+  async createAccount(email: string, password: string): Promise<{ userId: string; confirmed: boolean }> {
+    const r = await this.call('/auth/v1/signup', { method: 'POST', body: JSON.stringify({ email, password }) });
+    const j = (await r.json().catch(() => ({}))) as { access_token?: string; user?: { id: string; identities?: unknown[] }; id?: string; identities?: unknown[]; msg?: string; message?: string; error_description?: string };
+    if (!r.ok) {
+      const msg = j.msg || j.message || j.error_description || `erro ${r.status}`;
+      if (/already|registered|exists/i.test(msg)) throw new SyncError('Já existe uma conta com este e-mail.', 'auth');
+      if (/password/i.test(msg)) throw new SyncError(`Senha recusada pelo Supabase: ${msg}`, 'auth');
+      if (/signups? not allowed|disabled/i.test(msg)) throw new SyncError('O cadastro de contas está desativado no Supabase (Authentication → Sign In / Providers → Allow new users to sign up).', 'setup');
+      throw new SyncError(msg, 'auth');
+    }
+    const u = j.user ?? (j.id ? { id: j.id, identities: j.identities } : undefined);
+    if (!u) throw new SyncError('O Supabase não devolveu a conta criada.', 'server');
+    if (Array.isArray(u.identities) && u.identities.length === 0) throw new SyncError('Já existe uma conta com este e-mail.', 'auth');
+    return { userId: u.id, confirmed: !!j.access_token };
+  }
+  async updatePassword(token: string, password: string): Promise<void> {
+    const r = await this.call('/auth/v1/user', { method: 'PUT', token, body: JSON.stringify({ password }) });
+    if (!r.ok) {
+      const j = (await r.json().catch(() => ({}))) as { msg?: string; message?: string };
+      throw new SyncError(`Não foi possível trocar a senha: ${j.msg || j.message || r.status}`, 'auth');
+    }
+  }
+
   async upsert(token: string, owner: string, space: string, rows: { id: string; data: string }[]): Promise<{ id: string; seq: number }[]> {
     const body = JSON.stringify(rows.map((r) => ({ owner, space, id: r.id, data: r.data })));
     const r = await this.call('/rest/v1/ronda_records?on_conflict=owner,space,id&select=id,seq', {
@@ -225,7 +308,7 @@ export async function linkDevice(vault: Vault, store: Store, o: LinkOptions): Pr
     await client.upsert(session.accessToken, session.userId, space, [{ id: META_ID, data: JSON.stringify(meta) }]);
     firstDevice = true;
   }
-  await client.upsert(session.accessToken, session.userId, space, [{ id: ACCT_KEY_ID, data: JSON.stringify(await wrapKeyWithPassword(keyRaw, o.password, url, email, space as Env, o.iterations)) }]).catch(() => undefined);
+  await client.upsert(session.accessToken, session.userId, space, [{ id: acctKeyId(session.userId), data: JSON.stringify(await wrapKeyWithPassword(keyRaw, o.password, url, email, space as Env, o.iterations)) }]).catch(() => undefined);
   await vault.setSync(
     { url, anon: o.anon.trim(), email, userId: session.userId, space, deviceId: uid('dev_') },
     { refreshToken: session.refreshToken, accessToken: session.accessToken, expiresAt: session.expiresAt, key: b64(keyRaw) },
@@ -257,6 +340,8 @@ export class SyncEngine {
   }
 
   get meta() { return this.vault.meta.sync!; }
+  /** Dono dos dados (o próprio usuário, ou o dono da equipe). */
+  get owner() { return this.meta.owner ?? this.meta.userId; }
 
   async start(): Promise<void> {
     this.secret = await this.vault.syncSecret();
@@ -294,6 +379,14 @@ export class SyncEngine {
   }
 
   pendingCount() { return this.state ? Object.keys(this.state.pending).length : 0; }
+
+  /** Chamada autenticada (equipe, troca de senha), com renovação da sessão. */
+  async authed<T>(fn: (c: SupabaseClient, token: string, keyRaw: Uint8Array) => Promise<T>): Promise<T> {
+    if (!this.secret) this.secret = await this.vault.syncSecret();
+    if (!this.secret) throw new SyncError('Este aparelho não está conectado.', 'setup');
+    const raw = unb64(this.secret.key);
+    try { return await this.withToken((t) => fn(this.client, t, raw)); } finally { raw.fill(0); }
+  }
 
   private schedule(ms: number) {
     if (this.stopped) return;
@@ -371,11 +464,11 @@ export class SyncEngine {
     for (let guard = 0; guard < 100; guard++) {
       // pequena sobreposição: protege contra gravações simultâneas que terminam fora de ordem
       const from = Math.max(0, st.lastSeq - 50);
-      const list = await this.withToken((t) => this.client.listSince(t, space, from));
+      const list = await this.withToken((t) => this.client.listSince(t, space, from, 1000, this.owner));
       const todo = list.filter((r) => !isSystemRow(r.id) && st.seen[r.id] !== r.seq);
       for (let i = 0; i < todo.length; i += 40) {
         const chunk = todo.slice(i, i + 40);
-        const rows = await this.withToken((t) => this.client.fetchRows(t, space, chunk.map((r) => r.id)));
+        const rows = await this.withToken((t) => this.client.fetchRows(t, space, chunk.map((r) => r.id), this.owner));
         await this.applyRows(rows);
       }
       const max = list.reduce((m, r) => Math.max(m, r.seq), st.lastSeq);
@@ -417,7 +510,7 @@ export class SyncEngine {
       if (!batch.length) return;
       const sent = batch;
       batch = []; size = 0;
-      const res = await this.withToken((t) => this.client.upsert(t, this.meta.userId, this.meta.space, sent.map(({ id, data }) => ({ id, data }))));
+      const res = await this.withToken((t) => this.client.upsert(t, this.owner, this.meta.space, sent.map(({ id, data }) => ({ id, data }))));
       for (const r of res) st.seen[r.id] = r.seq;
       for (const s of sent) if (st.pending[s.id] === s.at) delete st.pending[s.id];
       await this.persist();
@@ -501,9 +594,12 @@ export async function cloudLogin(o: CloudLoginOptions): Promise<Vault> {
   const client = new SupabaseClient(url, anon, o.fetchFn);
   const email = o.email.trim().toLowerCase();
   const session = await client.signIn(email, o.password);
-  const rows = await client.fetchRows(session.accessToken, o.env, [META_ID, ACCT_KEY_ID]);
+  // membro de equipe: usa os dados do dono
+  const owner = (await client.membershipOwner(session.accessToken, session.userId).catch(() => undefined)) ?? session.userId;
+  const member = owner !== session.userId;
+  const rows = await client.fetchRows(session.accessToken, o.env, [META_ID, ACCT_KEY_ID, acctKeyId(session.userId)], owner);
   const metaRow = rows.find((r) => r.id === META_ID);
-  const acctRow = rows.find((r) => r.id === ACCT_KEY_ID);
+  const acctRow = rows.find((r) => r.id === acctKeyId(session.userId)) ?? (member ? undefined : rows.find((r) => r.id === ACCT_KEY_ID));
   if (!metaRow) throw new SyncError(`Não há dados deste ambiente (${o.env === 'demo' ? 'demonstração' : 'produção'}) na nuvem. Conecte primeiro o celular em Ajustes → Sincronização.`, 'setup');
   const meta = JSON.parse(metaRow.data) as SpaceMeta;
   const fits = (k?: SavedKey) => (k && k.url === url && k.email === email && k.env === o.env ? k : undefined);
@@ -524,14 +620,15 @@ export async function cloudLogin(o: CloudLoginOptions): Promise<Vault> {
     if (!keyRaw) {
       throw new SyncError(o.savedKey || cloudKey
         ? 'A senha de criptografia guardada não abriu (a senha da conta ou a de criptografia mudou?). Digite a senha de criptografia uma vez.'
-        : 'Digite a senha de criptografia (só desta vez: depois ela fica guardada, cifrada pela senha da conta).', o.savedKey || cloudKey ? 'saved' : 'key');
+        : member ? 'Seu acesso à equipe ainda não tem a chave de criptografia. Peça a quem criou seu usuário para removê-lo e criá-lo de novo, ou digite a senha de criptografia.'
+          : 'Digite a senha de criptografia (só desta vez: depois ela fica guardada, cifrada pela senha da conta).', o.savedKey || cloudKey ? 'saved' : 'key');
     }
   }
   const wrapped = fromSaved ? o.savedKey! : await wrapKeyWithPassword(keyRaw, o.password, url, email, o.env, o.iterations);
   if (o.onSavedKey && !fromSaved) o.onSavedKey(wrapped);
   // guarda (ou atualiza) na nuvem a chave cifrada pela senha da conta, para entrar em qualquer computador só com e-mail e senha
   const cloudOk = cloudKey && (await unwrapKeyWithPassword(cloudKey, o.password).then(() => true).catch(() => false));
-  if (!cloudOk) await client.upsert(session.accessToken, session.userId, o.env, [{ id: ACCT_KEY_ID, data: JSON.stringify(fromSaved ? await wrapKeyWithPassword(keyRaw, o.password, url, email, o.env, o.iterations) : wrapped) }]).catch(() => undefined);
+  if (!cloudOk) await client.upsert(session.accessToken, owner, o.env, [{ id: acctKeyId(session.userId), data: JSON.stringify(fromSaved ? await wrapKeyWithPassword(keyRaw, o.password, url, email, o.env, o.iterations) : wrapped) }]).catch(() => undefined);
   const existing = await Vault.readMeta(o.env);
   let v: Vault;
   try {
@@ -546,7 +643,7 @@ export async function cloudLogin(o: CloudLoginOptions): Promise<Vault> {
       v = await Vault.createShared(o.env, keyRaw);
     }
     const deviceId = v.meta.sync?.deviceId ?? uid('dev_');
-    await v.setSync({ url, anon, email, userId: session.userId, space: o.env, deviceId },
+    await v.setSync({ url, anon, email, userId: session.userId, owner: member ? owner : undefined, space: o.env, deviceId },
       { refreshToken: session.refreshToken, accessToken: session.accessToken, expiresAt: session.expiresAt, key: b64(keyRaw) });
     if (!existing) await v.saveSyncState({ lastSeq: 0, seen: {}, pending: {} });
     return v;
@@ -576,4 +673,51 @@ export async function cleanupShared(env: Env): Promise<{ shared: boolean; pendin
   const pending = st ? Object.keys(st.pending).length : 0;
   if (!pending) { await Vault.wipe(env); return { shared: true, pending: 0 }; }
   return { shared: true, pending };
+}
+
+// ---------- equipe: usuários criados dentro do app ----------
+/** Usuários (contas) com acesso aos mesmos pacientes. Só o dono dos dados administra. */
+export async function listTeam(engine: SyncEngine): Promise<TeamMember[]> {
+  return engine.authed((c, t) => c.listMembers(t, engine.owner));
+}
+
+/**
+ * Cria a conta da pessoa no Supabase, dá acesso aos dados e guarda para ela a chave de criptografia
+ * cifrada pela senha dela — assim ela entra em qualquer computador só com e-mail e senha.
+ */
+export async function addTeamMember(engine: SyncEngine, o: { email: string; password: string; name?: string; iterations?: number }): Promise<{ confirmed: boolean }> {
+  const m = engine.meta;
+  if (m.owner && m.owner !== m.userId) throw new SyncError('Só quem criou a equipe pode adicionar usuários.', 'auth');
+  const email = o.email.trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new SyncError('E-mail inválido.', 'auth');
+  if (o.password.length < 8) throw new SyncError('A senha precisa ter ao menos 8 caracteres.', 'auth');
+  if (email === m.email.toLowerCase()) throw new SyncError('Este é o seu próprio e-mail.', 'auth');
+  return engine.authed(async (c, t, keyRaw) => {
+    await c.listMembers(t, engine.owner); // confere se a equipe foi ativada antes de criar a conta
+    const acc = await c.createAccount(email, o.password);
+    await c.addMember(t, engine.owner, { member: acc.userId, email, name: o.name?.trim() || undefined });
+    const wrapped = await wrapKeyWithPassword(keyRaw, o.password, m.url, email, m.space as Env, o.iterations);
+    await c.upsert(t, engine.owner, m.space, [{ id: acctKeyId(acc.userId), data: JSON.stringify(wrapped) }]);
+    return { confirmed: acc.confirmed };
+  });
+}
+
+/** Tira o acesso (a conta continua existindo no Supabase, mas não vê mais os dados). */
+export async function removeTeamMember(engine: SyncEngine, member: string): Promise<void> {
+  await engine.authed(async (c, t) => {
+    await c.removeMember(t, engine.owner, member);
+    await c.deleteRows(t, engine.owner, engine.meta.space, [acctKeyId(member)]);
+  });
+}
+
+/** Troca a senha da própria conta e regrava a chave guardada na nuvem com a senha nova. */
+export async function changeAccountPassword(engine: SyncEngine, current: string, next: string, iterations?: number): Promise<void> {
+  const m = engine.meta;
+  if (next.length < 8) throw new SyncError('A nova senha precisa ter ao menos 8 caracteres.', 'auth');
+  await engine.authed(async (c, t, keyRaw) => {
+    await c.signIn(m.email, current).catch(() => { throw new SyncError('Senha atual incorreta.', 'auth'); });
+    await c.updatePassword(t, next);
+    const wrapped = await wrapKeyWithPassword(keyRaw, next, m.url, m.email.toLowerCase(), m.space as Env, iterations);
+    await c.upsert(t, engine.owner, m.space, [{ id: acctKeyId(m.userId), data: JSON.stringify(wrapped) }]);
+  });
 }

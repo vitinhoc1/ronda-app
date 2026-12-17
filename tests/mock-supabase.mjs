@@ -5,6 +5,9 @@ export function createMockSupabase(anon = 'anon-key-teste') {
   const tokens = new Map(); // access -> userId
   const refresh = new Map(); // refresh -> userId
   const rows = []; // {owner, space, id, seq, data}
+  const members = []; // {owner, member, email, name, created_at}
+  let teamEnabled = true;
+  const canAccess = (me, owner) => owner === me || (teamEnabled && members.some((m) => m.owner === owner && m.member === me));
   let seq = 0;
   let n = 0;
   const log = [];
@@ -25,6 +28,38 @@ export function createMockSupabase(anon = 'anon-key-teste') {
       users.set(body.email, { id, password: body.password });
       return res(200, issue(id));
     }
+    if (url.pathname === '/auth/v1/user' && method === 'PUT') {
+      const me = tokens.get((headers.Authorization ?? headers.authorization ?? '').replace('Bearer ', ''));
+      const u = [...users.values()].find((x) => x.id === me);
+      if (!u) return res(401, { msg: 'JWT expired' });
+      u.password = body.password;
+      return res(200, { id: me });
+    }
+    if (url.pathname === '/rest/v1/ronda_members') {
+      if (!teamEnabled) return res(404, { message: 'relation "public.ronda_members" does not exist' });
+      const me = tokens.get((headers.Authorization ?? headers.authorization ?? '').replace('Bearer ', ''));
+      if (!me) return res(401, { message: 'JWT expired' });
+      const p = url.searchParams;
+      const eq = (k) => p.get(k)?.replace('eq.', '');
+      if (method === 'GET') {
+        let out = members.filter((m) => m.owner === me || m.member === me);
+        if (eq('owner')) out = out.filter((m) => m.owner === eq('owner'));
+        if (eq('member')) out = out.filter((m) => m.member === eq('member'));
+        const cols = p.get('select').split(',');
+        return res(200, out.map((r) => Object.fromEntries(cols.map((c) => [c, r[c]]))));
+      }
+      if (method === 'POST') {
+        if (body.owner !== me) return res(403, { message: 'violates row-level security' });
+        const i = members.findIndex((m) => m.owner === body.owner && m.member === body.member);
+        const row = { ...body, created_at: new Date().toISOString() };
+        if (i >= 0) members[i] = row; else members.push(row);
+        return res(201, []);
+      }
+      if (method === 'DELETE') {
+        for (let i = members.length - 1; i >= 0; i--) if (members[i].owner === me && members[i].owner === eq('owner') && members[i].member === eq('member')) members.splice(i, 1);
+        return res(204, null);
+      }
+    }
     if (url.pathname === '/auth/v1/token') {
       const gt = url.searchParams.get('grant_type');
       if (gt === 'password') {
@@ -44,7 +79,8 @@ export function createMockSupabase(anon = 'anon-key-teste') {
       if (method === 'GET') {
         const p = url.searchParams;
         const space = p.get('space').replace('eq.', '');
-        let out = rows.filter((r) => r.owner === owner && r.space === space);
+        const ownerQ = p.get('owner')?.replace('eq.', '');
+        let out = rows.filter((r) => canAccess(owner, r.owner) && r.space === space && (!ownerQ ? r.owner === owner : r.owner === ownerQ));
         if (p.get('seq')) { const g = Number(p.get('seq').replace('gt.', '')); out = out.filter((r) => r.seq > g); }
         if (p.get('id')) { const ids = p.get('id').replace(/^in\.\(/, '').replace(/\)$/, '').split(',').map((s) => s.replace(/"/g, '')); out = out.filter((r) => ids.includes(r.id)); }
         out.sort((a, b) => a.seq - b.seq);
@@ -55,13 +91,21 @@ export function createMockSupabase(anon = 'anon-key-teste') {
       if (method === 'POST') {
         const out = [];
         for (const b of body) {
-          if (b.owner !== owner) return res(403, { message: 'new row violates row-level security policy' });
-          let r = rows.find((x) => x.owner === owner && x.space === b.space && x.id === b.id);
-          if (!r) { r = { owner, space: b.space, id: b.id }; rows.push(r); }
+          if (!canAccess(owner, b.owner)) return res(403, { message: 'new row violates row-level security policy' });
+          let r = rows.find((x) => x.owner === b.owner && x.space === b.space && x.id === b.id);
+          if (!r) { r = { owner: b.owner, space: b.space, id: b.id }; rows.push(r); }
           r.data = b.data; r.seq = ++seq;
           out.push({ id: r.id, seq: r.seq });
         }
         return res(201, out);
+      }
+      if (method === 'DELETE') {
+        const p = url.searchParams;
+        const o = p.get('owner').replace('eq.', ''), sp = p.get('space').replace('eq.', '');
+        const ids = p.get('id').replace(/^in\.\(/, '').replace(/\)$/, '').split(',').map((x) => x.replace(/"/g, ''));
+        if (!canAccess(owner, o)) return res(403, { message: 'rls' });
+        for (let i = rows.length - 1; i >= 0; i--) if (rows[i].owner === o && rows[i].space === sp && ids.includes(rows[i].id)) rows.splice(i, 1);
+        return res(204, null);
       }
     }
     return res(404, { message: 'not found' });
@@ -69,7 +113,8 @@ export function createMockSupabase(anon = 'anon-key-teste') {
   /** fetch compatível, para injetar no cliente. */
   const fetchFn = async (input, init = {}) => {
     const r = handle(init.method ?? 'GET', String(input), init.headers ?? {}, init.body);
+    if (r.status === 204) return new Response(null, { status: 204 });
     return new Response(JSON.stringify(r.json), { status: r.status, headers: { 'Content-Type': 'application/json' } });
   };
-  return { handle, fetchFn, rows, users, log, expireTokens: () => tokens.clear() };
+  return { handle, fetchFn, rows, users, members, log, expireTokens: () => tokens.clear(), disableTeam: () => { teamEnabled = false; } };
 }

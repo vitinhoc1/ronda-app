@@ -3,7 +3,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { describe, expect, it } from 'vitest';
 import { Vault } from '../src/data/vault';
 import { Store } from '../src/data/store';
-import { SyncEngine, cleanupShared, cloudLogin, endSharedSession, linkDevice, mergeValues, parseProjectCode, projectCode, normalizeUrl, unwrapKeyWithPassword, type SavedKey } from '../src/data/sync';
+import { SyncEngine, cleanupShared, cloudLogin, endSharedSession, linkDevice, mergeValues, parseProjectCode, projectCode, normalizeUrl, unwrapKeyWithPassword, listTeam, addTeamMember, removeTeamMember, changeAccountPassword, type SavedKey } from '../src/data/sync';
 // @ts-expect-error módulo JS de teste
 import { createMockSupabase } from './mock-supabase.mjs';
 
@@ -185,12 +185,59 @@ describe('computador compartilhado: senha de criptografia salva, cifrada pela se
     await expect(unwrapKeyWithPassword(saved!, 'outra-senha')).rejects.toBeTruthy();
     await expect(cloudLogin({ ...base, email: 'outro@e.com', savedKey: saved })).rejects.toThrow();
     // computador novo, sem nada salvo: entra só com e-mail e senha da conta (chave guardada na nuvem, cifrada)
-    const cloud = mock.rows.find((r: { id: string }) => r.id === '__acctkey');
+    const cloud = mock.rows.find((r: { id: string }) => r.id.startsWith('__acctkey'));
     expect(cloud).toBeDefined();
     expect(JSON.stringify(cloud)).not.toContain('frase secreta longa');
     const v3 = await cloudLogin(base);
     expect(v3.meta.shared).toBeTruthy();
     v3.close(); await Vault.wipe('prod');
     await expect(cloudLogin({ ...base, password: 'senha-errada' })).rejects.toThrow();
+  });
+});
+
+describe('equipe: usuários criados no app', () => {
+  it('membro entra só com e-mail e senha, vê e altera os mesmos pacientes; ao ser removido perde o acesso', async () => {
+    const mock = createMockSupabase(ANON);
+    const phone = await device();
+    const a = phone.s.createPatientAdmission({ name: 'Paciente Equipe Ficticio', age: 60, sex: 'M' }, { bedKey: 'E1|1312' });
+    await phone.s.flush();
+    await linkDevice(phone.v, phone.s, { url: URL_, anon: ANON, email: 'dono@e.com', password: 'conta-dono', passphrase: 'frase secreta longa', create: true, fetchFn: mock.fetchFn, iterations: ITER });
+    const eP = new SyncEngine(phone.v, phone.s, mock.fetchFn, 0); phone.s.syncEngine = eP;
+    await eP.start();
+    expect(await listTeam(eP)).toEqual([]);
+    await expect(addTeamMember(eP, { email: 'x', password: 'senha-123' })).rejects.toThrow(/E-mail inválido/);
+    await addTeamMember(eP, { email: 'Residente@E.com', password: 'senha-resid', name: 'Residente Ficticio', iterations: ITER });
+    expect((await listTeam(eP)).map((m) => m.email)).toEqual(['residente@e.com']);
+    await expect(addTeamMember(eP, { email: 'residente@e.com', password: 'outra-senha', iterations: ITER })).rejects.toThrow(/Já existe/);
+    expect(JSON.stringify(mock.rows)).not.toContain('senha-resid');
+
+    // residente no computador: só e-mail e senha
+    (globalThis as { indexedDB: IDBFactory }).indexedDB = new IDBFactory();
+    const v = await cloudLogin({ url: URL_, anon: ANON, email: 'residente@e.com', password: 'senha-resid', env: 'prod', fetchFn: mock.fetchFn });
+    expect(v.meta.sync!.owner).toBe(eP.meta.userId);
+    const s = new Store(v); await s.load();
+    const e = new SyncEngine(v, s, mock.fetchFn, 0); s.syncEngine = e; await e.start();
+    expect(s.patientOf(s.activeAdmissions()[0]).name).toBe('Paciente Equipe Ficticio');
+    s.addTask(a.id, 'Feito pelo residente');
+    await expect(addTeamMember(e, { email: 'outro@e.com', password: 'senha-outro' })).rejects.toThrow(/Só quem criou/);
+    expect(await endSharedSession(v, s)).toBe(0);
+    await eP.syncNow();
+    expect(phone.s.admissions.get(a.id)!.tasks.map((t) => t.text)).toContain('Feito pelo residente');
+
+    // troca de senha do residente: continua entrando só com a nova
+    const v2 = await cloudLogin({ url: URL_, anon: ANON, email: 'residente@e.com', password: 'senha-resid', env: 'prod', fetchFn: mock.fetchFn });
+    const s2 = new Store(v2); await s2.load();
+    const e2 = new SyncEngine(v2, s2, mock.fetchFn, 0); s2.syncEngine = e2; await e2.start();
+    await changeAccountPassword(e2, 'senha-resid', 'nova-senha-resid', ITER);
+    await endSharedSession(v2, s2);
+    const v3 = await cloudLogin({ url: URL_, anon: ANON, email: 'residente@e.com', password: 'nova-senha-resid', env: 'prod', fetchFn: mock.fetchFn });
+    const s3 = new Store(v3); await s3.load();
+    await endSharedSession(v3, s3);
+
+    // removido: perde o acesso
+    const id = (await listTeam(eP))[0].member;
+    await removeTeamMember(eP, id);
+    expect(await listTeam(eP)).toEqual([]);
+    await expect(cloudLogin({ url: URL_, anon: ANON, email: 'residente@e.com', password: 'nova-senha-resid', env: 'prod', fetchFn: mock.fetchFn })).rejects.toThrow();
   });
 });

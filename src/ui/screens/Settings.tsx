@@ -42,6 +42,7 @@ export function SettingsScreen() {
         <Row icon="bed" label="Setores e leitos" detail={`${s.sectors.length} setores · sequência da visita`} onClick={() => push({ r: 'sectors' })} />
         <Row icon="flask" label="Integração laboratorial" detail={s.labIntegration.mode === 'off' ? 'Desativada' : s.labIntegration.mode === 'demo' ? 'Demonstração' : 'FHIR'} onClick={() => push({ r: 'labSettings' })} />
         <Row icon="cloud" label="Sincronização (celular e computador)" detail={syncDetail(store.sync, !!store.vault?.meta.sync)} onClick={() => push({ r: 'sync' })} />
+        <Row icon="user" label="Usuários e senhas (equipe)" detail={store.vault?.meta.sync ? 'Criar usuários que entram com e-mail e senha' : 'Ligue a sincronização primeiro'} onClick={() => push({ r: 'sync' })} />
         <Row icon="lock" label="Segurança e privacidade" detail={`Bloqueio em ${s.autoLockMin} min · backup · retenção`} onClick={() => push({ r: 'security' })} />
         <Row icon="edit" label="Texto, abreviações e exames" detail="Maiúsculas, abreviações, apelidos de exames" onClick={() => push({ r: 'textSettings' })} />
         <Row icon="history" label="Registro de auditoria" onClick={() => push({ r: 'audit' })} />

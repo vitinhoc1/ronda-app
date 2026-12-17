@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { DEFAULT_PROJECT_CODE } from '../CloudLogin';
+import { TeamSettings } from './TeamSettings';
 import { useApp, useStore } from '../ctx';
 import { CopyBtn, Field, NavBar } from '../components/ui';
 import { Icon } from '../components/Icon';
@@ -115,6 +116,8 @@ export function SyncSettings() {
               </div>
             </>
           )}
+
+          <TeamSettings engine={engine} />
 
           <div className="section-title">Conectar outro aparelho</div>
           <div className="card small">

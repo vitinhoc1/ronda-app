@@ -28,7 +28,7 @@ export interface VaultMeta {
   lockedUntil?: number;
 }
 
-export interface SyncMeta { url: string; anon: string; email: string; userId: string; space: string; deviceId: string; sealed: Sealed; linkedAt: string }
+export interface SyncMeta { url: string; anon: string; email: string; userId: string; /** Dono dos dados quando o usuário é membro de uma equipe. */ owner?: string; space: string; deviceId: string; sealed: Sealed; linkedAt: string }
 /** Segredos da sincronização (guardados cifrados): token da sessão e chave de criptografia da nuvem. */
 export interface SyncSecret { refreshToken: string; accessToken?: string; expiresAt?: number; key: string }
 /** Estado da sincronização (sem dados clínicos: só identificadores aleatórios e números de sequência). */
