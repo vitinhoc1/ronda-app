@@ -29,10 +29,30 @@ describe('símbolos de status', () => {
     expect(statusIcons(adm(), '2026-12-16', rx)).toBe('');
   });
 
-  it('pendência em "solicitado" acende o símbolo; pendente ou concluída não', () => {
+  it('pendência em "solicitado" acende o símbolo; pendente não', () => {
     const a = adm();
-    a.tasks = [task('Solicitar TC de abdome', 'requested'), task('Solicitar EDA', 'pending'), task('Hemograma', 'done')];
+    a.tasks = [task('Solicitar TC de abdome', 'requested'), task('Solicitar EDA', 'pending'), task('Fazer prescrição', 'requested'), task('Dar alta', 'requested')];
     expect(statusIcons(a, '2026-12-17')).toBe('🩻');
+  });
+
+  it('pendência concluída acende o símbolo no dia da conclusão', () => {
+    const a = adm();
+    const done = (text: string, at: string) => ({ ...task(text, 'done'), doneAt: at });
+    a.tasks = [
+      done('Fazer prescrição do dia', '2026-12-17T10:00:00'),
+      done('Colher hemograma e PCR', '2026-12-17T09:00:00'),
+      done('Parecer da cardiologia', '2026-12-17T11:00:00'),
+      done('EDA', '2026-12-16T11:00:00'),
+      done('Inserir no CROSS', '2026-12-15T08:00:00'),
+      done('Previsão de alta amanhã', '2026-12-17T08:00:00'),
+    ];
+    expect(statusIcons(a, '2026-12-17')).toBe('💊🧪🧑‍🧒©️');
+    expect(statusIcons(a, '2026-12-16')).toBe('🔦©️');
+    expect(statusIcons(a, '2026-12-14')).toBe('');
+    a.tasks.push(done('Heparina em alta dose', '2026-12-17T15:00:00'), done('Ajustar regulação glicêmica', '2026-12-17T15:00:00'));
+    expect(statusIcons(a, '2026-12-17')).toBe('💊🧪🧑‍🧒©️');
+    a.tasks.push(done('Dar alta hospitalar', '2026-12-17T15:00:00'));
+    expect(statusIcons(a, '2026-12-17')).toBe('💊🧪🧑‍🧒❌©️');
   });
 
   it('marcação manual: diária vale só no dia; CROSS permanece até desmarcar', () => {
