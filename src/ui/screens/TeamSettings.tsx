@@ -24,6 +24,7 @@ export function TeamSettings({ engine }: { engine?: SyncEngine }) {
   const isOwner = !m.owner || m.owner === m.userId;
   const [list, setList] = useState<TeamMember[] | null>(null);
   const [version, setVersion] = useState<number | null>(null);
+  const [needUpdate, setNeedUpdate] = useState<string | null>(null);
   const [target, setTarget] = useState<TeamMember | null>(null);
   const [loadErr, setLoadErr] = useState('');
   const [form, setForm] = useState<null | 'add' | 'pw' | 'reset'>(null);
@@ -41,6 +42,7 @@ export function TeamSettings({ engine }: { engine?: SyncEngine }) {
     try {
       const v = await teamVersion(engine);
       setVersion(v); setLoadErr('');
+      if (v >= TEAM_SQL_VERSION) setNeedUpdate(null);
       if (v === 0) return;
       if (v >= 2) await confirmTeam(engine).catch(() => 0); // libera quem ainda esperava o link do e-mail
       setList(await listTeam(engine));
@@ -106,7 +108,7 @@ export function TeamSettings({ engine }: { engine?: SyncEngine }) {
   const sqlCard = (update: boolean) => (
     <div className="card small" style={{ marginBottom: 8 }}>
       <p style={{ marginTop: 0 }}>
-        {update ? <><b>Atualizar a equipe (uma vez só)</b> para fazer tudo pelo app: liberar o acesso sem o link do e-mail, redefinir senha esquecida, apagar contas e definir permissões de cada usuário.</>
+        {update ? <><b>Atualizar a equipe (uma vez só)</b> para fazer tudo pelo app: liberar o acesso sem o link do e-mail, redefinir senha esquecida, apagar contas e definir permissões de cada usuário (ex.: bloquear o acesso às configurações).</>
           : <><b>Ativar usuários (uma vez só).</b> Depois disso, criar, remover, confirmar e trocar senhas é tudo pelo app.</>}
       </p>
       <p>O Ronda usa só a chave pública do projeto e, por segurança, não pode mudar a estrutura do banco sozinho: esse passo precisa da sua conta de administrador do Supabase.</p>
@@ -151,7 +153,7 @@ export function TeamSettings({ engine }: { engine?: SyncEngine }) {
             <div key={x.member} className="row">
               <Icon name="user" />
               <div className="grow"><b>{x.name || x.email}</b><div className="small muted">{x.name ? `${x.email} · ` : ''}{x.created_at ? `desde ${fmtDateTime(x.created_at)}` : ''}{(version ?? 0) >= 3 ? ` · ${permsSummary(x.perms)}` : ''}</div></div>
-              {(version ?? 0) >= 3 && <button className="btn sm" onClick={() => { setPermDraft(x.perms ?? {}); setPermOf(x); }}>Permissões</button>}
+              <button className="btn sm" onClick={() => { if ((version ?? 0) >= 3) { setPermDraft(x.perms ?? {}); setPermOf(x); } else setNeedUpdate(x.name || x.email); }}>Permissões</button>
               {(version ?? 0) >= 2 && <button className="btn sm" onClick={() => { reset(); setTarget(x); setForm('reset'); }}>Nova senha</button>}
               <button className="btn sm danger" onClick={() => void remove(x)}>Remover</button>
             </div>
@@ -167,6 +169,13 @@ export function TeamSettings({ engine }: { engine?: SyncEngine }) {
       )}
       <p className="tiny faint" style={{ margin: '4px 4px 0' }}>Cada usuário entra no computador compartilhado (ou no celular, pela opção "Computador compartilhado") só com o próprio e-mail e senha e vê os mesmos pacientes. A senha não é guardada pelo Ronda: ela só protege a chave de criptografia da pessoa.</p>
 
+      {needUpdate && (
+        <Sheet title={`Permissões: ${needUpdate}`} onClose={() => setNeedUpdate(null)}>
+          <p className="small" style={{ marginTop: 0 }}>Aqui você vai poder limitar o que esta pessoa faz no app, por exemplo <b>bloquear o acesso às configurações</b>, editar setores e leitos, dar alta ou excluir registros.</p>
+          <p className="small muted">Antes, a equipe precisa da atualização abaixo (uma vez só). Depois de rodar, toque em <b>Já rodei</b> e abra Permissões de novo.</p>
+          {sqlCard(true)}
+        </Sheet>
+      )}
       {permOf && (
         <Sheet title={`Permissões: ${permOf.name || permOf.email}`} onClose={() => setPermOf(null)} right={<button className="navbtn bold" disabled={busy} onClick={() => void savePerms()}>Salvar</button>}>
           <p className="small muted" style={{ marginTop: 0 }}>Desligue o que esta pessoa <b>não</b> pode fazer no app. Ver pacientes, evoluir, importar exames/prescrições e cadastrar pendências continuam liberados. Criar e remover usuários é sempre só do dono.</p>
