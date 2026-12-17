@@ -42,6 +42,7 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
   });
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' }).then((reg) => {
+      reg.update().catch(() => undefined);
       // iOS reabre o app sem recarregar: procura versão nova sempre que ele volta ao primeiro plano
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState !== 'visible') return;
