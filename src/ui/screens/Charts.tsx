@@ -45,7 +45,13 @@ export function ChartsScreen({ admissionId, codes }: { admissionId: string; code
           </div>
           {units.size > 1 && overlay && <div className="warn-note">Unidades diferentes: exibindo gráficos separados.</div>}
           <LabChart results={labs} codes={sel} events={events} overlay={overlay && units.size === 1} from={from} />
-          <p className="tiny faint">Pontos ligados apenas entre coletas reais; não há valores interpolados. Faixa verde = referência. Linhas tracejadas = eventos (cirurgia, ATB, transfusão).</p>
+          {events.filter((e) => !from || e.date >= from).length > 0 && (
+            <div className="small muted" style={{ margin: '4px 0 6px' }}>
+              <b style={{ color: 'var(--purple)' }}>┆ Eventos:</b>{' '}
+              {events.filter((e) => !from || e.date >= from).sort((x, y) => (x.date < y.date ? -1 : 1)).map((e) => `${e.date.slice(8, 10)}/${e.date.slice(5, 7)} ${e.label}`).join(' · ')}
+            </div>
+          )}
+          <p className="tiny faint">Pontos ligados apenas entre coletas reais; não há valores interpolados. Faixa verde = referência. Linhas tracejadas roxas = eventos listados acima (cirurgia, ATB, transfusão).</p>
         </>
       )}
     </div>

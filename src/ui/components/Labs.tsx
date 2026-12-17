@@ -88,6 +88,7 @@ const COLORS = ['#0a64ff', '#e5383b', '#22a447', '#ff9500', '#6e56cf', '#00a3bf'
  * Curva laboratorial em SVG: eixo X = data/hora da coleta, eixo Y = valor.
  * Sem interpolação para datas sem coleta (pontos ligados apenas entre coletas reais).
  */
+
 export function LabChart({ results, codes, events = [], overlay = false, from }: { results: LabResult[]; codes: string[]; events?: { date: ISODate; label: string }[]; overlay?: boolean; from?: ISODate }) {
   const [sel, setSel] = useState<{ code: string; i: number } | null>(null);
   const series = codes.map((code) => ({
@@ -166,8 +167,9 @@ export function LabChart({ results, codes, events = [], overlay = false, from }:
                 const ex = x(new Date(`${e.date}T12:00:00`).getTime());
                 return (
                   <g key={i}>
+                    <title>{`${fmtBRShort(e.date)} · ${e.label}`}</title>
                     <line x1={ex} x2={ex} y1={T} y2={H - B} stroke="var(--purple)" strokeDasharray="3 3" />
-                    <text x={ex + 3} y={H - B - 4} style={{ fill: 'var(--purple)', fontSize: 9, fontWeight: 600 }}>{e.label.slice(0, 22)}</text>
+                    <line x1={ex} x2={ex} y1={T} y2={H - B} stroke="transparent" strokeWidth={10} />
                   </g>
                 );
               })}
