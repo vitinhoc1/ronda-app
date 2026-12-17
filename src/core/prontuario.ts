@@ -29,7 +29,7 @@ const HEADERS: [RegExp, SectionKey][] = [
   [/^EF\b|^E\.F\.|^EXAME F[IÍ]SICO|^O\b|^OBJETIVO/, 'exameFisico'],
   [/^LABS?\b|^LABORAT[OÓ]RIO|^EXAMES LABORATORIAIS|^EXAMES DE LABORAT/, 'labs'],
   [/^EXAMES COMPLEMENTARES|^EXAMES DE IMAGEM|^IMAGEM|^COMPLEMENTARES/, 'complementares'],
-  [/^(CD|CONDUTAS?)( (ORIENTADA|DISCUTIDA|DEFINIDA|PROPOSTA|DISCUTIDO|ORIENTADO)S?\b[^:]{0,60}(?=:))?|^PLANO\b|^P\b/, 'condutas'],
+  [/^(CD|CONDUTAS?)( (ORIENTADA|DISCUTIDA|DEFINIDA|PROPOSTA|DISCUTIDO|ORIENTADO)S?\b[^:]{0,60}(?=:|$))?|^PLANO\b|^P\b/, 'condutas'],
   [/^PEND[EÊ]NCIAS?\b/, 'pendencias'],
 ];
 
@@ -129,11 +129,41 @@ function splitInline(line: string): string[] {
 /** Separa um bloco nas seções reconhecidas pelos cabeçalhos "HD:", "AP:" etc. */
 export function splitSections(text: string): Partial<Record<SectionKey, string>> {
   const out: Partial<Record<SectionKey, string>> = {};
+  const add = (k: SectionKey, v: string) => { if (v) out[k] = out[k] ? `${out[k]}\n${v}` : v; };
   let cur: SectionKey | undefined;
-  for (const rawLine of text.split('\n').flatMap((l) => splitInline(l.replace(LEAD_MARK, '').replace(TRAIL_MARK, '')))) {
-    const line = rawLine.replace(LEAD_MARK, '').trim();
-    if (!line) continue;
+  const lines = text.split('\n')
+    .flatMap((l) => splitInline(l.replace(LEAD_MARK, '').replace(TRAIL_MARK, '')))
+    .map((l) => l.replace(LEAD_MARK, '').trim())
+    .filter(Boolean);
+  const roles = traumaRoles(lines);
+  for (let li = 0; li < lines.length; li++) {
+    const line = lines[li];
     const f = foldSameLength(line);
+    // Admissão de trauma (ATLS): avaliação primária ABCDE, secundária e AMPLE
+    const role = roles[li];
+    if (role === 'abcde' || role === 'secundario') { add('exameFisico', line); cur = 'exameFisico'; continue; }
+    if (role) {
+      const body = line.replace(/^[A-Z]\s*[-–:]\s*/, '').trim();
+      if (role === 'A') { add('alergias', body); cur = 'alergias'; }
+      else if (role === 'M') { add('meds', body); cur = 'meds'; }
+      else if (role === 'P') {
+        // "NEGA PATOLOGIAS DE BASE, NEGA CIRURGIAS PRÉVIAS." → antecedentes / cirúrgicos
+        const parts = body.split(/[,;.]\s*/).map((x) => x.trim()).filter(Boolean);
+        const cir = parts.filter((x) => /CIRURGI|OPERAD|OPERA[CÇ]/i.test(x));
+        if (cir.length && cir.length < parts.length) {
+          add('ap', parts.filter((x) => !cir.includes(x)).join(', '));
+          add('cirurgicos', cir.join(', '));
+        } else add(cir.length ? 'cirurgicos' : 'ap', body);
+        cur = 'ap';
+      } else {
+        const label = role === 'L' ? 'L (última refeição)' : role === 'E' ? 'E (eventos/ambiente)' : 'A (ambiente/eventos)';
+        add('hpma', `AMPLE ${label}: ${body}`);
+        cur = 'hpma';
+      }
+      continue;
+    }
+    // Linha de sinais vitais solta: "PA: 160/90 FC: 92 SAT: 97 DX: 101"
+    if (cur !== 'exameFisico' && cur !== 'sinaisVitais' && isVitalsLine(f)) { add('sinaisVitais', line); cur = 'sinaisVitais'; continue; }
     // "# DIH 11/12" (sem dois-pontos)
     if (/^D\.?I\.?H\.?\s+\d{1,2}\/\d{1,2}/.test(f)) { out.dih = line.replace(/^D\.?I\.?H\.?\s+/i, ''); cur = 'dih'; continue; }
     // "# IC CARDIOLOGIA PELO DR …: (RESPOSTA IC: …)" — interconsultas
@@ -185,6 +215,55 @@ export function splitSections(text: string): Partial<Record<SectionKey, string>>
   return out;
 }
 
+/** Linha que é só sinais vitais (≥ 2 parâmetros com número). */
+function isVitalsLine(f: string): boolean {
+  if (!/^(PA|PAS|FC|FR|SAT|SPO2|TAX|TEMP|HGT|DXT?)\b/.test(f)) return false;
+  const n = f.match(/\b(PA|PAS|PAD|PAM|FC|FR|SATO2|SAT|SPO2|TAX|TEMP|HGT|DXT?|GLIC)\s*:?\s*\d/g)?.length ?? 0;
+  return n >= 2;
+}
+
+type TraumaRole = 'abcde' | 'secundario' | 'A' | 'M' | 'P' | 'L' | 'E' | 'A2';
+
+/**
+ * Reconhece, por sequência, a avaliação primária ("A: … B: … C: … D: … E: …")
+ * e o AMPLE ("A - …", "M - …", "P - …", "L - …", "A/E - …"). Exige a sequência
+ * para não confundir com "A:" isolado (ex.: avaliação do SOAP).
+ */
+function traumaRoles(lines: string[]): (TraumaRole | undefined)[] {
+  const roles: (TraumaRole | undefined)[] = lines.map(() => undefined);
+  const letter = (l: string, sep: RegExp) => { const m = foldSameLength(l).match(/^([A-Z])\s*([-–:])\s*\S/); return m && sep.test(m[2]) ? m[1] : undefined; };
+  for (let i = 0; i < lines.length; i++) {
+    // ABCDE
+    if (letter(lines[i], /:/) === 'A') {
+      let j = i; const seq: string[] = [];
+      while (j < lines.length && seq.length < 5 && letter(lines[j], /:/) === 'ABCDE'[seq.length]) { seq.push(letter(lines[j], /:/)!); j++; }
+      if (seq.length >= 4) {
+        for (let k = i; k < j; k++) roles[k] = 'abcde';
+        if (j < lines.length && /^(EXAME |AVALIACAO )?SECUNDARI[OA]\b/.test(foldSameLength(lines[j]))) roles[j] = 'secundario';
+        i = j - 1;
+        continue;
+      }
+    }
+    // AMPLE
+    if (letter(lines[i], /[-–]/) === 'A') {
+      const want = ['A', 'M', 'P', 'L'];
+      let j = i;
+      while (j < lines.length && j - i < 4 && letter(lines[j], /[-–]/) === want[j - i]) j++;
+      if (j - i >= 3) {
+        const tags: TraumaRole[] = ['A', 'M', 'P', 'L'];
+        for (let k = i; k < j; k++) roles[k] = tags[k - i];
+        const last = j - i === 4 && j < lines.length ? letter(lines[j], /[-–]/) : undefined;
+        if (last === 'A' || last === 'E') { roles[j] = last === 'A' ? 'A2' : 'E'; j++; }
+        i = j - 1;
+      }
+    }
+  }
+  for (let i = 0; i < lines.length; i++) {
+    if (!roles[i] && /^(EXAME |AVALIACAO )?(PRIMARI[OA]|SECUNDARI[OA])\s*:/.test(foldSameLength(lines[i])) && roles.includes('abcde')) roles[i] = 'secundario';
+  }
+  return roles;
+}
+
 export function parseVitals(text: string | undefined): VitalSigns | undefined {
   if (!text) return undefined;
   const f = foldSameLength(text);
@@ -200,7 +279,7 @@ export function parseVitals(text: string | undefined): VitalSigns | undefined {
   v.fr = g(new RegExp(`\\b(?:FR|F\\.R\\.|FREQUENCIA RESPIRATORIA)\\s*:?\\s*${num}`));
   v.temp = g(new RegExp(`\\b(?:TAX|TEMP|T\\.?AX|TEMPERATURA|T)\\s*:?\\s*${num}`));
   v.sat = g(new RegExp(`\\b(?:SATO2|SAT|SPO2|SO2)\\s*:?\\s*${num}`));
-  v.glic = g(new RegExp(`\\b(?:HGT|GLIC|DXT|GLICEMIA|GC)\\s*:?\\s*${num}`));
+  v.glic = g(new RegExp(`\\b(?:HGT|GLIC|DXT?|GLICEMIA|GC)\\s*:?\\s*${num}`));
   if (!v.pam && v.pas && v.pad) {
     const pam = Math.round((+v.pas + 2 * +v.pad) / 3);
     if (Number.isFinite(pam)) v.pam = String(pam);
