@@ -290,8 +290,6 @@ export function SurgeryTab({ a }: { a: Admission }) {
       {drainNames.map((n) => (
         <div key={n}><div className="section-title">Débito – {n}</div><LabChart results={asLabs(n, series(n))} codes={[n]} /></div>
       ))}
-      {a.postOp.some((d) => d.diureseMl !== undefined) && (<><div className="section-title">Diurese</div><LabChart results={asLabs('DIURESE', a.postOp.filter((d) => d.diureseMl !== undefined).map((d) => ({ date: d.date, v: d.diureseMl! })))} codes={['DIURESE']} /></>)}
-      {a.postOp.some((d) => d.balancoHidrico !== undefined) && (<><div className="section-title">Balanço hídrico</div><LabChart results={asLabs('BH', a.postOp.filter((d) => d.balancoHidrico !== undefined).map((d) => ({ date: d.date, v: d.balancoHidrico! })))} codes={['BH']} /></>)}
       <div className="section-title">Registros diários</div>
       {days.length ? days.map((d) => (
         <button key={d.id} className="card" style={{ width: '100%', textAlign: 'left', border: 0 }} onClick={() => setEditing(d)}>
@@ -334,11 +332,7 @@ function PostOpEditor({ a, day, onClose }: { a: Admission; day: PostOpDay; onClo
       {opt('dor', 'Dor', ['Controlada', 'Leve', 'Moderada', 'Intensa'])}
       {opt('deambulacao', 'Mobilização / deambulação', ['Sim', 'Com auxílio', 'Restrito ao leito'])}
       {opt('profilaxiaTEV', 'Profilaxia TEV', ['Química', 'Mecânica', 'Ambas', 'Contraindicada'])}
-      <div className="grid2">
-        <Field label="Diurese">{opt('diurese', '', ['Presente', 'Oligúria', 'Ausente'])}</Field>
-        <Field label="Diurese (mL/24h)"><input className="input" inputMode="numeric" value={d.diureseMl ?? ''} onChange={(e) => setD({ ...d, diureseMl: e.target.value ? +e.target.value : undefined })} /></Field>
-      </div>
-      <Field label="Balanço hídrico (mL)"><input className="input" inputMode="numeric" value={d.balancoHidrico ?? ''} onChange={(e) => setD({ ...d, balancoHidrico: e.target.value === '' ? undefined : +e.target.value })} /></Field>
+      <div className="tiny faint" style={{ margin: '4px 0 10px' }}>Diurese e balanço hídrico: registre na aba <b>Débitos</b>.</div>
       <Field label="Ferida operatória"><input className="input" value={d.ferida ?? ''} onChange={(e) => setD({ ...d, ferida: e.target.value })} /></Field>
       <div className="tiny faint" style={{ margin: '4px 0 10px' }}>Débitos de SNG, SVD e drenos: registre na aba <b>Débitos</b> do paciente.</div>
       {(day.sng || day.sne || day.svd || day.drenos.length > 0) && (

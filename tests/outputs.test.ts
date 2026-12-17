@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Admission } from '../src/core/types';
 import { deviceLines } from '../src/core/evolution';
-import { hasOutputs, outputCategory, outputDelta, outputDevices, outputLines, outputsText } from '../src/core/outputs';
+import { fluidLines, hasOutputs, outputCategory, outputDelta, outputDevices, outputLines, outputsText } from '../src/core/outputs';
 
 const base = (): Admission => ({
   id: 'a1', patientId: 'p1', status: 'active', admitDate: '2026-12-14', clinical: {}, procedures: [], antibiotics: [], conducts: [],
@@ -53,5 +53,13 @@ describe('débitos (SNG, SVD, drenos)', () => {
     const a = { ...base(), outputs: undefined } as Admission;
     expect(outputLines(a, '2026-12-17')).toEqual([]);
     expect(deviceLines(a, '2026-12-17')).toHaveLength(4);
+  });
+  it('diurese e balanço hídrico do dia entram na cópia dos débitos', () => {
+    const a = base();
+    a.postOp = [{ id: 'p1', date: '2026-12-17', drenos: [], diurese: 'Presente', diureseMl: 1400, balancoHidrico: -350 }, { id: 'p0', date: '2026-12-16', drenos: [], diurese: 'Ausente', balancoHidrico: 500 }];
+    expect(fluidLines(a, '2026-12-17')).toEqual(['- DIURESE: PRESENTE 1400 ML', '- BALANÇO HÍDRICO: -350 ML']);
+    expect(fluidLines(a, '2026-12-16')).toEqual(['- DIURESE: ANÚRIA', '- BALANÇO HÍDRICO: +500 ML']);
+    expect(fluidLines(a, '2026-12-15')).toEqual([]);
+    expect(outputsText(a, '2026-12-17')).toContain('- BALANÇO HÍDRICO: -350 ML');
   });
 });

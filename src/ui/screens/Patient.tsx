@@ -1,6 +1,6 @@
 import { PrescriptionTab } from './Prescription';
 import { OutputsTab } from './Outputs';
-import { hasOutputs, outputDevices, outputOn } from '../../core/outputs';
+import { outputDevices, outputOn } from '../../core/outputs';
 import { useState } from 'react';
 import type { Admission, AdmissionStatus } from '../../core/types';
 import { OUTCOME_LABEL } from '../../core/types';
@@ -85,7 +85,7 @@ export function PatientScreen({ id, initialTab }: { id: string; initialTab?: Pat
           { value: 'geral', label: 'Visão geral' },
           { value: 'prontuario', label: 'Prontuário' },
           { value: 'evolucao', label: 'Evolução' },
-          ...(hasOutputs(a) || tab === 'debitos' ? [{ value: 'debitos' as PatientTab, label: 'Débitos' }] : []),
+          { value: 'debitos', label: 'Débitos' },
           { value: 'labs', label: 'Exames', badge: store.inbox.filter((i) => i.admissionId === id).reduce((n, i) => n + i.results.length, 0) },
           { value: 'imagem', label: 'Imagem' },
           { value: 'prescricao', label: 'Prescrição' },
@@ -205,7 +205,7 @@ function Overview({ a, onTab }: { a: Admission; onTab: (t: PatientTab) => void }
       </div>
       <div className="spacer" />
       {dev.length > 0 && (
-        <button className="card" style={{ width: '100%', textAlign: 'left', border: 0 }} onClick={() => hasOutputs(a) && onTab('debitos')}>
+        <button className="card" style={{ width: '100%', textAlign: 'left', border: 0 }} onClick={() => onTab('debitos')}>
           <div className="flex between"><h3 style={{ margin: 0 }}>Dispositivos e débitos</h3>{missing > 0 && <span className="tag orange">{missing} débito(s) de hoje sem registro</span>}</div>
           <div className="small pre" style={{ marginTop: 4 }}>{dev.join('\n').replace(/^- /gm, '')}</div>
         </button>

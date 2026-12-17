@@ -73,8 +73,28 @@ export function outputLines(a: Admission, date: ISODate): string[] {
     .map(({ d, r }) => `- ${upper(deviceLabel(d))}: ${formatOutput(r!)}`);
 }
 
+export const DIURESE_OPTS = ['Presente', 'Oligúria', 'Anúria'];
+
+/** Diurese e balanço hídrico do dia (guardados no registro diário do paciente). */
+export function fluidOn(a: Admission, date: ISODate): { diurese?: string; diureseMl?: number; balancoHidrico?: number } {
+  const d = a.postOp.find((x) => x.date === date);
+  return { diurese: d?.diurese === 'Ausente' ? 'Anúria' : d?.diurese, diureseMl: d?.diureseMl, balancoHidrico: d?.balancoHidrico };
+}
+
+export function fmtBH(v: number): string {
+  return `${v > 0 ? '+' : ''}${v} ML`;
+}
+
+export function fluidLines(a: Admission, date: ISODate): string[] {
+  const f = fluidOn(a, date);
+  const l: string[] = [];
+  if (f.diurese || f.diureseMl !== undefined) l.push(`- DIURESE: ${[f.diurese ? upper(f.diurese) : '', f.diureseMl !== undefined ? `${f.diureseMl} ML` : ''].filter(Boolean).join(' ')}`);
+  if (f.balancoHidrico !== undefined) l.push(`- BALANÇO HÍDRICO: ${fmtBH(f.balancoHidrico)}`);
+  return l;
+}
+
 export function outputsText(a: Admission, date: ISODate): string {
-  const l = outputLines(a, date);
+  const l = [...outputLines(a, date), ...fluidLines(a, date)];
   return l.length ? `DÉBITOS (${fmtBR(date)}):\n${l.join('\n')}` : '';
 }
 
