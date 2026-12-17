@@ -23,6 +23,20 @@ const FIELD_MAP: { sec: SectionKey; key: keyof ClinicalInfo; label: string }[] =
   { sec: 'familiares', key: 'familyHistory', label: 'Antecedentes familiares' },
 ];
 
+type ImgRow = ImagingEntry & { include: boolean; dateIn: string; evoDate?: string };
+interface LabGroup { block: number; byDate: [string, number][]; undated: string[]; dateIn: string; evoDate?: string }
+
+/** Data pedida ao usuário, com atalho para a data da evolução de onde o exame veio. */
+function AskDate({ value, onChange, evoDate, label }: { value: string; onChange: (v: string) => void; evoDate?: string; label: string }) {
+  return (
+    <div className="flex" style={{ gap: 6, alignItems: 'center', flexWrap: 'wrap', marginTop: 4 }}>
+      <input type="date" className="input" style={{ width: 150, padding: '4px 8px', borderColor: value ? undefined : 'var(--orange, #f59e0b)' }} value={value} onChange={(ev) => onChange(ev.target.value)} aria-label={label} />
+      {!value && <span className="tag orange">sem data: informe</span>}
+      {!value && evoDate && <button type="button" className="btn sm" onClick={() => onChange(evoDate)}>Usar data da evolução ({fmtBR(evoDate)})</button>}
+    </div>
+  );
+}
+
 export function ImportRecord({ admissionId }: { admissionId?: string }) {
   const store = useStore();
   const { replace, toast, visitDate, ask } = useApp();
@@ -33,7 +47,10 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
   const [ident, setIdent] = useState({ name: '', age: '', sex: '' as Sex, bed: '', atendimento: '', prontuario: '', admitDate: '' });
   const [showRaw, setShowRaw] = useState(false);
   /** Exames de imagem separados um a um; sem data escrita, seguem a data da evolução de onde vieram. */
-  const [imgs, setImgs] = useState<(ImagingEntry & { include: boolean; fromRef: boolean; dateIn: string })[]>([]);
+  /** Exames de imagem separados um a um. Sem data escrita no exame: a data é pedida (nunca presumida). */
+  const [imgs, setImgs] = useState<ImgRow[]>([]);
+  /** Exames de sangue de cada evolução: contagem por data descrita e, sem data, a data pedida ao usuário. */
+  const [labGroups, setLabGroups] = useState<LabGroup[]>([]);
   const a = admissionId ? store.admissions.get(admissionId) : undefined;
 
   const interpret = (text: string, origin: 'texto' | 'pdf' | 'imagem') => {
@@ -54,11 +71,25 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
     ap.procedures = !!r.merged.procedimentos;
     ap.atb = !!r.merged.atb;
     ap.labs = r.blocks.some((b) => b.sections.labs);
+    // Exames de sangue: separados pelas datas descritas; os sem data ficam aguardando a data
+    const groups: LabGroup[] = [];
+    r.blocks.forEach((b, bi) => {
+      if (!b.sections.labs) return;
+      const p = parseLabText(b.sections.labs, { refDate: b.date ?? r.latest?.date, aliases: store.settings.labAliases });
+      const by = new Map<string, number>();
+      const undated: string[] = [];
+      for (const x of p.results) {
+        if (x.collectedDate) by.set(x.collectedDate, (by.get(x.collectedDate) ?? 0) + 1);
+        else undated.push(x.code);
+      }
+      groups.push({ block: bi, byDate: [...by.entries()].sort(), undated, dateIn: '', evoDate: b.date ?? (r.blocks.length === 1 ? r.latest?.date : undefined) });
+    });
+    setLabGroups(groups);
     // Cada exame da seção EXAMES COMPLEMENTARES vira um laudo, com a data do exame
     // (escrita junto ao nome) ou a da evolução; repetidos entre evoluções ficam só na primeira.
     const single0 = r.blocks.length === 1;
     const seenImg = new Set<string>();
-    const list: (ImagingEntry & { include: boolean; fromRef: boolean; dateIn: string })[] = [];
+    const list: ImgRow[] = [];
     for (const b of r.blocks) {
       if (!b.sections.complementares) continue;
       const bDate = b.date ?? (single0 ? r.latest?.date : undefined);
@@ -67,7 +98,7 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
         if (seenImg.has(key)) continue;
         seenImg.add(key);
         const dup = a && store.imagingOf(a.id).some((x) => x.fullText.trim() === e.text.trim());
-        list.push({ ...e, include: !dup, fromRef: !e.date && !b.date, dateIn: e.date ?? b.date ?? '' });
+        list.push({ ...e, include: !dup, dateIn: e.date ?? '', evoDate: bDate });
       }
     }
     setImgs(list);
@@ -87,6 +118,10 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
   const confirm = async () => {
     if (!rec) return;
     if (!refDate) { toast('Confirme a data de referência da evolução mais recente'); return; }
+    // Exame sem data não é salvo com data presumida: pede a data
+    const noDateImg = apply.imaging ? imgs.filter((e) => e.include && !e.dateIn) : [];
+    if (noDateImg.length) { toast(`Informe a data do exame de imagem: ${noDateImg.map((e) => e.label).join(', ')}`); return; }
+    if (apply.labs && labGroups.some((g) => g.undated.length && !g.dateIn)) { toast('Informe a data dos exames laboratoriais sem data'); return; }
     let id = a?.id;
     if (!id) {
       if (!ident.name.trim()) { toast('Informe o nome do paciente'); return; }
@@ -151,7 +186,8 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
     if (apply.labs) {
       for (const b of rec.blocks) {
         if (!b.sections.labs) continue;
-        const parsed = parseLabText(b.sections.labs, { defaultDate: dateOf(b), aliases: store.settings.labAliases });
+        const g = labGroups.find((x) => x.block === rec.blocks.indexOf(b));
+        const parsed = parseLabText(b.sections.labs, { defaultDate: g?.dateIn || undefined, refDate: b.date ?? refDate, aliases: store.settings.labAliases });
         const decisions = compareWithExisting(parsed.results, store.labsOf(admId)).filter((d) => d.kind === 'novo' && d.parsed.collectedDate && !d.parsed.conflict);
         if (decisions.length) labsN += store.addLabs(admId, decisions.map((d) => d.parsed) as never, rec.origin === 'texto' ? 'texto' : rec.origin, doc.id);
       }
@@ -160,7 +196,7 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
     if (apply.imaging) {
       for (const e of imgs) {
         if (!e.include || !e.text.trim()) continue;
-        const date = (e.fromRef ? refDate : e.dateIn) || undefined;
+        const date = e.dateIn;
         if (store.imagingOf(admId).some((x) => x.fullText.trim() === e.text.trim() && x.date === date)) continue;
         const s = summarizeImaging(imagingEntryReport(e));
         store.addImaging({ admissionId: admId, kind: e.kind === 'OUTRO' ? s.kind : e.kind, title: e.label, date, summary: s.summary, conclusion: s.conclusion, fullText: e.text, sourceDocId: doc.id, reviewed: false });
@@ -256,20 +292,30 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
         {(rec.latest?.sections.exameFisico || rec.vitals) && check('exam', `Exame físico / SSVV de ${fmtBR(refDate)} (não serão usados como atuais em outras datas)`, [rec.vitals ? formatVitals(rec.vitals) : '', rec.latest?.sections.exameFisico ?? ''].filter(Boolean).join('\n'))}
         {rec.merged.procedimentos && check('procedures', 'Procedimentos cirúrgicos', parseProcedures(rec.merged.procedimentos).map((p) => `${p.name}${p.date ? ` (${fmtBR(p.date)})` : ' (sem data)'}`).join('\n'))}
         {rec.merged.atb && check('atb', 'Antibioticoterapia', parseAntibiotics(rec.merged.atb, refDate).map((x) => `${x.drug}${x.start ? ` desde ${fmtBR(x.start)}` : ''}`).join('\n'))}
-        {rec.blocks.some((b) => b.sections.labs) && check('labs', 'Exames laboratoriais (organizados por data; sem duplicar)', rec.blocks.filter((b) => b.sections.labs).map((b) => `${b.date ? fmtBR(b.date) : single && refDate ? fmtBR(refDate) : 's/ data'}: ${b.sections.labs!.slice(0, 120)}`).join('\n') + (labNotes.length ? `\n⚠️ ${labNotes.join(' ')}` : ''))}
+        {labGroups.length > 0 && check('labs', 'Exames laboratoriais → aba Exames, separados pelas datas descritas (sem duplicar)', labNotes.filter((n) => !/sem data/i.test(n)).length ? `⚠️ ${labNotes.filter((n) => !/sem data/i.test(n)).join(' ')}` : undefined)}
+        {apply.labs && labGroups.map((g, i) => (
+          <div key={g.block} className="row" style={{ alignItems: 'flex-start', paddingLeft: 34 }}>
+            <div className="grow small">
+              {g.byDate.map(([d, n]) => <div key={d}><b>{fmtBR(d)}</b> · {n} resultado(s)</div>)}
+              {g.undated.length > 0 && (
+                <div style={{ marginTop: g.byDate.length ? 6 : 0 }}>
+                  <b>Sem data</b> · {g.undated.length} resultado(s): <span className="muted">{[...new Set(g.undated)].join(', ')}</span>
+                  <AskDate value={g.dateIn} evoDate={g.evoDate ?? (rec.blocks.length === 1 ? refDate || undefined : undefined)} label="Data dos exames laboratoriais sem data" onChange={(v) => setLabGroups(labGroups.map((x, j) => (j === i ? { ...x, dateIn: v } : x)))} />
+                </div>
+              )}
+            </div>
+          </div>
+        ))}
         {rec.merged.interconsultas && <div className="row"><div className="grow"><div className="small"><b>Interconsultas</b> <span className="muted">(ficam no texto da evolução importada)</span></div><div className="muted small pre">{rec.merged.interconsultas.slice(0, 400)}</div></div></div>}
-        {imgs.length > 0 && check('imaging', `Exames complementares (${imgs.length}) → aba Imagem, um a um com a data`)}
+        {imgs.length > 0 && check('imaging', `Exames complementares (${imgs.length}) → aba Imagem, um a um com a data do exame`)}
         {apply.imaging && imgs.map((e, i) => {
           const set = (patch: Partial<typeof e>) => setImgs(imgs.map((x, j) => (j === i ? { ...x, ...patch } : x)));
           return (
             <div key={i} className="row" style={{ alignItems: 'flex-start', paddingLeft: 34 }}>
               <input type="checkbox" checked={e.include} onChange={(ev) => set({ include: ev.target.checked })} style={{ width: 18, height: 18, marginTop: 2 }} aria-label={`Importar ${e.label}`} />
               <div className="grow" style={{ minWidth: 0 }}>
-                <div className="flex" style={{ gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                  <b className="small">{e.label}</b>
-                  <input type="date" className="input" style={{ width: 150, padding: '4px 8px' }} value={e.fromRef ? refDate : e.dateIn} onChange={(ev) => set({ dateIn: ev.target.value, fromRef: false })} aria-label={`Data de ${e.label}`} />
-                  {e.fromRef && <span className="tiny faint">data da evolução</span>}
-                </div>
+                <b className="small">{e.label}</b>
+                {e.include && <AskDate value={e.dateIn} evoDate={e.evoDate ?? (rec.blocks.length === 1 ? refDate || undefined : undefined)} label={`Data de ${e.label}`} onChange={(v) => set({ dateIn: v })} />}
                 <div className="small muted" style={{ maxHeight: 60, overflow: 'auto' }}>{e.text.slice(0, 220)}{e.text.length > 220 ? '…' : ''}</div>
               </div>
             </div>

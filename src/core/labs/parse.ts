@@ -214,7 +214,7 @@ const URINE_NOTE = 'Urina 1 (EAS) não foi importada como exame de sangue: confi
 
 export function parseLabText(
   input: string,
-  opts: { defaultDate?: ISODate; aliases?: { pattern: string; code: string }[] } = {},
+  opts: { defaultDate?: ISODate; /** Só para completar o ano de datas curtas ("11/12"), sem datar resultados. */ refDate?: ISODate; aliases?: { pattern: string; code: string }[] } = {},
 ): LabParseResult {
   const text0 = stripHtml(input).replace(/\r/g, '');
   const text = normalizeEvolutiveReport(text0) ?? normalizeMVTable(text0) ?? text0;
@@ -227,7 +227,7 @@ export function parseLabText(
   const warnings: string[] = [];
 
   // ano para datas curtas ("- 11/12: HB …"): o da data de referência; se ficar no futuro, ano anterior
-  const refISO = opts.defaultDate ?? new Date().toISOString().slice(0, 10);
+  const refISO = opts.defaultDate ?? opts.refDate ?? new Date().toISOString().slice(0, 10);
   const fullShort = (d: string, m: string) => {
     let y = +refISO.slice(0, 4);
     const iso = `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
