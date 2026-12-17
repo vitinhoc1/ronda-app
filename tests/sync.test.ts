@@ -184,6 +184,13 @@ describe('computador compartilhado: senha de criptografia salva, cifrada pela se
     // a chave salva não abre com outra senha (o login falha antes, e mesmo com outra conta válida não serviria)
     await expect(unwrapKeyWithPassword(saved!, 'outra-senha')).rejects.toBeTruthy();
     await expect(cloudLogin({ ...base, email: 'outro@e.com', savedKey: saved })).rejects.toThrow();
-    await expect(cloudLogin(base)).rejects.toThrow(/primeira vez/);
+    // computador novo, sem nada salvo: entra só com e-mail e senha da conta (chave guardada na nuvem, cifrada)
+    const cloud = mock.rows.find((r: { id: string }) => r.id === '__acctkey');
+    expect(cloud).toBeDefined();
+    expect(JSON.stringify(cloud)).not.toContain('frase secreta longa');
+    const v3 = await cloudLogin(base);
+    expect(v3.meta.shared).toBeTruthy();
+    v3.close(); await Vault.wipe('prod');
+    await expect(cloudLogin({ ...base, password: 'senha-errada' })).rejects.toThrow();
   });
 });

@@ -43,7 +43,9 @@ export function CloudLogin({ env, setEnv, onUnlocked, onBack, note, pending }: {
   const url = parsed?.url ?? normalizeUrl(code);
   // a chave salva vale para o mesmo projeto, e-mail e ambiente
   const keyFits = !!savedKey && savedKey.url === url && savedKey.env === env && (!email.trim() || savedKey.email === email.trim().toLowerCase());
-  const needPhrase = !keyFits;
+  // a senha de criptografia só é pedida se a guardada (aqui ou na nuvem) não abrir
+  const [askPhrase, setAskPhrase] = useState(false);
+  const needPhrase = askPhrase;
 
   useEffect(() => { setSavedKey(readSavedKey(env)); }, [env]);
   useEffect(() => {
@@ -59,6 +61,7 @@ export function CloudLogin({ env, setEnv, onUnlocked, onBack, note, pending }: {
   };
 
   const forget = () => {
+    setAskPhrase(false);
     localStorage.removeItem(keyItem('prod')); localStorage.removeItem(keyItem('demo'));
     localStorage.removeItem(CODE); localStorage.removeItem('ronda.cloudEmail');
     setSavedKey(undefined); setCode(DEFAULT_PROJECT_CODE); setEditCode(false); setEmail(''); setRemember(false);
@@ -76,7 +79,7 @@ export function CloudLogin({ env, setEnv, onUnlocked, onBack, note, pending }: {
       const v = await cloudLogin({
         url, anon: key, email, password: pw, env,
         passphrase: needPhrase ? phrase : undefined,
-        savedKey: needPhrase ? undefined : savedKey,
+        savedKey: keyFits ? savedKey : undefined,
         onSavedKey: (k) => { fresh = k; },
       });
       localStorage.setItem(CODE, projectCode(url, key));
@@ -88,6 +91,7 @@ export function CloudLogin({ env, setEnv, onUnlocked, onBack, note, pending }: {
       onUnlocked(v);
     } catch (e) {
       if (e instanceof SyncError && e.kind === 'saved') { localStorage.removeItem(keyItem(env)); setSavedKey(undefined); }
+      if (e instanceof SyncError && (e.kind === 'saved' || (e.kind === 'key' && !needPhrase))) setAskPhrase(true);
       setErr(e instanceof SyncError ? e.message : `Não foi possível entrar: ${(e as Error)?.message ?? e}`);
     } finally { setBusy(false); }
   };
@@ -117,11 +121,9 @@ export function CloudLogin({ env, setEnv, onUnlocked, onBack, note, pending }: {
         {needPhrase ? (
           <>
             <input className="input" aria-label="Senha de criptografia" placeholder="Senha de criptografia" type="password" autoComplete="off" value={phrase} onChange={(e) => { setPhrase(e.target.value); setErr(''); }} />
-            <p className="tiny" style={{ margin: 0, opacity: 0.8, textAlign: 'left' }}>Só na primeira vez neste computador: depois ela fica salva aqui, cifrada pela senha da conta.</p>
+            <p className="tiny" style={{ margin: 0, opacity: 0.8, textAlign: 'left' }}>Só desta vez: depois ela fica guardada (neste computador e na nuvem), cifrada pela senha da conta.</p>
           </>
-        ) : (
-          <div className="tiny" style={{ opacity: 0.85, textAlign: 'left' }}>🔒 Senha de criptografia salva neste computador (abre só com a senha da conta).</div>
-        )}
+        ) : null}
         <label className="tiny" style={{ display: 'flex', gap: 8, alignItems: 'center', opacity: 0.85 }}>
           <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /> Lembrar o e-mail neste computador
         </label>
@@ -129,7 +131,7 @@ export function CloudLogin({ env, setEnv, onUnlocked, onBack, note, pending }: {
         <button type="submit" className="btn primary block" disabled={busy}><Icon name="cloud" size={18} /> Entrar pela nuvem</button>
       </form>
       {privateTab && <p className="tiny" style={{ maxWidth: 340, color: '#ffd59a', opacity: 1 }}>Esta parece ser uma aba anônima/privada. Funciona, mas se a internet cair, o que não foi enviado se perde ao fechar a aba.</p>}
-      {savedKey && <button className="navbtn" style={{ color: '#9cc4ff', fontSize: 13 }} onClick={forget}>Esquecer a senha de criptografia deste computador</button>}
+      {savedKey && <button className="navbtn" style={{ color: '#9cc4ff', fontSize: 13 }} onClick={forget}>Esquecer a chave salva neste computador</button>}
       {!editCode && <button className="navbtn" style={{ color: '#9cc4ff', fontSize: 12, opacity: 0.8 }} onClick={() => setEditCode(true)}>Outro projeto</button>}
       {onBack && <button className="navbtn" style={{ color: '#9cc4ff' }} onClick={onBack}>Usar PIN neste aparelho</button>}
     </div>

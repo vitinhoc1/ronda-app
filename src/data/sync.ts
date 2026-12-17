@@ -12,6 +12,10 @@ import { uid } from '../core/util';
 
 export const SYNC_ITERATIONS = 600_000;
 const META_ID = '__meta';
+/** Chave de criptografia cifrada pela senha da conta (permite entrar só com e-mail e senha). */
+const ACCT_KEY_ID = '__acctkey';
+/** Linhas de controle (não são registros do app). */
+const isSystemRow = (id: string) => id.startsWith('__');
 
 /** Comandos SQL para preparar o projeto Supabase (colados uma vez no "SQL Editor"). */
 export const SETUP_SQL = `-- Ronda: tabela de sincronização (conteúdo sempre cifrado no aparelho)
@@ -221,6 +225,7 @@ export async function linkDevice(vault: Vault, store: Store, o: LinkOptions): Pr
     await client.upsert(session.accessToken, session.userId, space, [{ id: META_ID, data: JSON.stringify(meta) }]);
     firstDevice = true;
   }
+  await client.upsert(session.accessToken, session.userId, space, [{ id: ACCT_KEY_ID, data: JSON.stringify(await wrapKeyWithPassword(keyRaw, o.password, url, email, space as Env, o.iterations)) }]).catch(() => undefined);
   await vault.setSync(
     { url, anon: o.anon.trim(), email, userId: session.userId, space, deviceId: uid('dev_') },
     { refreshToken: session.refreshToken, accessToken: session.accessToken, expiresAt: session.expiresAt, key: b64(keyRaw) },
@@ -367,7 +372,7 @@ export class SyncEngine {
       // pequena sobreposição: protege contra gravações simultâneas que terminam fora de ordem
       const from = Math.max(0, st.lastSeq - 50);
       const list = await this.withToken((t) => this.client.listSince(t, space, from));
-      const todo = list.filter((r) => r.id !== META_ID && st.seen[r.id] !== r.seq);
+      const todo = list.filter((r) => !isSystemRow(r.id) && st.seen[r.id] !== r.seq);
       for (let i = 0; i < todo.length; i += 40) {
         const chunk = todo.slice(i, i + 40);
         const rows = await this.withToken((t) => this.client.fetchRows(t, space, chunk.map((r) => r.id)));
@@ -384,7 +389,7 @@ export class SyncEngine {
     const st = this.state!;
     const changes: { id: string; kind: Kind; value: unknown | null }[] = [];
     for (const row of rows) {
-      if (row.id === META_ID) continue;
+      if (isSystemRow(row.id)) continue;
       let env: Envelope;
       try { env = await this.unseal(row.data); } catch { st.seen[row.id] = row.seq; continue; } // ilegível: ignora
       st.seen[row.id] = row.seq;
@@ -496,20 +501,37 @@ export async function cloudLogin(o: CloudLoginOptions): Promise<Vault> {
   const client = new SupabaseClient(url, anon, o.fetchFn);
   const email = o.email.trim().toLowerCase();
   const session = await client.signIn(email, o.password);
-  const rows = await client.fetchRows(session.accessToken, o.env, [META_ID]);
-  if (!rows.length) throw new SyncError(`Não há dados deste ambiente (${o.env === 'demo' ? 'demonstração' : 'produção'}) na nuvem. Conecte primeiro o celular em Ajustes → Sincronização.`, 'setup');
-  const meta = JSON.parse(rows[0].data) as SpaceMeta;
-  const usable = !o.passphrase && o.savedKey && o.savedKey.url === url && o.savedKey.email === email && o.savedKey.env === o.env ? o.savedKey : undefined;
-  if (!o.passphrase && !usable) throw new SyncError('Digite a senha de criptografia (primeira vez neste computador).', 'key');
-  let keyRaw: Uint8Array;
-  if (usable) {
-    const k = await unwrapKeyWithPassword(usable, o.password).catch(() => undefined);
-    if (!k) throw new SyncError('A senha de criptografia salva neste computador não abriu (a senha da conta mudou?). Digite a senha de criptografia novamente.', 'saved');
-    keyRaw = k;
-  } else keyRaw = await deriveSyncKeyRaw(o.passphrase!, unb64(meta.salt), meta.iterations);
-  const ok = await openJSON<string>(await importDataKey(keyRaw), meta.check).then((t) => t === 'ronda').catch(() => false);
-  if (!ok) throw new SyncError(usable ? 'A senha de criptografia salva neste computador não confere mais (foi trocada?). Digite a senha de criptografia novamente.' : 'Senha de criptografia incorreta.', usable ? 'saved' : 'key');
-  if (o.onSavedKey && !usable) o.onSavedKey(await wrapKeyWithPassword(keyRaw, o.password, url, email, o.env, o.iterations));
+  const rows = await client.fetchRows(session.accessToken, o.env, [META_ID, ACCT_KEY_ID]);
+  const metaRow = rows.find((r) => r.id === META_ID);
+  const acctRow = rows.find((r) => r.id === ACCT_KEY_ID);
+  if (!metaRow) throw new SyncError(`Não há dados deste ambiente (${o.env === 'demo' ? 'demonstração' : 'produção'}) na nuvem. Conecte primeiro o celular em Ajustes → Sincronização.`, 'setup');
+  const meta = JSON.parse(metaRow.data) as SpaceMeta;
+  const fits = (k?: SavedKey) => (k && k.url === url && k.email === email && k.env === o.env ? k : undefined);
+  const cloudKey = fits(acctRow ? (JSON.parse(acctRow.data) as SavedKey) : undefined);
+  const checkKey = async (k: Uint8Array) => openJSON<string>(await importDataKey(k), meta.check).then((t) => t === 'ronda').catch(() => false);
+  // 1) senha de criptografia digitada; 2) chave salva neste computador; 3) chave guardada na nuvem — as duas últimas abrem só com a senha da conta
+  let keyRaw: Uint8Array | undefined;
+  let fromSaved = false;
+  if (o.passphrase) {
+    keyRaw = await deriveSyncKeyRaw(o.passphrase, unb64(meta.salt), meta.iterations);
+    if (!(await checkKey(keyRaw))) throw new SyncError('Senha de criptografia incorreta.', 'key');
+  } else {
+    for (const k of [fits(o.savedKey), cloudKey]) {
+      if (!k) continue;
+      const raw = await unwrapKeyWithPassword(k, o.password).catch(() => undefined);
+      if (raw && (await checkKey(raw))) { keyRaw = raw; fromSaved = k === o.savedKey; break; }
+    }
+    if (!keyRaw) {
+      throw new SyncError(o.savedKey || cloudKey
+        ? 'A senha de criptografia guardada não abriu (a senha da conta ou a de criptografia mudou?). Digite a senha de criptografia uma vez.'
+        : 'Digite a senha de criptografia (só desta vez: depois ela fica guardada, cifrada pela senha da conta).', o.savedKey || cloudKey ? 'saved' : 'key');
+    }
+  }
+  const wrapped = fromSaved ? o.savedKey! : await wrapKeyWithPassword(keyRaw, o.password, url, email, o.env, o.iterations);
+  if (o.onSavedKey && !fromSaved) o.onSavedKey(wrapped);
+  // guarda (ou atualiza) na nuvem a chave cifrada pela senha da conta, para entrar em qualquer computador só com e-mail e senha
+  const cloudOk = cloudKey && (await unwrapKeyWithPassword(cloudKey, o.password).then(() => true).catch(() => false));
+  if (!cloudOk) await client.upsert(session.accessToken, session.userId, o.env, [{ id: ACCT_KEY_ID, data: JSON.stringify(fromSaved ? await wrapKeyWithPassword(keyRaw, o.password, url, email, o.env, o.iterations) : wrapped) }]).catch(() => undefined);
   const existing = await Vault.readMeta(o.env);
   let v: Vault;
   try {
