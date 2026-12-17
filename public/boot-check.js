@@ -5,10 +5,12 @@
     var jobs = [];
     if ('serviceWorker' in navigator) jobs.push(navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister(); })); }));
     if (window.caches) jobs.push(caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }));
-    Promise.all(jobs).catch(function () {}).then(function () { location.replace(location.pathname); });
+    // ?v= evita receber do cache do navegador a página antiga
+    Promise.all(jobs).catch(function () {}).then(function () { location.replace(location.pathname + '?v=' + Date.now()); });
   }
   window.__rondaHardReset = hardReset;
   if (/[?&]reset\b/.test(location.search)) { hardReset(); return; }
+  if (/[?&]v=\d+/.test(location.search) && history.replaceState) history.replaceState(null, '', location.pathname);
 
   var errors = [];
   window.addEventListener('error', function (e) { errors.push((e.message || 'erro') + (e.filename ? ' @ ' + e.filename.split('/').pop() + ':' + e.lineno : '')); });

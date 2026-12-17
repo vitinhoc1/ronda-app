@@ -40,6 +40,14 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
     pendingReload = true;
     tryReload();
   });
+  /** Pergunta ao servidor qual é a versão publicada; se for outra, avisa com um botão "Atualizar". */
+  const checkVersion = () => {
+    if (!navigator.onLine) return;
+    fetch('./version.json?t=' + Date.now(), { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((v: { build?: string } | null) => { if (v?.build && v.build !== __BUILD_ID__) showUpdateBanner(); })
+      .catch(() => undefined);
+  };
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' }).then((reg) => {
       reg.update().catch(() => undefined);
@@ -48,7 +56,22 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
         if (document.visibilityState !== 'visible') return;
         reg.update().catch(() => undefined);
         tryReload();
+        checkVersion();
       });
+      navigator.serviceWorker.ready.then((r) => r.active?.postMessage('warm')).catch(() => undefined);
     }).catch(() => undefined);
+    setTimeout(checkVersion, 1500);
   });
+}
+
+function showUpdateBanner() {
+  if (document.getElementById('update-banner')) return;
+  const b = document.createElement('div');
+  b.id = 'update-banner';
+  b.setAttribute('role', 'status');
+  b.innerHTML = '<span>Nova versão do Ronda disponível</span><button type="button">Atualizar</button><button type="button" aria-label="Agora não">✕</button>';
+  const [upd, close] = Array.from(b.querySelectorAll('button'));
+  upd.onclick = () => { upd.textContent = 'Atualizando…'; (window as unknown as { __rondaHardReset?: () => void }).__rondaHardReset?.(); };
+  close.onclick = () => b.remove();
+  document.body.appendChild(b);
 }

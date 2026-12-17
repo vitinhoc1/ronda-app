@@ -5,6 +5,10 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
+/** Identificador único de cada build: o app compara com /version.json para saber se há versão nova. */
+const BUILD_ID = createHash('sha256').update(pkg.version + Date.now()).digest('hex').slice(0, 12);
+/** Arquivos grandes (OCR e leitor de PDF): fora da instalação, guardados sob demanda num cache próprio. */
+const isHeavy = (f: string) => f.startsWith('ocr/') || /pdf\.worker/.test(f);
 
 const CSP =
   "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; " +
@@ -28,9 +32,11 @@ function pwa(): Plugin {
       const files = [...Object.keys(bundle), ...walk(publicDir).map((p) => relative(publicDir, p).split('\\').join('/'))]
         .filter((f) => !f.endsWith('.map') && f !== 'sw.js')
         .sort();
-      const version = createHash('sha256').update(files.join('|') + pkg.version + Date.now()).digest('hex').slice(0, 12);
       const tpl = readFileSync(join(process.cwd(), 'src/sw-template.js'), 'utf8');
-      const source = tpl.replace('__VERSION__', version).replace('__FILES__', JSON.stringify(['./', './index.html', ...files.filter((f) => f !== 'index.html').map((f) => './' + f)]));
+      const core = ['./', './index.html', ...files.filter((f) => f !== 'index.html' && !isHeavy(f)).map((f) => './' + f)];
+      const heavy = files.filter(isHeavy).map((f) => './' + f);
+      const source = tpl.replace('__VERSION__', BUILD_ID).replace('__FILES__', JSON.stringify(core)).replace('__HEAVY__', JSON.stringify(heavy));
+      this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ build: BUILD_ID, version: pkg.version }) });
       this.emitFile({ type: 'asset', fileName: 'sw.js', source });
     },
   };
@@ -39,7 +45,7 @@ function pwa(): Plugin {
 export default defineConfig({
   base: './',
   plugins: [react(), pwa()],
-  define: { __APP_VERSION__: JSON.stringify(`${pkg.version} · ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC`) },
+  define: { __BUILD_ID__: JSON.stringify(BUILD_ID), __APP_VERSION__: JSON.stringify(`${pkg.version} · ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC`) },
   build: { target: ['es2020', 'safari15', 'chrome100'], chunkSizeWarningLimit: 1500 },
   test: { environment: 'node', include: ['tests/**/*.test.ts'] },
 } as never);

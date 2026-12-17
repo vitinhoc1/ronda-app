@@ -49,13 +49,13 @@ export function ImportImaging({ admissionId }: { admissionId: string }) {
         <Field label="Data do exame"><input type="date" className="input" value={s.date ?? ''} onChange={(e) => setS({ ...s, date: e.target.value || undefined })} /></Field>
       </div>
       <Field label="Exame"><input className="input upper" value={s.title} onChange={(e) => setS({ ...s, title: e.target.value })} /></Field>
+      <LinkField value={link} onChange={setLink} />
       {s.certainty && <div className="small muted" style={{ marginBottom: 8 }}>Grau de certeza do laudo: <b>{s.certainty}</b></div>}
       <Field label="Resumo (achados alterados + conclusão)" hint="Gerado só com frases do laudo. Pode editar à mão; marcar/desmarcar achados abaixo refaz o resumo.">
         <AutoText value={s.summary} onChange={(v) => setS({ ...s, summary: v })} upper minRows={5} />
       </Field>
       {!s.sentences.some((x) => x.included) && !s.conclusion && <div className="warn-note">Nenhum achado alterado identificado e sem conclusão. Confira o laudo completo.</div>}
       <SentencePicker sentences={s.sentences} onChange={(sentences) => setS({ ...s, sentences, summary: composeImagingSummary(sentences, s.conclusion) })} />
-      <LinkField value={link} onChange={setLink} />
       <button className="btn block" onClick={() => setShowFull(!showFull)}><Icon name="doc" size={16} /> {showFull ? 'Ocultar' : 'Ver / editar'} laudo completo</button>
       {showFull && (
         <>
