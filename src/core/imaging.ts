@@ -1,6 +1,6 @@
 // Resumo extrativo de laudos de imagem: só reaproveita frases do próprio
-// laudo (nunca acrescenta diagnósticos), em maiúsculas, priorizando achados
-// relevantes para a Cirurgia Geral e preservando a conclusão.
+// laudo (nunca acrescenta diagnósticos), em maiúsculas. O resumo traz apenas
+// os achados ALTERADOS e a conclusão; o laudo completo fica sempre disponível.
 
 import type { ImagingKind, ISODate } from './types';
 import { parseBRDate, upper } from './util';
@@ -14,6 +14,8 @@ export interface ImagingSummary {
   conclusion?: string;
   negatives: string[];
   certainty?: string;
+  /** Todas as frases do relatório, classificadas; só as alteradas vêm marcadas para o resumo. */
+  sentences: ImagingSentence[];
 }
 
 const KIND_RULES: [RegExp, ImagingKind, string][] = [
@@ -41,21 +43,8 @@ const REGION_RULES: [RegExp, string][] = [
   [/CERVICAL|PESCOCO/, 'CERVICAL'],
 ];
 
-const PRIORITY = [
-  /COLE[CÇ][AÃ]O|COLE[CÇ][OÕ]ES|ABSCESSO|L[IÍ]QUIDO LIVRE|ASCITE|PNEUMOPERIT[OÔ]NIO|AR LIVRE|G[AÁ]S EXTRALUMINAL/,
-  /OBSTRU[CÇ]|SUBOCLUS|OCLUS|DISTENS[AÃ]O|DILATA[CÇ][AÃ]O DE AL[CÇ]AS|N[IÍ]VEIS HIDROA[EÉ]REOS|ZONA DE TRANSI[CÇ]/,
-  /DENSIFICA|BORRAMENTO|ESPESSAMENTO|INFLAMAT|EDEMA|FLEIM|APENDIC|DIVERTICUL|COLITE|ENTERITE/,
-  /VES[IÍ]CULA|COL[EÉ]DOCO|COLEDOCO|VIAS BILIARES|C[AÁ]LCULO|LIT[IÍ]ASE|COLELIT|COLEDOCOLIT|HEP[AÁ]TIC|F[IÍ]GADO|ESTEATOSE/,
-  /P[AÂ]NCREA|PANCREAT|WIRSUNG|NECROSE/,
-  /H[EÉ]RNIA|EVENTRA|DEISC[EÊ]NCIA|F[IÍ]STULA|PERFURA|ISQUEMIA|PNEUMATOSE|TROMBOSE|HEMATOMA|SANGRAMENTO|EXTRAVASAMENTO/,
-  /MASSA|LES[AÃ]O|N[OÓ]DULO|FORMA[CÇ][AÃ]O|NEOPLASIA|TUMOR|LINFONOD|IMPLANTE|CARCINOMATOSE|METAST/,
-  /DRENO|CATETER|SONDA|PR[OÓ]TESE|STENT|CL[IÍ]PE|GRAMPEAMENTO|ANASTOMOSE|P[OÓ]S-?OPERAT|CIR[UÚ]RGICO/,
-  /COMPARA|EM RELA[CÇ][AÃ]O AO|EXAME ANTERIOR|PR[EÉ]VIO|EVOLU[IÍ]|REDU[CÇ][AÃ]O|AUMENTO/,
-  /DERRAME PLEURAL|ATELECTASIA|CONSOLIDA|PNEUMOT[OÓ]RAX/,
-];
 
 const NEGATIVE = /(N[AÃ]O (H[AÁ]|SE OBSERVA|SE CARACTERIZ|FORAM|SE IDENTIFIC|SE EVIDENCI)|AUS[EÊ]NCIA DE|SEM SINAIS DE|SEM EVID[EÊ]NCIAS? DE|SEM )/;
-const NEG_TOPICS = /PNEUMOPERIT|COLE[CÇ]|ABSCESS|L[IÍ]QUIDO LIVRE|OBSTRU|DILATA[CÇ][AÃ]O|PERFURA|EXTRAVASAMENTO|ISQUEMIA|PNEUMATOSE|H[EÉ]RNIA|DEISC/;
 
 const SECTION_FINDINGS = /^(RELAT[OÓ]RIO|ACHADOS|AN[AÁ]LISE|DESCRI[CÇ][AÃ]O|LAUDO|RESULTADO|ESTUDO)\s*:?\s*/;
 const SECTION_CONCLUSION = /^(IMPRESS[AÃ]O( DIAGN[OÓ]STICA)?|CONCLUS[AÃ]O|OPINI[AÃ]O|DIAGN[OÓ]STICO|HIP[OÓ]TESE DIAGN[OÓ]STICA)\s*:?\s*/;
@@ -87,7 +76,7 @@ export function detectKind(text: string): { kind: ImagingKind; title: string } {
   return { kind, title };
 }
 
-export function summarizeImaging(input: string, opts: { maxSentences?: number } = {}): ImagingSummary {
+export function summarizeImaging(input: string): ImagingSummary {
   const text = stripHtml(input).replace(/\r/g, '');
   const { kind, title } = detectKind(text);
   const f = foldSameLength(text);
@@ -123,30 +112,66 @@ export function summarizeImaging(input: string, opts: { maxSentences?: number } 
   }
   const findText = findings.join('\n');
   const all = sentences(findText);
-  const max = opts.maxSentences ?? 8;
-
-  const scored = all.map((s, i) => {
-    const fs = foldSameLength(s);
-    const isNeg = NEGATIVE.test(fs);
-    let score = 0;
-    PRIORITY.forEach((re, pi) => { if (re.test(fs)) score += 10 - pi * 0.5; });
-    if (/\d+([.,]\d+)?\s*(CM|MM|ML|CC)\b/.test(fs)) score += 3;
-    if (isNeg) score = NEG_TOPICS.test(fs) ? 1 : 0;
-    return { s, i, score, isNeg };
+  const classified: ImagingSentence[] = all.map((t) => {
+    const cls = classifySentence(t);
+    return { text: upper(t.replace(/[.;]$/, '')), cls, included: cls === 'alterado' };
   });
-  const positives = scored.filter((x) => !x.isNeg && x.score > 0).sort((a, b) => b.score - a.score).slice(0, max).sort((a, b) => a.i - b.i);
-  const negatives = scored.filter((x) => x.isNeg && x.score > 0).map((x) => x.s);
 
-  const concl = conclusion.join(' ').trim();
+  const concl = conclusion.join(' ').replace(/\s+/g, ' ').trim();
   const certaintyM = foldSameLength(concl + ' ' + findText).match(/\b(COMPAT[IÍ]VEL COM|SUGESTIV[OA] DE|PODENDO CORRESPONDER|NAO SE PODE EXCLUIR|A CRITERIO CLINICO|INESPEC[IÍ]FIC[OA]|PROVAVEL|POSSIVEL|INDETERMINAD[OA])\b/);
+  const conclusionU = concl ? upper(concl) : undefined;
 
+  return {
+    kind, title, date,
+    summary: composeImagingSummary(classified, conclusionU),
+    conclusion: conclusionU,
+    sentences: classified,
+    negatives: classified.filter((x) => x.cls === 'negativo').map((x) => x.text),
+    certainty: certaintyM?.[1],
+  };
+}
+
+// ---------- Classificação das frases: só os achados ALTERADOS entram no resumo ----------
+
+/** Termos que indicam achado alterado (texto sem acentos, maiúsculas). */
+const ABNORMAL = new RegExp([
+  'AUMENTAD', 'REDUZID', 'ESPESSAD', 'ESPESSAMENTO', 'DISTENDID', 'DISTENSAO', 'DILATAD', 'DILATACAO', 'ECTASIA', 'ESTENOSE', 'ESTREITAMENTO',
+  'HETEROGEN', 'HIPODENS', 'HIPERDENS', 'HIPOECO', 'HIPERECOGEN', 'HIPOATENUA', 'HIPERATENUA', 'HIPERCAPTA', 'REALCE (ANOMALO|PERIFERICO|PARIETAL|ANELAR)',
+  'IRREGULAR', 'NODUL', '\\bCISTOS?\\b', '(FORMACAO|LESAO|IMAGEM) CISTICA', 'CALCUL', 'LITIASE', 'COLELIT', 'COLEDOCOLIT', 'CALCIFICA', 'LESAO', 'LESOES', 'MASSA',
+  'FORMACAO (EXPANSIVA|SOLIDA|NODULAR|HIPO|HIPER|HETERO)', 'COLECAO', 'COLECOES', 'ABSCESS', 'LIQUIDO LIVRE', 'LAMINA LIQUIDA', 'ASCITE', 'PNEUMOPERIT', 'AR LIVRE',
+  'GAS EXTRALUMINAL', 'DENSIFICA', 'BORRAMENTO', 'INFLAMAT', 'EDEMA', 'FLEIM', 'DIVERTICUL', 'COLITE', 'ENTERITE', 'APENDICITE', 'COLECISTITE', 'COLANGITE',
+  'PANCREATITE', 'NECROSE', 'OBSTRU', 'SUBOCLUS', 'OCLUS', 'NIVEIS HIDROAEREOS', 'ZONA DE TRANSICAO', 'HERNIA', 'EVENTRA', 'DEISCENCIA', 'FISTULA', 'PERFURA',
+  'ISQUEMIA', 'PNEUMATOSE', 'TROMBO', 'HEMATOMA', 'SANGRAMENTO', 'EXTRAVASAMENTO', 'NEOPLAS', 'TUMOR', 'LINFONODOMEGALIA', 'LINFONODOS? (AUMENTAD|PROEMINENT|NUMEROS)',
+  'IMPLANTE', 'CARCINOMATOSE', 'METAST', 'ESTEATOSE', 'MEGALIA', 'ATROFIA', 'ATEROM', 'DERRAME', 'ATELECTASIA', 'CONSOLIDA', 'PNEUMOTORAX', 'OPACIDADE',
+  'DRENO', 'CATETER', 'SONDA', 'PROTESE', 'STENT', 'CLIPE', 'GRAMPE', 'ANASTOMOSE', 'POS-?OPERAT', 'POS-?CIRURG', 'STATUS POS', 'POS-?[A-Z]*ECTOMIA', 'HERNIAD',
+  'SOFRIMENTO', 'ALTERAD', 'ANORMAL', 'SUGESTIV', 'COMPATIVEL COM', 'SINAIS DE', 'NAO SE PODE (EXCLUIR|DESCARTAR)', 'PODENDO CORRESPONDER', 'INDETERMINAD', 'SUSPEIT',
+].join('|'));
+
+/** Trechos negados/normais removidos antes de procurar alteração ("sem dilatação", "normodistendida"). */
+const NEGATED_PART = /\b(SEM|NAO|AUSENCIA DE|AUSENTES?)\b[^,;.(]*/g;
+const NORMAL_WORDS = /\bNORMO[A-Z]*|\bNORMA(L|IS)\b|\bPRESERVAD[AO]S?\b|\bCONSERVAD[AO]S?\b|\bHABITUA(L|IS)\b|\bUSUA(L|IS)\b|\bTOPIC[AO]S?\b|\bHOMOGENE[AO]S?\b|\bSIMETRIC[AO]S?\b|\bREGULAR(ES)?\b|\bLIS[AO]S\b|\bFIN[AO]S\b|\bPERVI[AO]S?\b|\bANECOIC[AO]\b|\bLIVRES?\b|BOA REPLECAO|DENTRO DA NORMALIDADE|SEM ALTERAC|SEM PARTICULARIDADE/;
+
+export type SentenceClass = 'alterado' | 'normal' | 'negativo' | 'indefinido';
+export interface ImagingSentence { text: string; cls: SentenceClass; included: boolean }
+
+export function classifySentence(sentence: string): SentenceClass {
+  const f = foldSameLength(sentence.toUpperCase());
+  if (/NAO SE PODE (EXCLUIR|DESCARTAR)/.test(f)) return 'alterado';
+  const rest = f.replace(NEGATED_PART, ' ').replace(/\bNORMO[A-Z]*/g, ' ');
+  if (ABNORMAL.test(rest)) return 'alterado';
+  if (rest.trim().length < f.trim().length && (NEGATIVE.test(f) || /\b(SEM|NAO|AUSENCIA)\b/.test(f)) && !NORMAL_WORDS.test(rest)) return 'negativo';
+  if (NORMAL_WORDS.test(f)) return 'normal';
+  if (NEGATIVE.test(f)) return 'negativo';
+  return 'indefinido';
+}
+
+/** Resumo = frases alteradas selecionadas + "CONCLUSÃO: ..." (quando houver). Só texto do laudo. */
+export function composeImagingSummary(sentences: ImagingSentence[], conclusion?: string): string {
   const parts: string[] = [];
-  if (positives.length) parts.push(positives.map((p) => p.s.replace(/[.;]$/, '')).join('. ') + '.');
-  if (negatives.length) parts.push(negatives.slice(0, 4).map((n) => n.replace(/[.;]$/, '')).join('. ') + '.');
-  if (concl) parts.push(`CONCLUSÃO: ${concl.replace(/\s+/g, ' ')}`);
-  const summary = upper(parts.join(' ').replace(/\s+/g, ' ').trim() || findText.slice(0, 400));
-
-  return { kind, title, date, summary, conclusion: concl ? upper(concl) : undefined, negatives: negatives.map(upper), certainty: certaintyM?.[1] };
+  const inc = sentences.filter((x) => x.included).map((x) => x.text.replace(/[.;]$/, ''));
+  if (inc.length) parts.push(inc.join('. ') + '.');
+  if (conclusion) parts.push(`CONCLUSÃO: ${conclusion.replace(/\s+/g, ' ')}`);
+  return upper(parts.join(' ').replace(/\s+/g, ' ').trim());
 }
 
 export function formatImagingHeader(title: string, date?: ISODate): string {

@@ -215,12 +215,18 @@ Rins tópicos.
 IMPRESSÃO:
 Coleção no leito cirúrgico, podendo corresponder a abscesso.
 Dr. Radiologista CRM 00000`;
-  it('resume com título, data, achados, negativos e conclusão sem inventar', () => {
+  it('resume só achados alterados + conclusão, sem inventar', () => {
     const s = summarizeImaging(LAUDO);
     expect(s.title).toBe('TC DE ABDOME E PELVE');
     expect(s.date).toBe('2026-12-15');
     expect(s.summary).toContain('COLEÇÃO LÍQUIDA NO LEITO DA VESÍCULA MEDINDO 5,2 X 3,1 CM');
-    expect(s.summary).toContain('NÃO HÁ PNEUMOPERITÔNIO');
+    expect(s.summary).toContain('STATUS PÓS-COLECISTECTOMIA');
+    // normais e negativos ficam fora do resumo (continuam no laudo completo)
+    expect(s.summary).not.toContain('PNEUMOPERITÔNIO');
+    expect(s.summary).not.toContain('FÍGADO DE DIMENSÕES NORMAIS');
+    expect(s.summary).not.toContain('CALIBRE PRESERVADO');
+    expect(s.summary).not.toContain('RINS TÓPICOS');
+    expect(s.sentences.filter((x) => x.cls === 'negativo').length).toBe(2);
     expect(s.summary).toContain('CONCLUSÃO: COLEÇÃO NO LEITO CIRÚRGICO, PODENDO CORRESPONDER A ABSCESSO');
     expect(s.summary).not.toContain('CRM');
     expect(s.summary).not.toContain('CONTRASTE IODADO');
@@ -279,4 +285,21 @@ describe('resumo de imagem: cabeçalho fora do resumo', () => {
     expect(r.summary).toMatch(/^AL[CÇ]A DE DELGADO HERNIADA/);
     expect(r.summary).toMatch(/CONCLUS[AÃ]O: H[EÉ]RNIA INCISIONAL ENCARCERADA/);
   });
+});
+
+import { classifySentence } from '../src/core/imaging';
+describe('classificação de frases do laudo', () => {
+  it.each([
+    ['Fígado de dimensões normais, contornos regulares e textura homogênea', 'normal'],
+    ['Vesícula biliar normodistendida, com paredes finas e conteúdo anecoico', 'normal'],
+    ['Vesícula biliar distendida, com paredes espessadas e cálculos no interior, sem dilatação de vias biliares', 'alterado'],
+    ['Pâncreas sem alterações', 'negativo'],
+    ['Pequena quantidade de líquido livre na pelve', 'alterado'],
+    ['Ausência de pneumoperitônio', 'negativo'],
+    ['Vias biliares intra e extra-hepáticas não dilatadas', 'negativo'],
+    ['Vesícula biliar não caracterizada (status pós-colecistectomia)', 'alterado'],
+    ['Não se pode excluir apendicite incipiente', 'alterado'],
+    ['Moderada distensão de alças de delgado com níveis hidroaéreos', 'alterado'],
+    ['Bases pulmonares livres', 'normal'],
+  ])('%s → %s', (frase, cls) => { expect(classifySentence(frase)).toBe(cls); });
 });

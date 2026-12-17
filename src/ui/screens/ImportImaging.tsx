@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useApp, useStore } from '../ctx';
 import { AiNote, AutoText, Field, NavBar } from '../components/ui';
 import { SourcePicker } from '../components/SourcePicker';
-import { summarizeImaging, type ImagingSummary } from '../../core/imaging';
+import { composeImagingSummary, summarizeImaging, type ImagingSentence, type ImagingSummary } from '../../core/imaging';
 import type { ImagingKind } from '../../core/types';
 import { Icon } from '../components/Icon';
 import { safeLink } from '../../core/util';
@@ -50,8 +50,11 @@ export function ImportImaging({ admissionId }: { admissionId: string }) {
       </div>
       <Field label="Exame"><input className="input upper" value={s.title} onChange={(e) => setS({ ...s, title: e.target.value })} /></Field>
       {s.certainty && <div className="small muted" style={{ marginBottom: 8 }}>Grau de certeza do laudo: <b>{s.certainty}</b></div>}
-      <Field label="Resumo"><AutoText value={s.summary} onChange={(v) => setS({ ...s, summary: v })} upper minRows={6} /></Field>
-      {s.negatives.length > 0 && <div className="card tight small"><b>Achados negativos relevantes:</b> {s.negatives.join(' · ')}</div>}
+      <Field label="Resumo (achados alterados + conclusão)" hint="Gerado só com frases do laudo. Pode editar à mão; marcar/desmarcar achados abaixo refaz o resumo.">
+        <AutoText value={s.summary} onChange={(v) => setS({ ...s, summary: v })} upper minRows={5} />
+      </Field>
+      {!s.sentences.some((x) => x.included) && !s.conclusion && <div className="warn-note">Nenhum achado alterado identificado e sem conclusão. Confira o laudo completo.</div>}
+      <SentencePicker sentences={s.sentences} onChange={(sentences) => setS({ ...s, sentences, summary: composeImagingSummary(sentences, s.conclusion) })} />
       <LinkField value={link} onChange={setLink} />
       <button className="btn block" onClick={() => setShowFull(!showFull)}><Icon name="doc" size={16} /> {showFull ? 'Ocultar' : 'Ver / editar'} laudo completo</button>
       {showFull && (
@@ -76,5 +79,35 @@ export function LinkField({ value, onChange }: { value: string; onChange: (v: st
         {ok && <a className="btn sm" href={ok} target="_blank" rel="noopener noreferrer">Testar</a>}
       </div>
     </Field>
+  );
+}
+
+const CLS_LABEL: Record<ImagingSentence['cls'], string> = { alterado: 'Alterado', normal: 'Normal', negativo: 'Negativo', indefinido: 'Não classificado' };
+const CLS_TAG: Record<ImagingSentence['cls'], string> = { alterado: 'red', normal: 'green', negativo: 'green', indefinido: 'orange' };
+
+/** Frases do relatório: alteradas já marcadas; normais/negativas ficam de fora, mas podem ser incluídas. */
+function SentencePicker({ sentences, onChange }: { sentences: ImagingSentence[]; onChange: (s: ImagingSentence[]) => void }) {
+  const [showAll, setShowAll] = useState(false);
+  if (!sentences.length) return null;
+  const alt = sentences.filter((x) => x.cls === 'alterado').length;
+  const shown = showAll ? sentences : sentences.filter((x) => x.included || x.cls === 'alterado' || x.cls === 'indefinido');
+  return (
+    <div className="card">
+      <div className="flex between">
+        <h3 style={{ margin: 0 }}>Frases do relatório</h3>
+        <button className="navbtn tiny" onClick={() => setShowAll(!showAll)}>{showAll ? 'Só alteradas' : `Ver todas (${sentences.length})`}</button>
+      </div>
+      <div className="tiny muted" style={{ margin: '4px 0 6px' }}>{alt} alterada(s) no resumo · {sentences.length - alt} normal(is)/negativa(s) fora do resumo</div>
+      {shown.map((x) => {
+        const i = sentences.indexOf(x);
+        return (
+          <label key={i} className="flex" style={{ alignItems: 'flex-start', gap: 8, padding: '6px 0', borderTop: '0.5px solid var(--sep)' }}>
+            <input type="checkbox" checked={x.included} onChange={(e) => onChange(sentences.map((y, j) => (j === i ? { ...y, included: e.target.checked } : y)))} style={{ marginTop: 3 }} />
+            <span className="small grow">{x.text}</span>
+            <span className={`tag ${CLS_TAG[x.cls]}`}>{CLS_LABEL[x.cls]}</span>
+          </label>
+        );
+      })}
+    </div>
   );
 }

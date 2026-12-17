@@ -204,6 +204,7 @@ export function ImagingTab({ a }: { a: Admission }) {
   const store = useStore();
   const { push } = useApp();
   const [open, setOpen] = useState<ImagingReport | null>(null);
+  const [full, setFull] = useState<Set<string>>(new Set());
   const list = store.imagingOf(a.id);
   return (
     <div>
@@ -214,10 +215,12 @@ export function ImagingTab({ a }: { a: Admission }) {
             <b>{formatImagingHeader(r.title, r.date)}</b>
             {!r.reviewed && <span className="tag orange">Não revisado</span>}
           </div>
-          <div className="small pre" style={{ marginTop: 6 }}>{r.summary}</div>
+          {r.summary ? <div className="small pre" style={{ marginTop: 6 }}>{r.summary}</div> : <div className="small muted" style={{ marginTop: 6 }}>Sem achados alterados identificados. Veja o laudo completo.</div>}
+          {full.has(r.id) && <div className="card tight pre small" style={{ marginTop: 8, background: 'var(--fill)', boxShadow: 'none' }}>{r.fullText}</div>}
           <div className="flex wrap" style={{ gap: 6, marginTop: 8 }}>
             {r.link && <a className="btn sm primary" href={r.link} target="_blank" rel="noopener noreferrer"><Icon name="image" size={15} /> Abrir exame</a>}
-            <button className="btn sm" onClick={() => setOpen(r)}><Icon name="doc" size={15} /> Laudo completo / editar</button>
+            <button className="btn sm" onClick={() => setFull((f) => { const n = new Set(f); if (n.has(r.id)) n.delete(r.id); else n.add(r.id); return n; })}><Icon name="doc" size={15} /> {full.has(r.id) ? 'Ocultar laudo completo' : 'Ver laudo completo'}</button>
+            <button className="btn sm" onClick={() => setOpen(r)}><Icon name="edit" size={15} /> Editar</button>
             <CopyBtn text={`${formatImagingHeader(r.title, r.date)}\n${r.summary}`} />
           </div>
         </div>
