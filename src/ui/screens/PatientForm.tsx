@@ -62,10 +62,11 @@ export function PatientForm({ id }: { id?: string }) {
       replace({ r: 'patient', id: created.id });
       return;
     }
-    store.updatePatient(a.patientId, { name: f.name.trim(), birthDate: f.birthDate || undefined, age: f.age ? +f.age : undefined, sex: f.sex, prontuario: f.prontuario || undefined });
-    if (bedKey !== a.bedKey || (!bedKey && f.bed !== (a.bedRaw ?? ''))) store.moveBed(a.id, bedKey, bedKey ? undefined : f.bed || undefined);
+    const canId = store.can('patientEdit');
+    if (canId) store.updatePatient(a.patientId, { name: f.name.trim(), birthDate: f.birthDate || undefined, age: f.age ? +f.age : undefined, sex: f.sex, prontuario: f.prontuario || undefined });
+    if (store.can('bedChange') && (bedKey !== a.bedKey || (!bedKey && f.bed !== (a.bedRaw ?? '')))) store.moveBed(a.id, bedKey, bedKey ? undefined : f.bed || undefined);
     store.updateAdmission(a.id, (x) => {
-      x.atendimento = f.atendimento || undefined;
+      if (canId) x.atendimento = f.atendimento || undefined;
       x.admitDate = admitDate || undefined;
       x.expectedDischarge = f.expectedDischarge || undefined;
       x.awaitingSurgery = f.awaitingSurgery;
@@ -84,8 +85,8 @@ export function PatientForm({ id }: { id?: string }) {
           <button className="btn sm" onClick={() => push({ r: 'importList' })}><Icon name="list" size={16} /> Importar lista</button>
         </div>
       )}
-      <div className="card">
-        <h3>Identificação</h3>
+      <fieldset className="card" disabled={!!a && !store.can('patientEdit')} style={{ border: 0, minWidth: 0 }}>
+        <h3>Identificação{a && !store.can('patientEdit') && <span className="small muted"> · sem permissão para alterar</span>}</h3>
         <Field label="Nome completo"><input className="input" value={f.name} onChange={(e) => set('name', e.target.value)} autoFocus={!a} autoComplete="off" /></Field>
         <div className="grid2">
           <Field label="Data de nascimento"><input type="date" className="input" value={f.birthDate} onChange={(e) => set('birthDate', e.target.value)} /></Field>
@@ -100,14 +101,16 @@ export function PatientForm({ id }: { id?: string }) {
           <Field label="Prontuário"><input className="input" inputMode="numeric" value={f.prontuario} onChange={(e) => set('prontuario', e.target.value)} /></Field>
           <Field label="Atendimento"><input className="input" inputMode="numeric" value={f.atendimento} onChange={(e) => set('atendimento', e.target.value)} /></Field>
         </div>
-      </div>
+      </fieldset>
       <div className="card">
         <h3>Internação</h3>
-        <Field label="Leito" hint={f.bed ? (bedKey ? `✓ ${bedLabel(bedKey, sectors)}` : 'Leito não reconhecido: irá para classificação manual') : 'Ex.: 514 A, Maca 3, 1310, 2323'}>
+        <fieldset disabled={!!a && !store.can('bedChange')} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+        <Field label="Leito" hint={a && !store.can('bedChange') ? 'Sem permissão para mudar o leito' : f.bed ? (bedKey ? `✓ ${bedLabel(bedKey, sectors)}` : 'Leito não reconhecido: irá para classificação manual') : 'Ex.: 514 A, Maca 3, 1310, 2323'}>
           <input className="input" value={f.bed} onChange={(e) => setF({ ...f, bed: e.target.value, bedKey: '' })} list="beds-list" autoComplete="off" />
           <datalist id="beds-list">{sectors.flatMap((s) => s.beds.map((b) => <option key={s.id + b} value={b}>{s.name}</option>))}</datalist>
         </Field>
         {bedParts && !bedHasOwnLetter(bedParts.bed) && <LetterChips value={bedParts.letter} onChange={setLetter} />}
+        </fieldset>
         <div className="grid2">
           <Field label="Data de internação"><input type="date" className="input" value={f.admitDate} onChange={(e) => set('admitDate', e.target.value)} /></Field>
           <Field label="Previsão de alta"><input type="date" className="input" value={f.expectedDischarge} onChange={(e) => set('expectedDischarge', e.target.value)} /></Field>

@@ -200,7 +200,7 @@ function LabDetail({ r, onClose }: { r: LabResult; onClose: () => void }) {
       {doc && <button className="btn block" onClick={() => setShowDoc(!showDoc)}><Icon name="doc" size={16} /> {showDoc ? 'Ocultar' : 'Ver'} documento original</button>}
       {showDoc && doc && <div className="card mono pre small" style={{ marginTop: 8, maxHeight: 300, overflow: 'auto' }}>{doc.text}</div>}
       <div className="spacer" />
-      <button className="btn danger block" onClick={() => { store.deleteLab(r.id); toast('Exame excluído'); onClose(); }}><Icon name="trash" size={16} /> Excluir resultado</button>
+      {store.can('deleteRecords') && <button className="btn danger block" onClick={() => { store.deleteLab(r.id); toast('Exame excluído'); onClose(); }}><Icon name="trash" size={16} /> Excluir resultado</button>}
     </Sheet>
   );
 }
@@ -257,7 +257,7 @@ function ImagingDetail({ r, onClose }: { r: ImagingReport; onClose: () => void }
       <Field label="Resumo (revisado pelo médico)"><AutoText value={summary} onChange={setSummary} upper minRows={5} /></Field>
       <LinkField value={link} onChange={setLink} />
       <Field label="Laudo completo"><AutoText value={fullText} onChange={setFullText} minRows={8} dictation={false} /></Field>
-      <button className="btn danger block" onClick={() => { store.deleteImaging(r.id); onClose(); }}><Icon name="trash" size={16} /> Excluir</button>
+      {store.can('deleteRecords') && <button className="btn danger block" onClick={() => { store.deleteImaging(r.id); onClose(); }}><Icon name="trash" size={16} /> Excluir</button>}
     </Sheet>
   );
 }

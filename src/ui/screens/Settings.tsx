@@ -1,3 +1,5 @@
+import { PermsEditor, permsSummary } from '../components/PermsEditor';
+import { cleanPerms, type Perms } from '../../core/perms';
 import { useEffect, useRef, useState } from 'react';
 import { useApp, useStore } from '../ctx';
 import { Field, NavBar, Sheet, Toggle, downloadText } from '../components/ui';
@@ -34,17 +36,21 @@ export function SettingsScreen() {
   const { push, env, lock, toast } = useApp();
   const s = store.settings;
   const set = (p: Partial<Settings>) => store.updateSettings(p);
+  const lockedCfg = !store.can('settings');
+  /** Abre a tela só com permissão (avisa quando bloqueado). */
+  const open = (k: 'settings' | 'sectors', r: Parameters<typeof push>[0]) => { if (store.can(k)) push(r); else store.onDenied?.(k); };
   return (
     <div className="screen">
       <h1 className="large-title">Ajustes</h1>
+      {(lockedCfg || !store.can('sectors')) && <div className="card small" style={{ marginBottom: 8 }}><Icon name="lock" size={16} /> Algumas configurações estão bloqueadas para o seu usuário.</div>}
       <p className="subtitle">Ambiente: <b>{env === 'demo' ? 'Demonstração (dados fictícios)' : 'Produção'}</b>{store.lastSavedAt && ` · salvo ${fmtDateTime(store.lastSavedAt).slice(11)}`}{store.saveError && <span style={{ color: 'var(--red)' }}> · erro ao salvar</span>}</p>
       <div className="list">
-        <Row icon="bed" label="Setores e leitos" detail={`${s.sectors.length} setores · sequência da visita`} onClick={() => push({ r: 'sectors' })} />
-        <Row icon="flask" label="Integração laboratorial" detail={s.labIntegration.mode === 'off' ? 'Desativada' : s.labIntegration.mode === 'demo' ? 'Demonstração' : 'FHIR'} onClick={() => push({ r: 'labSettings' })} />
+        <Row icon="bed" label="Setores e leitos" detail={`${s.sectors.length} setores · sequência da visita${store.can('sectors') ? '' : ' · bloqueado'}`} onClick={() => open('sectors', { r: 'sectors' })} />
+        <Row icon="flask" label="Integração laboratorial" detail={s.labIntegration.mode === 'off' ? 'Desativada' : s.labIntegration.mode === 'demo' ? 'Demonstração' : 'FHIR'} onClick={() => open('settings', { r: 'labSettings' })} />
         <Row icon="cloud" label="Sincronização (celular e computador)" detail={syncDetail(store.sync, !!store.vault?.meta.sync)} onClick={() => push({ r: 'sync' })} />
         <Row icon="user" label="Usuários e senhas (equipe)" detail={store.vault?.meta.sync ? 'Criar usuários que entram com e-mail e senha' : 'Ligue a sincronização primeiro'} onClick={() => push({ r: 'sync' })} />
-        <Row icon="lock" label="Segurança e privacidade" detail={`Bloqueio em ${s.autoLockMin} min · backup · retenção`} onClick={() => push({ r: 'security' })} />
-        <Row icon="edit" label="Texto, abreviações e exames" detail="Maiúsculas, abreviações, apelidos de exames" onClick={() => push({ r: 'textSettings' })} />
+        <Row icon="lock" label="Segurança e privacidade" detail={`Bloqueio em ${s.autoLockMin} min · backup · retenção`} onClick={() => open('settings', { r: 'security' })} />
+        <Row icon="edit" label="Texto, abreviações e exames" detail="Maiúsculas, abreviações, apelidos de exames" onClick={() => open('settings', { r: 'textSettings' })} />
         <Row icon="history" label="Registro de auditoria" onClick={() => push({ r: 'audit' })} />
       </div>
       <div className="section-title">Preferências</div>
@@ -327,6 +333,18 @@ function UsersSettings() {
   const [cur, setCur] = useState('');
   const [busy, setBusy] = useState(false);
   const open = (f: typeof form) => { setForm(f); setName(''); setUser(''); setPw(''); setConf(''); setCur(''); };
+  const [permOf, setPermOf] = useState<string | null>(null);
+  const [permDraft, setPermDraft] = useState<Perms>({});
+  const [permPin, setPermPin] = useState('');
+  const savePerms = async () => {
+    if (!permOf) return;
+    setBusy(true);
+    try {
+      await vault.setUserPerms(permPin, permOf, cleanPerms(permDraft));
+      store.log('Permissões alteradas', `${permOf}: ${permsSummary(permDraft)}`);
+      toast(`Permissões de ${permOf} salvas`); setPermOf(null); setPermPin(''); refresh((n) => n + 1);
+    } catch (err) { toast(err instanceof WrongPinError ? 'PIN incorreto' : err instanceof Error ? err.message : String(err)); } finally { setBusy(false); }
+  };
 
   const submit = async () => {
     if (!form) return;
@@ -371,11 +389,12 @@ function UsersSettings() {
             <Icon name="user" />
             <div className="grow">
               <b>{u.name || u.user}</b>{u.user === me && <span className="tag green" style={{ marginLeft: 6 }}>você</span>}
-              <div className="small muted">{u.name ? `${u.user} · ` : ''}{u.createdAt ? `desde ${fmtBR(u.createdAt.slice(0, 10))}` : ''}</div>
+              <div className="small muted">{u.name ? `${u.user} · ` : ''}{u.createdAt ? `desde ${fmtBR(u.createdAt.slice(0, 10))}` : ''} · {permsSummary(u.perms)}</div>
             </div>
             {u.user === me
               ? <button className="btn sm" onClick={() => open({ mode: 'own' })}>Trocar senha</button>
               : <button className="btn sm" onClick={() => open({ mode: 'reset', user: u.user })}>Redefinir</button>}
+            {u.user !== me && <button className="btn sm" onClick={() => { setPermDraft(u.perms ?? {}); setPermPin(''); setPermOf(u.user); }}>Permissões</button>}
             <button className="btn sm danger" aria-label={`Remover ${u.user}`} onClick={() => void remove(u.user)}><Icon name="trash" size={15} /></button>
           </div>
         ))}
@@ -383,6 +402,14 @@ function UsersSettings() {
         <button className="row" onClick={() => open({ mode: 'add' })}><Icon name="plus" /><div className="grow" style={{ color: 'var(--accent)', fontWeight: 600 }}>Adicionar usuário</div></button>
       </div>
       <p className="tiny faint" style={{ margin: '4px 4px 0' }}>Todos os usuários acessam os mesmos pacientes deste aparelho e ambiente. O registro de auditoria mostra quem fez cada alteração. Senhas não são guardadas: cada uma apenas protege uma cópia da chave do cofre.</p>
+      {permOf && (
+        <Sheet title={`Permissões · ${permOf}`} onClose={() => setPermOf(null)} right={<button className="navbtn bold" disabled={busy || !permPin} onClick={() => void savePerms()}>Salvar</button>}>
+          <p className="small muted" style={{ marginTop: 0 }}>Desligue o que este usuário <b>não</b> pode fazer neste aparelho. Quem entra com o PIN pode tudo.</p>
+          <PermsEditor value={permDraft} onChange={setPermDraft} />
+          <Field label="PIN do aparelho (para autorizar)"><input className="input" type="password" inputMode="numeric" aria-label="PIN para autorizar permissões" autoComplete="off" value={permPin} onChange={(e) => setPermPin(e.target.value)} /></Field>
+          <button className="btn primary block" disabled={busy || !permPin} onClick={() => void savePerms()}>{busy ? 'Salvando…' : 'Salvar permissões'}</button>
+        </Sheet>
+      )}
       {form && (
         <Sheet title={form.mode === 'add' ? 'Novo usuário' : form.mode === 'reset' ? `Redefinir senha · ${form.user}` : 'Trocar minha senha'} onClose={() => open(null)} right={<button className="navbtn bold" disabled={busy} onClick={() => void submit()}>Salvar</button>}>
           <form onSubmit={(e) => { e.preventDefault(); void submit(); }} className="col" style={{ gap: 8 }}>

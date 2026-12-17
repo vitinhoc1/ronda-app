@@ -7,7 +7,7 @@ export function createMockSupabase(anon = 'anon-key-teste') {
   const rows = []; // {owner, space, id, seq, data}
   const members = []; // {owner, member, email, name, created_at}
   let teamEnabled = true;
-  let teamVersion = 2; // 1 = SQL antigo, sem as funções de administração
+  let teamVersion = 3; // 1 = SQL antigo, sem as funções de administração
   let requireConfirm = false; // projeto que exige confirmar o e-mail
   const canAccess = (me, owner) => owner === me || (teamEnabled && members.some((m) => m.owner === owner && m.member === me));
   let seq = 0;
@@ -45,7 +45,7 @@ export function createMockSupabase(anon = 'anon-key-teste') {
       if (!teamEnabled || teamVersion < 2) return res(404, { code: 'PGRST202', message: `Could not find the function public.${fn}` });
       const mine = (id) => id !== me && members.some((m) => m.owner === me && m.member === id);
       const byId = (id) => [...users.entries()].find(([, u]) => u.id === id);
-      if (fn === 'ronda_team_version') return res(200, 2);
+      if (fn === 'ronda_team_version') return res(200, teamVersion);
       if (fn === 'ronda_team_confirm') { let k = 0; for (const u of users.values()) if (!u.confirmed && mine(u.id)) { u.confirmed = true; k++; } return res(200, k); }
       if (fn === 'ronda_team_set_password') {
         if (!body.p_password || body.p_password.length < 8) return res(400, { code: 'P0001', message: 'A senha precisa ter ao menos 8 caracteres.' });
@@ -72,14 +72,22 @@ export function createMockSupabase(anon = 'anon-key-teste') {
         if (eq('owner')) out = out.filter((m) => m.owner === eq('owner'));
         if (eq('member')) out = out.filter((m) => m.member === eq('member'));
         const cols = p.get('select').split(',');
+        if (cols.includes('perms') && teamVersion < 3) return res(400, { code: '42703', message: 'column ronda_members.perms does not exist' });
         return res(200, out.map((r) => Object.fromEntries(cols.map((c) => [c, r[c]]))));
       }
       if (method === 'POST') {
         if (body.owner !== me) return res(403, { message: 'violates row-level security' });
         const i = members.findIndex((m) => m.owner === body.owner && m.member === body.member);
-        const row = { ...body, created_at: new Date().toISOString() };
+        const row = { perms: {}, ...body, created_at: new Date().toISOString() };
         if (i >= 0) members[i] = row; else members.push(row);
         return res(201, []);
+      }
+      if (method === 'PATCH') {
+        if (teamVersion < 3 && 'perms' in body) return res(400, { code: 'PGRST204', message: "Could not find the 'perms' column" });
+        // RLS: só o dono altera as linhas da equipe dele (o membro não muda as próprias permissões)
+        const hit = members.filter((m) => m.owner === me && m.owner === eq('owner') && m.member === eq('member'));
+        for (const m of hit) Object.assign(m, body);
+        return res(204, null);
       }
       if (method === 'DELETE') {
         for (let i = members.length - 1; i >= 0; i--) if (members[i].owner === me && members[i].owner === eq('owner') && members[i].member === eq('member')) members.splice(i, 1);

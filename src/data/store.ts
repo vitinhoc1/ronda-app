@@ -1,6 +1,7 @@
 // Estado da aplicação em memória (após desbloqueio) com persistência cifrada
 // incremental. Todas as operações clínicas passam por aqui e são auditadas.
 
+import { can as canP, mergePerms, type PermKey, type Perms } from '../core/perms';
 import type {
   Prescription,
   Admission, AdmissionStatus, AuditEntry, ImagingReport, ISODate, LabResult, Patient, Settings, SourceDocument, Task,
@@ -275,7 +276,24 @@ export class Store {
     return adm;
   }
 
+  // ---------- permissões ----------
+  /** Chamado quando uma ação é bloqueada (a tela mostra o aviso). */
+  onDenied?: (k: PermKey) => void;
+  /** Restrições do usuário atual: usuário local + membro da equipe (o dono e o PIN podem tudo). */
+  get perms(): Perms {
+    const m = this.vault?.meta.sync;
+    const team = m && m.owner && m.owner !== m.userId ? m.perms : undefined;
+    return mergePerms(this.vault?.localPerms, team);
+  }
+  can(k: PermKey): boolean { return canP(this.perms, k); }
+  private guard(k: PermKey): boolean {
+    if (this.can(k)) return true;
+    this.onDenied?.(k);
+    return false;
+  }
+
   updatePatient(id: string, patch: Partial<Patient>) {
+    if (!this.guard('patientEdit')) return;
     const p = this.patients.get(id);
     if (!p) return;
     this.patients.set(id, { ...p, ...patch, updatedAt: new Date().toISOString() });
@@ -296,6 +314,7 @@ export class Store {
   }
 
   moveBed(id: string, bedKey: string | undefined, bedRaw?: string) {
+    if (!this.guard('bedChange')) return;
     this.updateAdmission(id, (a) => {
       if (a.bedKey === bedKey && a.bedRaw === bedRaw) return;
       a.bedHistory.push({ at: new Date().toISOString(), from: a.bedKey ?? a.bedRaw, to: bedKey ?? bedRaw ?? '' });
@@ -306,6 +325,7 @@ export class Store {
   }
 
   setOutcome(id: string, status: AdmissionStatus, note?: string) {
+    if (!this.guard('outcome')) return;
     this.updateAdmission(id, (a) => {
       a.status = status;
       a.outcomeAt = status === 'active' ? undefined : new Date().toISOString();
@@ -411,6 +431,7 @@ export class Store {
     this.emit();
   }
   deleteLab(id: string) {
+    if (!this.guard('deleteRecords')) return;
     const l = this.labs.get(id);
     if (!l) return;
     this.labs.delete(id);
@@ -450,6 +471,7 @@ export class Store {
     this.emit();
   }
   deletePrescription(id: string) {
+    if (!this.guard('deleteRecords')) return;
     const p = this.prescriptions.get(id);
     if (!p) return;
     this.prescriptions.delete(id);
@@ -458,6 +480,7 @@ export class Store {
     this.emit();
   }
   deleteImaging(id: string) {
+    if (!this.guard('deleteRecords')) return;
     const r = this.imaging.get(id);
     if (!r) return;
     this.imaging.delete(id);
@@ -476,7 +499,15 @@ export class Store {
 
   // ---------- configurações ----------
   updateSettings(patch: Partial<Settings> | ((s: Settings) => Settings)) {
-    this.settings = typeof patch === 'function' ? patch(structuredClone(this.settings)) : { ...this.settings, ...patch };
+    const next = typeof patch === 'function' ? patch(structuredClone(this.settings)) : { ...this.settings, ...patch };
+    // estado da tela (visita em curso, setores recolhidos) e marcas internas não são "configuração"
+    const FREE = new Set(['visitSession', 'collapsedSectors', 'showAvailableBeds', 'theme', 'haptics']);
+    const changed = (Object.keys(next) as (keyof Settings)[]).filter((k) => !FREE.has(k) && JSON.stringify(next[k]) !== JSON.stringify(this.settings[k]));
+    const onlySyncMark = changed.length === 1 && changed[0] === 'labIntegration'
+      && JSON.stringify({ ...next.labIntegration, lastSyncAt: undefined }) === JSON.stringify({ ...this.settings.labIntegration, lastSyncAt: undefined });
+    if (changed.includes('sectors') && !this.guard('sectors')) return;
+    if (changed.some((k) => k !== 'sectors') && !onlySyncMark && !this.guard('settings')) return;
+    this.settings = next;
     this.mark('settings', 'settings');
     this.emit();
   }

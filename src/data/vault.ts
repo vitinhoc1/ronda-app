@@ -1,6 +1,7 @@
 // Cofre local: IndexedDB com todos os registros cifrados (AES-GCM).
 // Ambientes separados: "demo" (dados fictícios) e "prod" (uso real).
 
+import type { Perms } from '../core/perms';
 import { normalizeUser, deriveKeyFromPin, importDataKey, keyFromSecret, newDataKey, open, openJSON, PBKDF2_ITERATIONS, randomBytes, b64, unb64, seal, sealJSON, type Sealed } from './crypto';
 
 export type Env = 'demo' | 'prod';
@@ -28,13 +29,13 @@ export interface VaultMeta {
   lockedUntil?: number;
 }
 
-export interface SyncMeta { url: string; anon: string; email: string; userId: string; /** Dono dos dados quando o usuário é membro de uma equipe. */ owner?: string; space: string; deviceId: string; sealed: Sealed; linkedAt: string }
+export interface SyncMeta { url: string; anon: string; email: string; userId: string; /** Dono dos dados quando o usuário é membro de uma equipe. */ owner?: string; /** Restrições definidas pelo dono (membros da equipe). */ perms?: Perms; space: string; deviceId: string; sealed: Sealed; linkedAt: string }
 /** Segredos da sincronização (guardados cifrados): token da sessão e chave de criptografia da nuvem. */
 export interface SyncSecret { refreshToken: string; accessToken?: string; expiresAt?: number; key: string }
 /** Estado da sincronização (sem dados clínicos: só identificadores aleatórios e números de sequência). */
 export interface SyncState { lastSeq: number; seen: Record<string, number>; pending: Record<string, string> }
 
-export interface UserCred { user: string; name?: string; salt: string; iterations: number; wrapped: Sealed; createdAt?: string }
+export interface UserCred { user: string; name?: string; salt: string; iterations: number; wrapped: Sealed; createdAt?: string; /** Restrições (definidas com o PIN). */ perms?: Perms }
 
 /** Lista de usuários (inclui o formato antigo de usuário único). */
 export function usersOf(meta: VaultMeta | undefined): UserCred[] {
@@ -254,7 +255,7 @@ export class Vault {
     const old = this.users.find((x) => x.user === normalizeUser(user));
     if (!old) throw new Error('Usuário não encontrado.');
     const raw = await this.rawWithPin(pin);
-    const cred = await Vault.makeCred(old.user, password, raw, iterations, old.name, old.createdAt);
+    const cred = { ...(await Vault.makeCred(old.user, password, raw, iterations, old.name, old.createdAt)), perms: old.perms };
     raw.fill(0);
     await this.saveUsers(this.users.map((x) => (x.user === old.user ? cred : x)));
   }
@@ -264,9 +265,31 @@ export class Vault {
     const old = this.users.find((x) => x.user === normalizeUser(user));
     if (!old) throw new Error('Usuário não encontrado.');
     const raw = await open(await credKey(old.user, current, unb64(old.salt), old.iterations), old.wrapped).catch(() => { throw new WrongPinError(); });
-    const cred = await Vault.makeCred(old.user, password, raw, iterations, old.name, old.createdAt);
+    const cred = { ...(await Vault.makeCred(old.user, password, raw, iterations, old.name, old.createdAt)), perms: old.perms };
     raw.fill(0);
     await this.saveUsers(this.users.map((x) => (x.user === old.user ? cred : x)));
+  }
+
+  /** Define as restrições de um usuário local (exige o PIN). */
+  async setUserPerms(pin: string, user: string, perms: Perms): Promise<void> {
+    const raw = await this.rawWithPin(pin);
+    raw.fill(0);
+    const u = normalizeUser(user);
+    if (!this.users.some((x) => x.user === u)) throw new Error('Usuário não encontrado.');
+    await this.saveUsers(this.users.map((x) => (x.user === u ? { ...x, perms } : x)));
+  }
+
+  /** Restrições do usuário que desbloqueou (undefined: entrou com PIN/biometria). */
+  get localPerms(): Perms | undefined {
+    return this.currentUser ? this.users.find((x) => x.user === this.currentUser)?.perms : undefined;
+  }
+
+  /** Atualiza as restrições de membro da equipe lidas da nuvem. */
+  async setSyncPerms(perms: Perms | undefined): Promise<void> {
+    if (!this.meta.sync) return;
+    if (JSON.stringify(this.meta.sync.perms ?? {}) === JSON.stringify(perms ?? {})) return;
+    this.meta = { ...this.meta, sync: { ...this.meta.sync, perms } };
+    await setMeta(this.db, this.meta);
   }
 
   async removeUser(user: string): Promise<void> {

@@ -42,9 +42,9 @@ export function PatientScreen({ id, initialTab }: { id: string; initialTab?: Pat
       { label: 'Editar cadastro', value: 'edit' },
       { label: 'Importar prontuário (MeV)', value: 'import' },
       { label: 'Nova evolução', value: 'evo' },
-      { label: 'Mudar de leito / transferir', value: 'move' },
+      ...(store.can('bedChange') ? [{ label: 'Mudar de leito / transferir', value: 'move' }] : []),
       { label: a.visitedDates.includes(visitDate) ? 'Desmarcar visitado' : 'Marcar como visitado', value: 'visited' },
-      ...(a.status === 'active' ? [
+      ...(!store.can('outcome') ? [] : a.status === 'active' ? [
         { label: 'Registrar alta', value: 'discharged' },
         { label: 'Transferência externa', value: 'transferred_out' },
         { label: 'Óbito', value: 'death' },

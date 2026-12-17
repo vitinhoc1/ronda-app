@@ -107,7 +107,7 @@ export function ProcedureEditor({ a, proc, onClose, initialTab = 'dados' }: { a:
           {p.history.map((h, i) => <div key={i} className="muted">{fmtDateTime(h.at)} – {h.summary}</div>)}
         </div>
       )}
-      {proc && (
+      {proc && store.can('deleteRecords') && (
         <button className="btn danger block" onClick={() => { store.updateAdmission(a.id, (adm) => { adm.procedures = adm.procedures.filter((x) => x.id !== p.id); }, 'Procedimento excluído'); onClose(); }}>
           <Icon name="trash" size={18} /> Excluir procedimento
         </button>
@@ -148,7 +148,7 @@ export function AntibioticEditor({ a, atb, onClose }: { a: Admission; atb?: Anti
       </div>
       <Field label="Observações"><input className="input" value={x.notes ?? ''} onChange={(e) => setX({ ...x, notes: e.target.value })} /></Field>
       <div className="card switch-row"><span>Em uso</span><Toggle label="Em uso" checked={x.active} onChange={(v) => setX({ ...x, active: v, end: v ? undefined : visitDate })} /></div>
-      {atb && <button className="btn danger block" onClick={() => { store.updateAdmission(a.id, (adm) => { adm.antibiotics = adm.antibiotics.filter((y) => y.id !== x.id); }, 'ATB removido'); onClose(); }}>Excluir registro</button>}
+      {atb && store.can('deleteRecords') && <button className="btn danger block" onClick={() => { store.updateAdmission(a.id, (adm) => { adm.antibiotics = adm.antibiotics.filter((y) => y.id !== x.id); }, 'ATB removido'); onClose(); }}>Excluir registro</button>}
     </Sheet>
   );
 }
@@ -179,7 +179,7 @@ export function DeviceEditor({ a, dev, onClose, kinds = ['Dreno', 'SNG', 'SNE', 
         <Field label="Retirada"><input type="date" className="input" value={x.removedAt ?? ''} onChange={(e) => setX({ ...x, removedAt: e.target.value || undefined })} /></Field>
       </div>
       <Field label="Observações"><AutoText value={x.notes ?? ''} onChange={(v) => setX({ ...x, notes: v })} minRows={1} /></Field>
-      {dev && <button className="btn danger block" onClick={() => { store.updateAdmission(a.id, (adm) => { adm.devices = adm.devices.filter((y) => y.id !== x.id); }, 'Dispositivo excluído'); onClose(); }}>Excluir registro</button>}
+      {dev && store.can('deleteRecords') && <button className="btn danger block" onClick={() => { store.updateAdmission(a.id, (adm) => { adm.devices = adm.devices.filter((y) => y.id !== x.id); }, 'Dispositivo excluído'); onClose(); }}>Excluir registro</button>}
     </Sheet>
   );
 }

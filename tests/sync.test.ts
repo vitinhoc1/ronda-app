@@ -3,7 +3,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { describe, expect, it } from 'vitest';
 import { Vault } from '../src/data/vault';
 import { Store } from '../src/data/store';
-import { SyncEngine, cleanupShared, cloudLogin, endSharedSession, linkDevice, mergeValues, parseProjectCode, projectCode, normalizeUrl, unwrapKeyWithPassword, listTeam, addTeamMember, removeTeamMember, resetMemberPassword, confirmTeam, teamVersion, changeAccountPassword, type SavedKey } from '../src/data/sync';
+import { SyncEngine, cleanupShared, cloudLogin, endSharedSession, linkDevice, mergeValues, parseProjectCode, projectCode, normalizeUrl, unwrapKeyWithPassword, listTeam, addTeamMember, removeTeamMember, resetMemberPassword, confirmTeam, teamVersion, setTeamMemberPerms, changeAccountPassword, type SavedKey } from '../src/data/sync';
 // @ts-expect-error módulo JS de teste
 import { createMockSupabase } from './mock-supabase.mjs';
 
@@ -250,7 +250,7 @@ describe('equipe: usuários criados no app', () => {
     await linkDevice(phone.v, phone.s, { url: URL_, anon: ANON, email: 'dono2@e.com', password: 'conta-dono', passphrase: 'frase secreta longa', create: true, fetchFn: mock.fetchFn, iterations: ITER });
     const eP = new SyncEngine(phone.v, phone.s, mock.fetchFn, 0); phone.s.syncEngine = eP;
     await eP.start();
-    expect(await teamVersion(eP)).toBe(2);
+    expect(await teamVersion(eP)).toBe(3);
 
     // projeto exige confirmação de e-mail: o app confirma sozinho
     mock.setRequireConfirm(true);
@@ -283,5 +283,52 @@ describe('equipe: usuários criados no app', () => {
     expect((await removeTeamMember(eP, (await listTeam(eP))[0].member)).deleted).toBe(false);
     mock.disableTeam();
     expect(await teamVersion(eP)).toBe(0);
+  });
+
+  it('permissões: o dono restringe um membro; o membro lê, mas não consegue mudar as próprias', async () => {
+    (globalThis as { indexedDB: IDBFactory }).indexedDB = new IDBFactory();
+    const mock = createMockSupabase(ANON);
+    const phone = await device();
+    phone.s.createPatientAdmission({ name: 'Paciente Perm Ficticio', age: 40, sex: 'M' }, { bedKey: 'E1|1314' });
+    await phone.s.flush();
+    await linkDevice(phone.v, phone.s, { url: URL_, anon: ANON, email: 'dono3@e.com', password: 'conta-dono', passphrase: 'frase secreta longa', create: true, fetchFn: mock.fetchFn, iterations: ITER });
+    const eP = new SyncEngine(phone.v, phone.s, mock.fetchFn, 0); phone.s.syncEngine = eP;
+    await eP.start();
+    await addTeamMember(eP, { email: 'r3@e.com', password: 'senha-r3-ok', iterations: ITER });
+    const x = (await listTeam(eP))[0];
+    await setTeamMemberPerms(eP, x.member, { bedChange: false, outcome: false, settings: true });
+    expect((await listTeam(eP))[0].perms).toEqual({ bedChange: false, outcome: false });
+    expect(phone.s.can('bedChange')).toBe(true); // o dono pode tudo
+
+    (globalThis as { indexedDB: IDBFactory }).indexedDB = new IDBFactory();
+    const v = await cloudLogin({ url: URL_, anon: ANON, email: 'r3@e.com', password: 'senha-r3-ok', env: 'prod', fetchFn: mock.fetchFn });
+    expect(v.meta.sync!.perms).toEqual({ bedChange: false, outcome: false });
+    const s = new Store(v); await s.load();
+    const e = new SyncEngine(v, s, mock.fetchFn, 0); s.syncEngine = e; await e.start();
+    const denied: string[] = []; s.onDenied = (k) => denied.push(k);
+    const adm = s.activeAdmissions()[0];
+    s.moveBed(adm.id, 'E1|1315');
+    s.setOutcome(adm.id, 'discharged');
+    expect(s.admissions.get(adm.id)!.bedKey).toBe('E1|1314');
+    expect(s.admissions.get(adm.id)!.status).toBe('active');
+    expect(denied).toEqual(['bedChange', 'outcome']);
+    expect(s.can('deleteRecords')).toBe(true); // o resto continua liberado
+    // membro não altera as próprias permissões (só o dono)
+    await expect(setTeamMemberPerms(e, v.meta.sync!.userId, {})).rejects.toThrow(/Só quem criou/);
+    await e.authed((c, t) => c.setMemberPerms(t, eP.meta.userId, v.meta.sync!.userId, {}));
+    expect((await listTeam(eP))[0].perms).toEqual({ bedChange: false, outcome: false });
+
+    // o dono libera: o membro recebe na próxima leitura
+    await setTeamMemberPerms(eP, x.member, {});
+    await e.refreshPerms(true);
+    expect(s.can('bedChange')).toBe(true);
+    s.moveBed(adm.id, 'E1|1315');
+    expect(s.admissions.get(adm.id)!.bedKey).toBe('E1|1315');
+    await endSharedSession(v, s);
+
+    // SQL antigo (sem a coluna): avisa para atualizar e a lista continua funcionando
+    mock.setTeamVersion(2);
+    await expect(setTeamMemberPerms(eP, x.member, { outcome: false })).rejects.toThrow(/Atualize a equipe/);
+    expect((await listTeam(eP)).map((m) => m.email)).toEqual(['r3@e.com']);
   });
 });

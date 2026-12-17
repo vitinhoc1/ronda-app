@@ -5,6 +5,7 @@
 // identificadores aleatórios, números de sequência e conteúdo ilegível. A senha da conta Supabase
 // serve só para entrar na conta (o servidor a conhece) e por isso NÃO é usada para cifrar.
 
+import { cleanPerms, type Perms } from '../core/perms';
 import { b64, importDataKey, openJSON, randomBytes, sealJSON, unb64, type Sealed } from './crypto';
 import { Vault, WrongPinError, type Env, type Kind, type SyncSecret, type SyncState } from './vault';
 import type { Store } from './store';
@@ -72,7 +73,9 @@ create policy ronda_dono on public.ronda_records for all to authenticated
   using (owner = auth.uid() or public.ronda_is_member(owner))
   with check (owner = auth.uid() or public.ronda_is_member(owner));
 -- administração pelo app (só o dono, só para contas da própria equipe)
-create or replace function public.ronda_team_version() returns int language sql immutable as $$ select 2 $$;
+-- permissões de cada membro: só o dono altera; o membro lê as próprias
+alter table public.ronda_members add column if not exists perms jsonb not null default '{}'::jsonb;
+create or replace function public.ronda_team_version() returns int language sql immutable as $$ select 3 $$;
 grant execute on function public.ronda_team_version() to authenticated;
 create or replace function public.ronda_team_confirm() returns int
   language plpgsql security definer set search_path = ''
@@ -109,7 +112,7 @@ notify pgrst, 'reload schema';`;
 /** Tudo de uma vez (preparação + equipe); pode ser rodado de novo sem apagar nada. */
 export const ALL_SQL = () => SETUP_SQL + '\n\n' + TEAM_SQL;
 /** Versão do SQL de equipe que este app espera (ronda_team_version). */
-export const TEAM_SQL_VERSION = 2;
+export const TEAM_SQL_VERSION = 3;
 
 export class SyncError extends Error {
   constructor(message: string, public kind: 'auth' | 'network' | 'setup' | 'key' | 'saved' | 'server' = 'server') { super(message); }
@@ -137,7 +140,7 @@ export function normalizeUrl(u: string): string {
 // ---------- cliente mínimo do Supabase (Auth + PostgREST) ----------
 interface Session { accessToken: string; refreshToken: string; expiresAt: number; userId: string }
 export interface RemoteRow { id: string; seq: number; data: string }
-export interface TeamMember { member: string; email: string; name?: string; created_at?: string }
+export interface TeamMember { member: string; email: string; name?: string; created_at?: string; perms?: Perms }
 
 export class SupabaseClient {
   constructor(public url: string, public anon: string, private fetchFn: typeof fetch = (...a) => fetch(...a)) {}
@@ -211,13 +214,24 @@ export class SupabaseClient {
   }
   /** Dono dos dados para quem é membro de uma equipe (undefined: usa os próprios dados). */
   async membershipOwner(token: string, me: string): Promise<string | undefined> {
-    const r = await this.call(`/rest/v1/ronda_members?select=owner&member=eq.${me}&limit=1`, { token });
+    return (await this.membership(token, me))?.owner;
+  }
+  /** Equipe de que sou membro e as restrições que o dono definiu para mim. */
+  async membership(token: string, me: string): Promise<{ owner: string; perms?: Perms } | undefined> {
+    let r = await this.call(`/rest/v1/ronda_members?select=owner,perms&member=eq.${me}&limit=1`, { token });
+    if (!r.ok && r.status === 400) r = await this.call(`/rest/v1/ronda_members?select=owner&member=eq.${me}&limit=1`, { token }); // SQL sem a coluna
     if (!r.ok) return undefined; // equipe não ativada: segue com os próprios dados
-    const j = (await r.json().catch(() => [])) as { owner: string }[];
-    return j[0]?.owner && j[0].owner !== me ? j[0].owner : undefined;
+    const j = (await r.json().catch(() => [])) as { owner: string; perms?: Perms }[];
+    return j[0]?.owner && j[0].owner !== me ? { owner: j[0].owner, perms: cleanPerms(j[0].perms ?? {}) } : undefined;
+  }
+  async setMemberPerms(token: string, owner: string, member: string, perms: Perms): Promise<void> {
+    await this.team(await this.call(`/rest/v1/ronda_members?owner=eq.${owner}&member=eq.${member}`, { method: 'PATCH', token, body: JSON.stringify({ perms: cleanPerms(perms) }) }));
   }
   async listMembers(token: string, owner: string): Promise<TeamMember[]> {
-    return (await this.team(await this.call(`/rest/v1/ronda_members?select=member,email,name,created_at&owner=eq.${owner}&order=created_at.asc`, { token }))).json();
+    const q = (cols: string) => this.call(`/rest/v1/ronda_members?select=${cols}&owner=eq.${owner}&order=created_at.asc`, { token });
+    let r = await q('member,email,name,created_at,perms');
+    if (!r.ok && r.status === 400) r = await q('member,email,name,created_at'); // SQL sem a coluna de permissões
+    return (await this.team(r)).json();
   }
   async addMember(token: string, owner: string, m: { member: string; email: string; name?: string }): Promise<void> {
     await this.team(await this.call('/rest/v1/ronda_members?on_conflict=owner,member', { method: 'POST', token, body: JSON.stringify({ owner, ...m }), headers: { Prefer: 'resolution=merge-duplicates' } }));
@@ -418,6 +432,20 @@ export class SyncEngine {
     }
     if (this.pollMs > 0) this.poll = setInterval(() => { if (typeof document === 'undefined' || document.visibilityState === 'visible') this.schedule(0); }, this.pollMs);
     await this.syncNow();
+    await this.refreshPerms();
+  }
+
+  private permsAt = 0;
+  /** Membro da equipe: relê as restrições definidas pelo dono (no início e a cada 2 min de sincronização). */
+  async refreshPerms(force = false): Promise<void> {
+    const m = this.meta;
+    if (!m.owner || m.owner === m.userId) return;
+    if (!force && Date.now() - this.permsAt < 120_000) return;
+    this.permsAt = Date.now();
+    const ms = await this.withToken((t) => this.client.membership(t, m.userId)).catch(() => undefined);
+    if (!ms) return;
+    await this.vault.setSyncPerms(Object.keys(ms.perms ?? {}).length ? ms.perms : undefined);
+    this.store.notify();
   }
 
   /** Para a sincronização (ao bloquear o app). Tenta enviar o que faltar antes. */
@@ -472,6 +500,7 @@ export class SyncEngine {
           this.setStatus('syncing');
           await this.cycle();
           this.setStatus('ok');
+          void this.refreshPerms();
         } catch (e) {
           const err = e instanceof SyncError ? e : new SyncError(String((e as Error)?.message ?? e));
           this.setStatus(err.kind === 'network' ? 'offline' : 'error', err.kind === 'network' ? 'Sem conexão: as alterações ficam guardadas e serão enviadas depois.' : err.message);
@@ -649,7 +678,8 @@ export async function cloudLogin(o: CloudLoginOptions): Promise<Vault> {
   const email = o.email.trim().toLowerCase();
   const session = await client.signIn(email, o.password);
   // membro de equipe: usa os dados do dono
-  const owner = (await client.membershipOwner(session.accessToken, session.userId).catch(() => undefined)) ?? session.userId;
+  const ms = await client.membership(session.accessToken, session.userId).catch(() => undefined);
+  const owner = ms?.owner ?? session.userId;
   const member = owner !== session.userId;
   const rows = await client.fetchRows(session.accessToken, o.env, [META_ID, ACCT_KEY_ID, acctKeyId(session.userId)], owner);
   const metaRow = rows.find((r) => r.id === META_ID);
@@ -697,7 +727,7 @@ export async function cloudLogin(o: CloudLoginOptions): Promise<Vault> {
       v = await Vault.createShared(o.env, keyRaw);
     }
     const deviceId = v.meta.sync?.deviceId ?? uid('dev_');
-    await v.setSync({ url, anon, email, userId: session.userId, owner: member ? owner : undefined, space: o.env, deviceId },
+    await v.setSync({ url, anon, email, userId: session.userId, owner: member ? owner : undefined, perms: member ? ms?.perms : undefined, space: o.env, deviceId },
       { refreshToken: session.refreshToken, accessToken: session.accessToken, expiresAt: session.expiresAt, key: b64(keyRaw) });
     if (!existing) await v.saveSyncState({ lastSeq: 0, seen: {}, pending: {} });
     return v;
@@ -765,6 +795,16 @@ export async function confirmTeam(engine: SyncEngine): Promise<number> {
 
 export async function teamVersion(engine: SyncEngine): Promise<number> {
   return engine.authed((c, t) => c.teamVersion(t, engine.owner));
+}
+
+/** O dono define o que cada membro pode fazer no app. */
+export async function setTeamMemberPerms(engine: SyncEngine, member: string, perms: Perms): Promise<void> {
+  const m = engine.meta;
+  if (m.owner && m.owner !== m.userId) throw new SyncError('Só quem criou a equipe pode alterar permissões.', 'auth');
+  await engine.authed(async (c, t) => {
+    if ((await c.teamVersion(t, engine.owner)) < 3) throw new SyncError('Atualize a equipe (botão "Copiar e abrir o Supabase") para guardar permissões.', 'setup');
+    await c.setMemberPerms(t, engine.owner, member, perms);
+  });
 }
 
 /** O dono define uma nova senha para alguém da equipe (esqueceu a senha) e regrava a chave dela. */

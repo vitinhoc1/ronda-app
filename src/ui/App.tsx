@@ -1,3 +1,4 @@
+import { PERM_LABEL } from '../core/perms';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LockScreen } from './Lock';
 import { Store } from '../data/store';
@@ -158,6 +159,7 @@ function Shell({ store, env, onLock }: { store: Store; env: 'demo' | 'prod'; onL
 
   const route = stacks[tab][stacks[tab].length - 1];
   const toast = useCallback((text: string, undo?: () => void) => setToast({ id: Date.now(), text, undo }), []);
+  useEffect(() => { store.onDenied = (k) => toast(`Sem permissão: ${PERM_LABEL[k].toLowerCase()}. Peça a quem administra os usuários.`); return () => { store.onDenied = undefined; }; }, [store, toast]);
   useEffect(() => {
     if (!toastMsg) return;
     const t = setTimeout(() => setToast(null), toastMsg.undo ? 5000 : 2200);

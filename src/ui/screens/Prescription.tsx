@@ -132,10 +132,10 @@ export function PrescriptionTab({ a }: { a: Admission }) {
           <AiNote>Itens organizados pelo Ronda AI a partir do documento enviado. Confira com a prescrição original; toque em um item para corrigir. O Ronda não prescreve nem altera prescrições.</AiNote>
           <div className="flex wrap" style={{ gap: 6 }}>
             {doc && <button className="btn sm" onClick={() => setShowDoc(!showDoc)}><Icon name="doc" size={15} /> {showDoc ? 'Ocultar' : 'Ver'} documento original</button>}
-            <button className="btn sm danger" onClick={async () => {
+            {store.can('deleteRecords') && <button className="btn sm danger" onClick={async () => {
               const ok = await ask(`Excluir prescrição de ${fmtBR(sel.date)}?`, [{ label: 'Excluir', value: true, danger: true }]);
               if (ok) { store.deletePrescription(sel.id); setSelId(undefined); toast('Prescrição excluída'); }
-            }}><Icon name="trash" size={15} /> Excluir</button>
+            }}><Icon name="trash" size={15} /> Excluir</button>}
           </div>
           {showDoc && doc && <div className="card pre small" style={{ marginTop: 8 }}>{doc.text}</div>}
         </>
