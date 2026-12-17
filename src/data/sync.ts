@@ -6,7 +6,7 @@
 // serve só para entrar na conta (o servidor a conhece) e por isso NÃO é usada para cifrar.
 
 import { b64, importDataKey, openJSON, randomBytes, sealJSON, unb64, type Sealed } from './crypto';
-import type { Kind, SyncSecret, SyncState, Vault } from './vault';
+import { Vault, WrongPinError, type Env, type Kind, type SyncSecret, type SyncState } from './vault';
 import type { Store } from './store';
 import { uid } from '../core/util';
 
@@ -297,7 +297,7 @@ export class SyncEngine {
   }
   private persistSoon() {
     if (this.saveTimer) return;
-    this.saveTimer = setTimeout(() => { this.saveTimer = undefined; void this.persist(); }, 800);
+    this.saveTimer = setTimeout(() => { this.saveTimer = undefined; void this.persist(); }, 30);
   }
   private async persist() {
     if (this.state) await this.vault.saveSyncState(this.state).catch(() => undefined);
@@ -447,4 +447,68 @@ export async function relogin(vault: Vault, password: string, fetchFn?: typeof f
   const ses = await new SupabaseClient(m.url, m.anon, fetchFn).signIn(m.email, password);
   if (ses.userId !== m.userId) throw new SyncError('Esta conta é diferente da conectada neste aparelho.', 'auth');
   await vault.saveSyncSecret({ ...secret, refreshToken: ses.refreshToken, accessToken: ses.accessToken, expiresAt: ses.expiresAt });
+}
+
+export interface CloudLoginOptions { url: string; anon: string; email: string; password: string; passphrase: string; env: Env; fetchFn?: typeof fetch }
+
+/**
+ * Computador compartilhado: entra pela nuvem, sem PIN. Cria um cofre temporário (ou reabre o que ficou
+ * com alterações não enviadas) protegido pela senha de criptografia; os dados vêm da nuvem.
+ */
+export async function cloudLogin(o: CloudLoginOptions): Promise<Vault> {
+  const url = normalizeUrl(o.url);
+  const anon = o.anon.trim();
+  const client = new SupabaseClient(url, anon, o.fetchFn);
+  const email = o.email.trim().toLowerCase();
+  const session = await client.signIn(email, o.password);
+  const rows = await client.fetchRows(session.accessToken, o.env, [META_ID]);
+  if (!rows.length) throw new SyncError(`Não há dados deste ambiente (${o.env === 'demo' ? 'demonstração' : 'produção'}) na nuvem. Conecte primeiro o celular em Ajustes → Sincronização.`, 'setup');
+  const meta = JSON.parse(rows[0].data) as SpaceMeta;
+  const keyRaw = await deriveSyncKeyRaw(o.passphrase, unb64(meta.salt), meta.iterations);
+  const ok = await openJSON<string>(await importDataKey(keyRaw), meta.check).then((t) => t === 'ronda').catch(() => false);
+  if (!ok) throw new SyncError('Senha de criptografia incorreta.', 'key');
+  const existing = await Vault.readMeta(o.env);
+  let v: Vault;
+  try {
+    if (existing && !existing.shared) throw new SyncError('Este computador já tem um cofre normal do Ronda neste ambiente. Entre com o PIN.', 'setup');
+    if (existing) {
+      v = await Vault.unlockShared(o.env, keyRaw).catch((e) => {
+        if (e instanceof WrongPinError) throw new SyncError('Ficaram neste computador alterações de outra conta ou senha de criptografia. Entre com a conta e a senha usadas antes para enviá-las.', 'key');
+        throw e;
+      });
+      if (v.meta.sync && v.meta.sync.userId !== session.userId) { v.close(); throw new SyncError('Ficaram neste computador alterações de outra conta. Entre com a conta usada antes para enviá-las.', 'auth'); }
+    } else {
+      v = await Vault.createShared(o.env, keyRaw);
+    }
+    const deviceId = v.meta.sync?.deviceId ?? uid('dev_');
+    await v.setSync({ url, anon, email, userId: session.userId, space: o.env, deviceId },
+      { refreshToken: session.refreshToken, accessToken: session.accessToken, expiresAt: session.expiresAt, key: b64(keyRaw) });
+    if (!existing) await v.saveSyncState({ lastSeq: 0, seen: {}, pending: {} });
+    return v;
+  } finally { keyRaw.fill(0); }
+}
+
+/**
+ * Ao sair do computador compartilhado: envia o que faltar e só apaga se a nuvem confirmou tudo.
+ * Devolve o número de alterações que ficaram guardadas (cifradas) por falta de envio.
+ */
+export async function endSharedSession(vault: Vault, store: Store): Promise<number> {
+  await store.flush();
+  const e = store.syncEngine as SyncEngine | undefined;
+  if (e) await Promise.race([e.stop(), new Promise((r) => setTimeout(r, 8000))]);
+  const left = e ? e.pendingCount() : Object.keys((await vault.syncState()).pending).length;
+  const env = vault.env;
+  vault.close();
+  if (left === 0 && !store.saveError) { await Vault.wipe(env); return 0; }
+  return left;
+}
+
+/** Na abertura: cofre compartilhado sem pendências é apagado (tudo já está na nuvem). */
+export async function cleanupShared(env: Env): Promise<{ shared: boolean; pending: number }> {
+  const meta = await Vault.readMeta(env);
+  if (!meta?.shared) return { shared: false, pending: 0 };
+  const st = await Vault.readSyncState(env);
+  const pending = st ? Object.keys(st.pending).length : 0;
+  if (!pending) { await Vault.wipe(env); return { shared: true, pending: 0 }; }
+  return { shared: true, pending };
 }

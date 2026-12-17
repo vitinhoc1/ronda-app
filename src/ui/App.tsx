@@ -3,7 +3,7 @@ import { LockScreen } from './Lock';
 import { Store } from '../data/store';
 import type { Vault } from '../data/vault';
 import { seedDemo } from '../data/demo';
-import { startSync } from '../data/sync';
+import { endSharedSession, startSync } from '../data/sync';
 import { Ctx, type ActionItem, type AppCtx, type Route, type TabId, type ToastMsg } from './ctx';
 import { Icon } from './components/Icon';
 import { todayISO } from '../core/util';
@@ -40,6 +40,7 @@ const ROOT: Record<TabId, Route> = {
 export function App() {
   const [vault, setVault] = useState<Vault | null>(null);
   const [store, setStore] = useState<Store | null>(null);
+  const [lockNote, setLockNote] = useState<string | undefined>();
 
   const onUnlocked = useCallback(async (v: Vault, isNew: boolean) => {
     const s = new Store(v);
@@ -55,6 +56,19 @@ export function App() {
   }, []);
 
   const lock = useCallback(async () => {
+    if (store && vault?.meta.shared) {
+      // Computador compartilhado: envia tudo e apaga os dados deste computador
+      store.log('Sessão encerrada (computador compartilhado)');
+      const left = await endSharedSession(vault, store);
+      sessionStorage.removeItem('ronda.stacks');
+      sessionStorage.removeItem('ronda.tab');
+      setLockNote(left
+        ? `Atenção: ${left} alteração(ões) ainda não foram enviadas (sem internet?). Elas ficaram guardadas, cifradas, neste computador. Entre pela nuvem de novo com internet para enviá-las; depois disso tudo é apagado.`
+        : 'Sessão encerrada. Tudo foi enviado para a nuvem e os dados foram apagados deste computador.');
+      setStore(null);
+      setVault(null);
+      return;
+    }
     if (store) {
       store.log('Sessão bloqueada');
       await store.flush();
@@ -66,7 +80,7 @@ export function App() {
     setVault(null);
   }, [store, vault]);
 
-  if (!store || !vault) return <LockScreen onUnlocked={(v, n) => void onUnlocked(v, n)} />;
+  if (!store || !vault) return <LockScreen note={lockNote} onUnlocked={(v, n) => { setLockNote(undefined); void onUnlocked(v, n); }} />;
   return <Shell store={store} env={vault.env} onLock={() => void lock()} />;
 }
 
@@ -109,13 +123,21 @@ function Shell({ store, env, onLock }: { store: Store; env: 'demo' | 'prod'; onL
     const iv = setInterval(() => { if (Date.now() - last > limit()) onLock(); }, 15_000);
     const vis = () => {
       if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); void store.flush(); }
-      else if (hiddenAt && Date.now() - hiddenAt > Math.min(limit(), 60_000)) onLock();
+      // computador compartilhado: trocar de aba (ex.: sistema do hospital) não encerra antes do tempo de inatividade
+      else if (hiddenAt && Date.now() - hiddenAt > (store.vault?.meta.shared ? limit() : Math.min(limit(), 60_000))) onLock();
     };
     const evs = ['pointerdown', 'keydown', 'scroll', 'touchstart'];
     evs.forEach((e) => window.addEventListener(e, bump, { passive: true, capture: true }));
     document.addEventListener('visibilitychange', vis);
     window.addEventListener('pagehide', () => void store.flush());
+    // Avisa antes de fechar a aba se houver alteração ainda não enviada à nuvem
+    const beforeUnload = (e: BeforeUnloadEvent) => {
+      void store.flush();
+      if ((store.syncEngine?.pendingCount() ?? 0) > 0) { e.preventDefault(); e.returnValue = ''; }
+    };
+    window.addEventListener('beforeunload', beforeUnload);
     return () => {
+      window.removeEventListener('beforeunload', beforeUnload);
       clearInterval(iv);
       evs.forEach((e) => window.removeEventListener(e, bump, { capture: true }));
       document.removeEventListener('visibilitychange', vis);

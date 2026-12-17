@@ -8,7 +8,7 @@ import { SETUP_SQL, SyncError, SyncEngine, linkDevice, normalizeUrl, parseProjec
 /** Ajustes → Sincronização: liga o celular e o computador à mesma nuvem cifrada (Supabase). */
 export function SyncSettings() {
   const store = useStore();
-  const { toast, ask, env } = useApp();
+  const { toast, ask, env, lock } = useApp();
   const vault = store.vault!;
   const m = vault.meta.sync;
   const [, refresh] = useState(0);
@@ -84,6 +84,11 @@ export function SyncSettings() {
 
       {m ? (
         <>
+          {vault.meta.shared && (
+            <div className="card small" style={{ borderLeft: '3px solid var(--green)' }}>
+              <b>Computador compartilhado.</b> Ao bloquear (ou após a inatividade), tudo é enviado para a nuvem e apagado deste computador. Se faltar internet, as alterações não enviadas ficam guardadas cifradas e são enviadas na próxima entrada.
+            </div>
+          )}
           <div className="card">
             <div className="flex" style={{ alignItems: 'center' }}>
               <Icon name="cloud" />
@@ -127,7 +132,11 @@ export function SyncSettings() {
           </div>
 
           <Privacy />
-          <button className="btn block danger" onClick={() => void disconnect()}>Desconectar este aparelho</button>
+          {vault.meta.shared ? (
+            <button className="btn block danger" onClick={lock}>Sair e apagar deste computador</button>
+          ) : (
+            <button className="btn block danger" onClick={() => void disconnect()}>Desconectar este aparelho</button>
+          )}
         </>
       ) : (
         <>
@@ -141,6 +150,10 @@ export function SyncSettings() {
           </div>
 
           <Setup />
+
+          <div className="card small">
+            <b>Computador do hospital ou de outras pessoas?</b> Não crie PIN nele. Na tela inicial do Ronda, escolha <b>Computador compartilhado</b> e entre com o código do projeto, a conta e a senha de criptografia: os dados são baixados ao entrar e apagados ao sair.
+          </div>
 
           <div className="section-title">Conectar este aparelho</div>
           <div className="card">

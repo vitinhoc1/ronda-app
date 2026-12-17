@@ -235,6 +235,7 @@ export function SecuritySettings() {
       <div className="card small">
         <b>Proteções ativas:</b> dados cifrados com AES-256-GCM no aparelho; chave protegida pelo PIN e, se ativada, por usuário e senha (PBKDF2, 310 mil iterações); bloqueio automático; registro de auditoria; OCR e IA locais; notificações sem dados do paciente; ambientes de demonstração e produção separados.
       </div>
+      {store.vault?.meta.shared && <div className="card small" style={{ borderLeft: '3px solid var(--green)' }}><b>Computador compartilhado:</b> este acesso não usa PIN, usuários ou Face ID (essas opções valem no seu celular). Ao bloquear, os dados são enviados e apagados deste computador.</div>}
       <div className="section-title">Bloqueio</div>
       <div className="list">
         <div className="row"><div className="grow">Bloquear após inatividade</div>

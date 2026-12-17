@@ -26,6 +26,7 @@ Em **Ajustes → Sincronização** os aparelhos passam a compartilhar os mesmos 
 - **Conflitos:** se os dois aparelhos alterarem o mesmo registro, listas com itens identificados (evoluções, pendências, procedimentos…) são somadas e nos demais campos vale a alteração mais recente.
 - **Preparação (uma vez):** criar o projeto (região São Paulo), rodar o SQL mostrado no app (tabela `ronda_records` com RLS por usuário), criar o usuário em *Authentication* e informar *Project URL* + chave *anon/publishable*. O segundo aparelho usa o **código do projeto** exibido no primeiro.
 - Antes de usar com pacientes reais, confirme com a instituição que é permitido guardar dados de pacientes (cifrados) em nuvem (LGPD).
+- **Computador compartilhado** (hospital): na tela inicial, "Computador compartilhado" entra pela nuvem com código do projeto, conta e senha de criptografia, sem PIN. O cofre local é temporário (chave aberta só pela senha de criptografia). Ao bloquear, inatividade ou "Sair e apagar", tudo é enviado e o cofre é apagado **somente depois que a nuvem confirmar o recebimento**; sem internet, as alterações ficam cifradas no computador e são enviadas na próxima entrada (o app avisa). Fechar a aba com pendências mostra o aviso do navegador; na próxima abertura, se não houver pendências, o que restou é apagado.
 - Sem a sincronização, os dados continuam só no aparelho; o backup cifrado (Ajustes → Segurança) segue disponível.
 
 ## Desenvolvimento

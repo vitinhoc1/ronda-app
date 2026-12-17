@@ -67,7 +67,7 @@ export class Store {
   sync?: { status: 'syncing' | 'ok' | 'offline' | 'error'; message?: string; lastAt?: string; pending: number; email: string };
 
   /** Controle da sincronização em andamento (quando este aparelho está conectado). */
-  syncEngine?: { syncNow(): Promise<void>; stop(): Promise<void> };
+  syncEngine?: { syncNow(): Promise<void>; stop(): Promise<void>; pendingCount(): number };
 
   private listeners = new Set<Listener>();
   private dirty = new Map<string, Kind>();

@@ -21,6 +21,8 @@ export interface VaultMeta {
   users?: UserCred[];
   /** Sincronização (nuvem cifrada): endereço e conta; tokens e chave ficam em `sealed`, cifrados com a chave do cofre. */
   sync?: SyncMeta;
+  /** Computador compartilhado: sem PIN; a chave do cofre só abre com a senha de criptografia da nuvem. */
+  shared?: { wrapped: Sealed };
   createdAt: string;
   failedAttempts: number;
   lockedUntil?: number;
@@ -126,6 +128,42 @@ export class Vault {
     raw.fill(0);
     await setMeta(db, meta);
     return new Vault(env, db, key, meta);
+  }
+
+  /** Cofre temporário de computador compartilhado (apagado ao sair). */
+  static async createShared(env: Env, syncKeyRaw: Uint8Array): Promise<Vault> {
+    const db = await openDB(env);
+    if (await getMeta(db)) { db.close(); throw new Error('Já existe um cofre neste ambiente.'); }
+    const { key, raw } = await newDataKey();
+    const unusable = await importDataKey(randomBytes(32)); // não há PIN neste modo
+    const meta: VaultMeta = {
+      version: 1, env, salt: b64(randomBytes(16)), iterations: 1, wrappedByPin: await seal(unusable, raw),
+      shared: { wrapped: await seal(await keyFromSecret(syncKeyRaw, 'ronda-shared'), raw) },
+      createdAt: new Date().toISOString(), failedAttempts: 0,
+    };
+    raw.fill(0);
+    await setMeta(db, meta);
+    return new Vault(env, db, key, meta);
+  }
+
+  static async unlockShared(env: Env, syncKeyRaw: Uint8Array): Promise<Vault> {
+    const db = await openDB(env);
+    const meta = await getMeta(db);
+    if (!meta?.shared) { db.close(); throw new Error('Cofre de computador compartilhado inexistente.'); }
+    let raw: Uint8Array;
+    try { raw = await open(await keyFromSecret(syncKeyRaw, 'ronda-shared'), meta.shared.wrapped); } catch { db.close(); throw new WrongPinError(); }
+    const key = await importDataKey(raw);
+    raw.fill(0);
+    return new Vault(env, db, key, meta);
+  }
+
+  /** Lê o estado da sincronização sem desbloquear (só ids e números; nada clínico). */
+  static async readSyncState(env: Env): Promise<SyncState | undefined> {
+    const db = await openDB(env);
+    try {
+      const tx = db.transaction('meta', 'readonly');
+      return (await req(tx.objectStore('meta').get('sync-state'))) as SyncState | undefined;
+    } finally { db.close(); }
   }
 
   static async unlockWithPin(env: Env, pin: string): Promise<Vault> {

@@ -4,10 +4,12 @@ import { validatePin } from '../data/crypto';
 import { Logo, Icon } from './components/Icon';
 import { platformAuthAvailable, unlockSecret } from '../services/passkey';
 import { tap } from '../services/haptics';
+import { cleanupShared } from '../data/sync';
+import { CloudLogin } from './CloudLogin';
 
-type Mode = 'loading' | 'choose' | 'setup' | 'confirm' | 'unlock';
+type Mode = 'loading' | 'choose' | 'setup' | 'confirm' | 'unlock' | 'cloud';
 
-export function LockScreen({ onUnlocked }: { onUnlocked: (v: Vault, isNew: boolean) => void }) {
+export function LockScreen({ onUnlocked, note }: { onUnlocked: (v: Vault, isNew: boolean) => void; note?: string }) {
   const [env, setEnv] = useState<Env>(() => (localStorage.getItem('ronda.env') as Env) || 'demo');
   const [mode, setMode] = useState<Mode>('loading');
   const [pin, setPin] = useState('');
@@ -22,14 +24,21 @@ export function LockScreen({ onUnlocked }: { onUnlocked: (v: Vault, isNew: boole
   const [user, setUser] = useState('');
   const [pw, setPw] = useState('');
 
+  const [sharedPending, setSharedPending] = useState(0);
+
   useEffect(() => {
     (async () => {
+      // computador compartilhado: se tudo já foi enviado, apaga o que restou; senão pede para entrar pela nuvem
+      const sh = await cleanupShared(env);
+      setSharedPending(sh.pending);
+      if (sh.pending) { setMode('cloud'); return; }
+      if (localStorage.getItem('ronda.device') === 'shared' && !(await Vault.readMeta(env))) { setMode('cloud'); return; }
       const meta = await Vault.readMeta(env);
       setHasPasskey(!!meta?.passkey);
       setHasPassword(usersOf(meta).length > 0);
       setBioAvail(await platformAuthAvailable());
       const known = localStorage.getItem('ronda.env');
-      setMode(meta ? 'unlock' : known ? 'setup' : 'choose');
+      setMode((m) => (m === 'cloud' ? m : meta ? 'unlock' : known ? 'setup' : 'choose'));
     })().catch((e) => { setErr(String(e)); setMode('choose'); });
   }, [env]);
 
@@ -121,6 +130,14 @@ export function LockScreen({ onUnlocked }: { onUnlocked: (v: Vault, isNew: boole
 
   if (mode === 'loading') return <div className="lock"><Logo size={84} /></div>;
 
+  if (mode === 'cloud') {
+    return (
+      <CloudLogin env={env} setEnv={(e) => { setEnv(e); setErr(''); }} note={note} pending={sharedPending}
+        onUnlocked={(v) => onUnlocked(v, false)}
+        onBack={sharedPending ? undefined : () => { localStorage.removeItem('ronda.device'); setMode(localStorage.getItem('ronda.env') ? 'setup' : 'choose'); void Vault.readMeta(env).then((m) => { if (m) setMode('unlock'); }); }} />
+    );
+  }
+
   if (mode === 'choose') {
     return (
       <div className="lock">
@@ -136,6 +153,8 @@ export function LockScreen({ onUnlocked }: { onUnlocked: (v: Vault, isNew: boole
             Ambiente de uso real
           </button>
           <p className="tiny">Começa vazio. Dados cifrados e mantidos apenas neste aparelho. Use conforme a LGPD e as políticas da sua instituição; o Ronda não substitui o prontuário oficial.</p>
+          <button className="btn block" onClick={() => { setEnv('prod'); setMode('cloud'); }}><Icon name="cloud" size={18} /> Computador compartilhado</button>
+          <p className="tiny">Entra pela nuvem (sincronização), sem PIN. Nada fica neste computador ao sair.</p>
         </div>
       </div>
     );
@@ -197,6 +216,8 @@ export function LockScreen({ onUnlocked }: { onUnlocked: (v: Vault, isNew: boole
           Trocar para {env === 'demo' ? 'produção' : 'demonstração'}
         </button>
       </div>
+      {note && <p className="small" style={{ maxWidth: 340 }}>{note}</p>}
+      {mode === 'setup' && <button className="navbtn" style={{ color: '#9cc4ff' }} onClick={() => setMode('cloud')}>Computador compartilhado: entrar pela nuvem</button>}
       {mode === 'unlock' && <ForgotPin hasPassword={hasPassword} env={env} onDone={() => { setMode('setup'); setPin(''); }} />}
     </div>
   );

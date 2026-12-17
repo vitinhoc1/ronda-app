@@ -3,7 +3,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { describe, expect, it } from 'vitest';
 import { Vault } from '../src/data/vault';
 import { Store } from '../src/data/store';
-import { SyncEngine, linkDevice, mergeValues, parseProjectCode, projectCode, normalizeUrl } from '../src/data/sync';
+import { SyncEngine, cleanupShared, cloudLogin, endSharedSession, linkDevice, mergeValues, parseProjectCode, projectCode, normalizeUrl } from '../src/data/sync';
 // @ts-expect-error módulo JS de teste
 import { createMockSupabase } from './mock-supabase.mjs';
 
@@ -116,4 +116,52 @@ describe('sincronização cifrada entre aparelhos', () => {
     expect(parseProjectCode('lixo')).toBeUndefined();
     expect(normalizeUrl('abc.supabase.co/rest/v1/')).toBe('https://abc.supabase.co');
   });
+
+  it('computador compartilhado: entra pela nuvem, envia e só apaga quando tudo foi confirmado', async () => {
+    const mock = createMockSupabase(ANON);
+    const phone = await device();
+    const a = phone.s.createPatientAdmission({ name: 'Paciente Compartilhado Ficticio', age: 50, sex: 'F' }, { bedKey: 'E1|1310' });
+    await phone.s.flush();
+    await linkDevice(phone.v, phone.s, { url: URL_, anon: ANON, email: 'm@e.com', password: 'conta-123', passphrase: 'frase secreta longa', create: true, fetchFn: mock.fetchFn, iterations: ITER });
+    const ePhone = new SyncEngine(phone.v, phone.s, mock.fetchFn, 0);
+    await ePhone.start();
+
+    // computador do hospital (IndexedDB próprio, sem cofre)
+    (globalThis as { indexedDB: IDBFactory }).indexedDB = new IDBFactory();
+    const opts = { url: URL_, anon: ANON, email: 'm@e.com', password: 'conta-123', passphrase: 'frase secreta longa', env: 'prod' as const, fetchFn: mock.fetchFn };
+    await expect(cloudLogin({ ...opts, passphrase: 'errada errada' })).rejects.toThrow(/criptografia incorreta/);
+    await expect(cloudLogin({ ...opts, env: 'demo' })).rejects.toThrow(/Não há dados/);
+    expect(await Vault.readMeta('prod')).toBeUndefined(); // nada criado após falhas
+    const v = await cloudLogin(opts);
+    expect(v.meta.shared).toBeTruthy();
+    let s = new Store(v); await s.load();
+    let e = new SyncEngine(v, s, mock.fetchFn, 0); s.syncEngine = e; await e.start();
+    expect(s.patientOf(s.activeAdmissions()[0]).name).toBe('Paciente Compartilhado Ficticio');
+    s.addTask(a.id, 'Feito no computador do hospital');
+    expect(await endSharedSession(v, s)).toBe(0);
+    expect(await Vault.readMeta('prod')).toBeUndefined(); // apagado do computador
+    await ePhone.syncNow();
+    expect(phone.s.admissions.get(a.id)!.tasks.map((t) => t.text)).toContain('Feito no computador do hospital');
+
+    // sem internet ao sair: NÃO apaga; na próxima entrada envia e continua
+    const v2 = await cloudLogin(opts);
+    s = new Store(v2); await s.load();
+    let online = true;
+    const flaky: typeof fetch = (i, init) => (online ? mock.fetchFn(i, init) : Promise.reject(new TypeError('offline')));
+    e = new SyncEngine(v2, s, flaky, 0); s.syncEngine = e; await e.start();
+    online = false;
+    s.addTask(a.id, 'Feito sem internet');
+    expect(await endSharedSession(v2, s)).toBeGreaterThan(0);
+    expect((await cleanupShared('prod')).pending).toBeGreaterThan(0); // continua guardado
+    await expect(cloudLogin({ ...opts, passphrase: 'outra frase longa' })).rejects.toThrow(/criptografia incorreta/);
+    online = true;
+    const v3 = await cloudLogin(opts);
+    s = new Store(v3); await s.load();
+    expect(s.admissions.get(a.id)!.tasks.map((t) => t.text)).toContain('Feito sem internet');
+    e = new SyncEngine(v3, s, mock.fetchFn, 0); s.syncEngine = e; await e.start();
+    expect(await endSharedSession(v3, s)).toBe(0);
+    expect((await cleanupShared('prod')).shared).toBe(false);
+    await ePhone.syncNow();
+    expect(phone.s.admissions.get(a.id)!.tasks.map((t) => t.text)).toContain('Feito sem internet');
+  }, 30000);
 });
