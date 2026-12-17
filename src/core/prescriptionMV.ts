@@ -155,7 +155,7 @@ export function parseMVPrescription(pages: PdfItem[][], fullText = ''): ParsedMV
   const ft = fullText.replace(/\r/g, '');
   const dm = ft.match(/Prescri[cç][aã]o\.*:\s*\d*\s*Data:\s*(\d{1,2}\/\d{1,2}\/\d{4})/i) ?? ft.match(/\bData:\s*(\d{1,2}\/\d{1,2}\/\d{4})/i);
   const name = ft.match(/Atendimento:\s*\d+\s*-?\s*([A-ZÀ-Ú' ]+?)\s+Interna[cç][aã]o/i)?.[1]?.trim();
-  const bed = ft.match(/Leito\.*:\s*([0-9A-Z]+(?:\s*-\s*[A-Z0-9]+)?)/i)?.[1]?.replace(/\s+/g, ' ');
+  const bed = ft.match(/Leito\.*:\s*([0-9A-Z]+(?:\s+\d{1,4}[A-Z]?\b)?(?:\s*-\s*[A-Z0-9]+)?)/i)?.[1]?.replace(/\s+/g, ' ');
   return { date: dm ? parseBRDate(dm[1]) : undefined, items: items.filter((i) => i.text), skipped, patientName: name, bed };
 }
 
@@ -177,10 +177,13 @@ function buildItem(start: PdfItem, region: PdfItem[], cols: Cols, section: strin
   const main: string[] = [];
   const obs: string[] = [];
   const subs: string[][] = [];
-  let mode: 'main' | 'obs' | 'just' | 'sub' = 'main';
+  let mode: 'main' | 'obs' | 'just' | 'sub' | 'subobs' = 'main';
   let markerY = -Infinity;
   for (const l of dLines) {
     const txt = join(l);
+    // observação de material/diluente ("|-> AGULHA …" / "Obs.: AGULHA …"): repete o nome, não é do item
+    if (/^Obs\.?:/i.test(txt) && (mode === 'sub' || mode === 'subobs')) { mode = 'subobs'; continue; }
+    if (mode === 'subobs' && !/^(\|->|Justificativa:)/i.test(txt)) continue;
     if (/^Obs\.?:/i.test(txt)) { mode = 'obs'; markerY = Math.max(markerY, l[0].y); const t = txt.replace(/^Obs\.?:\s*/i, ''); if (t && t !== '.') obs.push(t); continue; }
     if (/^Justificativa:/i.test(txt)) { mode = 'just'; markerY = Math.max(markerY, l[0].y); continue; }
     if (/^\|->/.test(txt)) { mode = 'sub'; markerY = Math.max(markerY, l[0].y); subs.push([txt.replace(/^\|->\s*/, '')]); continue; }
@@ -372,7 +375,7 @@ export function parseMVPrescriptionText(text: string): ParsedMV {
   }
   finish();
   const name = text.match(/Atendimento:\s*\d+\s*-?\s*([A-ZÀ-Ú' ]+?)\s+Interna[cç][aã]o/i)?.[1]?.trim();
-  const bed = text.match(/Leito\.*:\s*([0-9A-Z]+(?:\s*-\s*[A-Z0-9]+)?)/i)?.[1]?.replace(/\s+/g, ' ');
+  const bed = text.match(/Leito\.*:\s*([0-9A-Z]+(?:\s+\d{1,4}[A-Z]?\b)?(?:\s*-\s*[A-Z0-9]+)?)/i)?.[1]?.replace(/\s+/g, ' ');
   const dm = text.match(/Prescri[cç][aã]o\.*:\s*\d*\s*Data:\s*(\d{1,2}\/\d{1,2}\/\d{4})/i);
   return { date: dm ? parseBRDate(dm[1]) : undefined, items: items.filter((i) => i.text), skipped, patientName: name, bed };
 }
