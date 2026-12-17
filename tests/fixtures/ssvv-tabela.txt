@@ -1,0 +1,107 @@
+SINAL	17/12/2026 ÀS 14:30	17/12/2026 ÀS 07:30	17/12/2026 ÀS 02:30	16/12/2026 ÀS 19:30	16/12/2026 ÀS 14:24	16/12/2026 ÀS 07:30	16/12/2026 ÀS 06:00	16/12/2026 ÀS 01:00
+TEMPERATURA (M2BR)	
+status
+36,1 (GRAUS CELSIUS)
+status
+35,8 (GRAUS CELSIUS)
+status
+36,2 (GRAUS CELSIUS)
+status
+34,5 (GRAUS CELSIUS)
+status
+36,1 (GRAUS CELSIUS)
+status
+36,1 (GRAUS CELSIUS)
+status
+36,5 (GRAUS CELSIUS)
+status
+36,7 (GRAUS CELSIUS)
+FREQUENCIA CARDIACA	
+sinal_menos
+59,0 (BPM)
+sinal_menos
+60,0 (BPM)
+sinal_menos
+61,0 (BPM)
+sinal_menos
+56,0 (BPM)
+sinal_menos
+54,0 (BPM)
+sinal_menos
+54,0 (BPM)
+sinal_menos
+52,0 (BPM)
+sinal_menos
+56,0 (BPM)
+PRESSÃO ART SISTÓLICA (M2BR)	
+status
+120,0 (MMHG)
+status
+110,0 (MMHG)
+status
+120,0 (MMHG)
+status
+120,0 (MMHG)
+status
+120,0 (MMHG)
+status
+136,0 (MMHG)
+status
+130,0 (MMHG)
+status
+130,0 (MMHG)
+PRESSÃO ART DIASTÓLICA (M2BR)	
+status
+80,0 (MMHG)
+status
+70,0 (MMHG)
+status
+70,0 (MMHG)
+status
+70,0 (MMHG)
+status
+68,0 (MMHG)
+status
+99,0 (MMHG)
+status
+80,0 (MMHG)
+status
+80,0 (MMHG)
+SATURAÇÃO DE O2 (M2BR)	
+status
+94,0 (%)
+status
+94,0 (%)
+status
+92,0 (%)
+status
+94,0 (%)
+status
+93,0 (%)
+status
+93,0 (%)
+status
+95,0 (%)
+status
+97,0 (%)
+FREQUÊNCIA RESPIRATÓRIA (M2BR)	
+status
+16,0 (IRPM)
+status
+17,0 (IRPM)
+status
+20,0 (IRPM)
+status
+19,0 (IRPM)
+0,0
+0,0
+0,0
+0,0
+GLICEMIA (M2BR)	
+0,0
+status
+81,0 (MG/DL)
+status
+85,0 (MG/DL)
+status
+164,0 (MG/DL)

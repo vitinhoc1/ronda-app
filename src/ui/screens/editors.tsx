@@ -9,6 +9,7 @@ import { useApp, useStore } from '../ctx';
 import { fmtBR, fmtDateTime, poDay, poLabel, uid, upper } from '../../core/util';
 import { suggestTasksFromConduct } from '../../core/tasks';
 import { parseVitals } from '../../core/prontuario';
+import { alertsText, mergeVitalSeries, parseVitalsTable, vitalAlerts, vitalsPeriod, vitalsSummary, type VitalPoint } from '../../core/vitals';
 import { Icon } from '../components/Icon';
 
 export function ProcedureEditor({ a, proc, onClose, initialTab = 'dados' }: { a: Admission; proc?: Procedure; onClose: () => void; initialTab?: 'dados' | 'descricao' }) {
@@ -191,6 +192,19 @@ export function VitalsExamEditor({ a, onClose }: { a: Admission; onClose: () => 
   const [v, setV] = useState<VitalSigns>(existingV ?? {});
   const [e, setE] = useState<Partial<PhysicalExam>>(existingE ?? {});
   const [quick, setQuick] = useState('');
+  const [table, setTable] = useState<VitalPoint[] | null>(null);
+  const fill = () => {
+    const t = parseVitalsTable(quick);
+    if (t.length) { setTable(t); return; } // tabela do sistema (várias aferições)
+    setTable(null);
+    const p = parseVitals(quick);
+    if (p) setV({ ...v, ...Object.fromEntries(Object.entries(p).filter(([, x]) => x)) });
+  };
+  const addTable = () => {
+    if (!table) return;
+    store.updateAdmission(a.id, (adm) => { adm.vitalSeries = mergeVitalSeries(adm.vitalSeries, table, uid('vs_')); }, `Sinais vitais importados (${table.length} aferições)`);
+    onClose();
+  };
   const last = [...a.physicalExams].filter((x) => x.date < visitDate).sort((x, y) => (x.at < y.at ? 1 : -1))[0];
   const save = () => {
     const now = new Date().toISOString();
@@ -212,12 +226,19 @@ export function VitalsExamEditor({ a, onClose }: { a: Admission; onClose: () => 
   );
   return (
     <Sheet title={`SSVV e exame físico · ${fmtBR(visitDate)}`} onClose={onClose} full right={<button className="navbtn bold" onClick={save}>Salvar</button>}>
-      <Field label="Colar/ditar sinais vitais" hint="Ex.: PA 120x80 FC 88 FR 16 TAX 36,4 SAT 97% HGT 132">
-        <div className="flex">
-          <input className="input" value={quick} onChange={(ev) => setQuick(ev.target.value)} />
-          <button className="btn sm" onClick={() => { const p = parseVitals(quick); if (p) setV({ ...v, ...Object.fromEntries(Object.entries(p).filter(([, x]) => x)) }); }}>Preencher</button>
-        </div>
+      <Field label="Colar/ditar sinais vitais" hint="Ex.: PA 120x80 FC 88 FR 16 TAX 36,4 SAT 97% HGT 132 — ou cole a tabela de sinais vitais do sistema (várias datas/horas)">
+        <textarea className="textarea small" style={{ minHeight: 60 }} value={quick} onChange={(ev) => { setQuick(ev.target.value); setTable(null); }} aria-label="Colar sinais vitais" />
+        <button className="btn sm" style={{ marginTop: 6 }} disabled={!quick.trim()} onClick={fill}>Ler</button>
       </Field>
+      {table && (
+        <div className="card tight" style={{ borderLeft: '3px solid var(--accent)' }}>
+          <div className="small bold">Tabela: {table.length} aferições · {vitalsPeriod(table)}</div>
+          <div className="small mono" style={{ marginTop: 4 }}>{vitalsSummary(table)}</div>
+          {vitalAlerts(table).length > 0 && <div className="small" style={{ marginTop: 4, color: 'var(--red)', fontWeight: 600 }}>ALTERAÇÕES: {alertsText(vitalAlerts(table))}</div>}
+          <div className="tiny faint" style={{ marginTop: 4 }}>"0,0" = não aferido (fica fora do resumo e dos alertas).</div>
+          <button className="btn primary block" style={{ marginTop: 8 }} onClick={addTable}><Icon name="plus" size={16} /> Adicionar ao prontuário</button>
+        </div>
+      )}
       <div className="grid3">
         {num('temp', 'Temp')}{num('fc', 'FC')}{num('fr', 'FR')}
         {num('pas', 'PAS')}{num('pad', 'PAD')}{num('pam', 'PAM')}

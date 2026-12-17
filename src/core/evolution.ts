@@ -8,6 +8,7 @@ import { bedLabel } from './beds';
 import { formatLabLine, formatSelectedDates, currentLabs, lineItems, abnormality } from './labs/format';
 import { formatImagingHeader } from './imaging';
 import { formatVitals } from './prontuario';
+import { latestVitalBatch, vitalsBlock } from './vitals';
 import { openTasks } from './tasks';
 import { ageFrom, daysBetween, dihDay, fmtBR, poDay, poLabel, upper } from './util';
 
@@ -160,7 +161,7 @@ export function buildRecordText(c: Ctx, ref: ISODate, labDate?: ISODate): string
     `PROCEDIMENTOS CIRÚRGICOS:\n${procedureLines(a, ref, a.procedures.map((p) => p.id)).join('\n')}`,
     `ANTIBIOTICOTERAPIA:\n${antibioticLines(a, ref).join('\n')}`,
     `DISPOSITIVOS:\n${deviceLines(a, ref).join('\n')}`,
-    `SINAIS VITAIS${v ? ` (${fmtBR(v.date)})` : ''}: ${formatVitals(v)}`,
+    `SINAIS VITAIS${v ? ` (${fmtBR(v.date)})` : ''}: ${formatVitals(v)}${a.vitalSeries?.length ? `\n${vitalsBlock(latestVitalBatch(a.vitalSeries))}` : ''}`,
     `EXAME FÍSICO${ex ? ` (${fmtBR(ex.date)})` : ''}:\n${ex ? physicalExamText(ex) : ''}`,
     `EVOLUÇÃO${lastEvo ? ` (${fmtBR(lastEvo.date)})` : ''}:\n${lastEvo ? lastEvo.sections?.evolucao ?? '' : 'AINDA NÃO REGISTRADA'}`,
     `EXAMES LABORATORIAIS:\n${cur.date ? formatLabLine(c.labs, cur.date) : ''}`,

@@ -206,6 +206,8 @@ export interface Admission {
   evolutions: Evolution[];
   physicalExams: PhysicalExam[];
   vitals: (VitalSigns & { date: ISODate; at: ISODateTime })[];
+  /** Aferições importadas da tabela de sinais vitais do sistema (uma por data/hora); `batch` = cada colagem. */
+  vitalSeries?: { at: ISODateTime; v: VitalSigns; batch?: string }[];
   tasks: Task[];
   bedHistory: BedMove[];
   postOp: PostOpDay[];

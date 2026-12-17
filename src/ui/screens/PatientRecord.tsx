@@ -10,6 +10,7 @@ import { bedLabel } from '../../core/beds';
 import { antibioticLines, buildRecordText, deviceLines, identificationLine, imagingText, lastConduct, physicalExamText, dihLine } from '../../core/evolution';
 import { currentLabs, formatLabLine } from '../../core/labs/format';
 import { formatVitals } from '../../core/prontuario';
+import { alertsText, latestVitalBatch, vitalAlerts, vitalsPeriod, vitalsSummary } from '../../core/vitals';
 import { fmtBR, fmtDateTime, poDay, poLabel, upper } from '../../core/util';
 import { AntibioticEditor, ClinicalEditor, ConductEditor, DeviceEditor, ProcedureEditor, VitalsExamEditor } from './editors';
 
@@ -31,6 +32,7 @@ export function RecordTab({ a, onSearch }: { a: Admission; onSearch: () => void 
   const lastEvo = [...a.evolutions].sort((x, y) => (x.at < y.at ? 1 : -1))[0];
   const lastExam = [...a.physicalExams].sort((x, y) => (x.at < y.at ? 1 : -1))[0];
   const lastVitals = [...a.vitals].sort((x, y) => (x.at < y.at ? 1 : -1))[0];
+  const series = latestVitalBatch(a.vitalSeries);
   const cd = lastConduct(a);
   const edit = (e: Editor) => (ev?: React.MouseEvent) => { ev?.preventDefault(); setEd(e); };
   const EditBtn = ({ e, label = 'Editar' }: { e: Editor; label?: string }) => <button className="btn sm" onClick={edit(e)} aria-label={label}><Icon name={label === 'Editar' ? 'edit' : 'plus'} size={14} />{label !== 'Editar' && label}</button>;
@@ -101,7 +103,14 @@ export function RecordTab({ a, onSearch }: { a: Admission; onSearch: () => void 
           )) : <Empty>Nenhum dispositivo</Empty>}
         </Collapsible>
         <Collapsible id="r-ssvv" title="SINAIS VITAIS" right={<EditBtn e={{ k: 'vitals' }} label="Registrar" />}>
-          {lastVitals ? <>{formatVitals(lastVitals)}<div className="tiny faint">{fmtBR(lastVitals.date)}{lastVitals.date < visitDate ? ' · não são de hoje' : ''}</div></> : <Empty>Não registrados</Empty>}
+          {series.length > 0 && (
+            <div style={{ marginBottom: lastVitals ? 8 : 0 }}>
+              <div className="mono small">{vitalsSummary(series)}</div>
+              {vitalAlerts(series).length > 0 && <div className="small" style={{ color: 'var(--red)', fontWeight: 600, marginTop: 2 }}>ALTERAÇÕES: {alertsText(vitalAlerts(series))}</div>}
+              <div className="tiny faint">{vitalsPeriod(series)} · {series.length} aferições (tabela do sistema)</div>
+            </div>
+          )}
+          {lastVitals ? <>{formatVitals(lastVitals)}<div className="tiny faint">{fmtBR(lastVitals.date)}{lastVitals.date < visitDate ? ' · não são de hoje' : ''}</div></> : !series.length && <Empty>Não registrados</Empty>}
         </Collapsible>
         <Collapsible id="r-ef" title="EXAME FÍSICO" right={<EditBtn e={{ k: 'vitals' }} label="Registrar" />}>
           {lastExam ? <>{physicalExamText(lastExam)}<div className="tiny faint">{fmtDateTime(lastExam.at)}{lastExam.date < visitDate ? ' · exame anterior: reavaliar hoje' : ''}</div></> : <Empty>Não registrado</Empty>}
