@@ -43,6 +43,11 @@ self.addEventListener('activate', (e) => {
 
 self.addEventListener('message', (e) => { if (e.data === 'warm') e.waitUntil(warmHeavy()); });
 
+/** Resolve com undefined se a promessa não responder a tempo (o cache do iOS às vezes trava). */
+function within(p, ms) {
+  return Promise.race([p.catch(() => undefined), new Promise((r) => setTimeout(r, ms))]);
+}
+
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;
@@ -50,17 +55,18 @@ self.addEventListener('fetch', (e) => {
   // Só os arquivos do próprio app. Requisições externas (ex.: integração laboratorial) nunca são cacheadas.
   if (url.origin !== self.location.origin) return;
   if (url.pathname.endsWith('/version.json') || url.pathname.endsWith('/sw.js')) return; // sempre da rede
+  // Recuperação da tela de carregamento (?r=, ?p=): sempre direto da rede
+  if (/[?&](r|p)=\d+/.test(url.search)) return;
   if (req.mode === 'navigate') {
-    // Abre na hora com a versão instalada (sem tela branca em rede lenta).
+    // Abre na hora com a versão instalada (sem tela branca em rede lenta); se o cache não responder, usa a rede.
     e.respondWith(
-      caches.open(CACHE)
-        .then((c) => c.match('./index.html', MATCH))
+      within(caches.open(CACHE).then((c) => c.match('./index.html', MATCH)), 3000)
         .then((hit) => hit || fetch(req)),
     );
     return;
   }
   e.respondWith(
-    caches.match(req, MATCH).then((hit) => hit || fetch(req).then((r) => {
+    within(caches.match(req, MATCH), 3000).then((hit) => hit || fetch(req).then((r) => {
       if (r.ok && HEAVY.some((f) => url.href.split('?')[0] === new URL(f, self.location.href).href)) {
         const copy = r.clone();
         caches.open(RT).then((c) => c.put(req, copy)).catch(() => undefined);

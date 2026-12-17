@@ -21,7 +21,13 @@ class Boundary extends Component<{ children: ReactNode }, { error?: Error }> {
   }
 }
 
-createRoot(document.getElementById('root')!).render(
+// Marca que o app iniciou (boot-check.js tenta se recuperar se isso não acontecer).
+// Se o script foi carregado de novo pela recuperação, a segunda cópia não faz nada.
+const W = window as unknown as { __rondaBooted?: boolean };
+const duplicate = !!W.__rondaBooted;
+W.__rondaBooted = true;
+
+if (!duplicate) createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <Boundary>
       <App />
@@ -29,7 +35,7 @@ createRoot(document.getElementById('root')!).render(
   </StrictMode>,
 );
 
-if ('serviceWorker' in navigator && import.meta.env.PROD) {
+if (!duplicate && 'serviceWorker' in navigator && import.meta.env.PROD) {
   const hadController = !!navigator.serviceWorker.controller;
   let pendingReload = false;
   // Recarrega só quando seguro: sem janela de edição aberta e sem campo em edição.
