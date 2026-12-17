@@ -213,6 +213,7 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
         {rec.merged.procedimentos && check('procedures', 'Procedimentos cirúrgicos', parseProcedures(rec.merged.procedimentos).map((p) => `${p.name}${p.date ? ` (${fmtBR(p.date)})` : ' (sem data)'}`).join('\n'))}
         {rec.merged.atb && check('atb', 'Antibioticoterapia', parseAntibiotics(rec.merged.atb, refDate).map((x) => `${x.drug}${x.start ? ` desde ${fmtBR(x.start)}` : ''}`).join('\n'))}
         {rec.blocks.some((b) => b.sections.labs) && check('labs', 'Exames laboratoriais (organizados por data; sem duplicar)', rec.blocks.filter((b) => b.sections.labs).map((b) => `${b.date ? fmtBR(b.date) : single && refDate ? fmtBR(refDate) : 's/ data'}: ${b.sections.labs!.slice(0, 120)}`).join('\n') + (labNotes.length ? `\n⚠️ ${labNotes.join(' ')}` : ''))}
+        {rec.merged.interconsultas && <div className="row"><div className="grow"><div className="small"><b>Interconsultas</b> <span className="muted">(ficam no texto da evolução importada)</span></div><div className="muted small pre">{rec.merged.interconsultas.slice(0, 400)}</div></div></div>}
         {rec.merged.complementares && check('imaging', 'Exames complementares (resumo para revisão)', rec.merged.complementares.slice(0, 300))}
       </div>
       <button className="btn block" onClick={() => setShowRaw(!showRaw)}>{showRaw ? 'Ocultar' : 'Ver'} texto reconhecido</button>

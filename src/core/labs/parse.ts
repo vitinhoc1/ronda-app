@@ -41,7 +41,7 @@ export function stripHtml(input: string): string {
     .replace(/<\s*br\s*\/?>/gi, '\n')
     .replace(/<\s*\/\s*(p|div|tr|li|h\d|table|thead|tbody|section)\s*>/gi, '\n')
     .replace(/<\s*(td|th)[^>]*>/gi, '\t')
-    .replace(/<[^>]+>/g, '')
+    .replace(/<\/?[a-zA-Z][^<>]*>/g, '') // só marcações reais: "TEC < 3 SEG" e "TFG > 90" ficam
     .replace(/&(#x?[0-9a-f]+|\w+);/gi, (m, e: string) => {
       if (e[0] === '#') {
         const code = e[1].toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
@@ -220,7 +220,18 @@ export function parseLabText(
   const results: ParsedLab[] = [];
   const warnings: string[] = [];
 
-  for (const rawLine0 of lines) {
+  // ano para datas curtas ("- 11/12: HB …"): o da data de referência; se ficar no futuro, ano anterior
+  const refISO = opts.defaultDate ?? new Date().toISOString().slice(0, 10);
+  const fullShort = (d: string, m: string) => {
+    let y = +refISO.slice(0, 4);
+    const iso = `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+    if (iso > refISO) y--;
+    return `${d.padStart(2, '0')}/${m.padStart(2, '0')}/${y}`;
+  };
+  for (const rawLine00 of lines) {
+    const rawLine0 = rawLine00
+      .replace(/^(\s*[-•*]?\s*)(\d{1,2})\/(\d{1,2})(?![\d/])(?=\s*[:\-–]|\s+[A-Z])/i, (_m, pre: string, d: string, mo: string) => `${pre}${fullShort(d, mo)}`)
+      .replace(/([|;]\s*[-•]?\s*)(\d{1,2})\/(\d{1,2})(?![\d/])(?=\s*:)/g, (_m, pre: string, d: string, mo: string) => `${pre}${fullShort(d, mo)}`);
     // Urina 1 / EAS na mesma linha do sangue ("… | URINA 1 … | LEUCO 27000"): leucócitos e hemácias
     // urinários não são do hemograma — ficam fora (o texto continua no documento).
     const um = foldSameLength(rawLine0).match(URINE);
@@ -266,6 +277,11 @@ export function parseLabText(
       continue;
     }
 
+    // Linha que começa com a data ("- 12/12/2026: HB 13,0 | …"): vale para esta linha e as seguintes
+    const lead = dates[0];
+    if (lead && cands[0].start > lead.index && /^[\s\-•*]*$/.test(folded.slice(0, lead.index))) {
+      ctx.date = lead.iso; ctx.time = lead.time; ctx.columnDates = undefined; ctx.corrected = false;
+    }
     for (let ci = 0; ci < cands.length; ci++) {
       const c = cands[ci];
       const segEnd = ci + 1 < cands.length ? cands[ci + 1].start : line.length;

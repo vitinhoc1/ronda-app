@@ -8,7 +8,7 @@ import { parseBRDate } from './util';
 export type SectionKey =
   | 'identificacao' | 'dih' | 'hd' | 'ap' | 'meds' | 'alergias' | 'hpma' | 'procedimentos' | 'atb'
   | 'dispositivos' | 'evolucao' | 'sinaisVitais' | 'exameFisico' | 'labs' | 'complementares'
-  | 'condutas' | 'pendencias' | 'cirurgicos' | 'habitos' | 'familiares';
+  | 'condutas' | 'pendencias' | 'cirurgicos' | 'habitos' | 'familiares' | 'interconsultas';
 
 const HEADERS: [RegExp, SectionKey][] = [
   [/^IDENTIFICA[CÇ][AÃ]O|^ID\b/, 'identificacao'],
@@ -25,7 +25,7 @@ const HEADERS: [RegExp, SectionKey][] = [
   [/^ATB\b|^ANTIBI[OÓ]TICO(TERAPIA|S)?/, 'atb'],
   [/^DISPOSITIVOS?\b|^DRENOS?\b|^ACESSOS?\b/, 'dispositivos'],
   [/^EVOLU[CÇ][AÃ]O\b(?!.*(DIURNA|NOTURNA|M[EÉ]DICA))|^S\b|^SUBJETIVO/, 'evolucao'],
-  [/^SSVV|^SINAIS VITAIS|^SV\b|^DADOS VITAIS/, 'sinaisVitais'],
+  [/^SSVV|^SINAIS VITAIS|^SV\b|^DADOS VITAIS|^CONTROLES?\b/, 'sinaisVitais'],
   [/^EF\b|^E\.F\.|^EXAME F[IÍ]SICO|^O\b|^OBJETIVO/, 'exameFisico'],
   [/^LABS?\b|^LABORAT[OÓ]RIO|^EXAMES LABORATORIAIS|^EXAMES DE LABORAT/, 'labs'],
   [/^EXAMES COMPLEMENTARES|^EXAMES DE IMAGEM|^IMAGEM|^COMPLEMENTARES/, 'complementares'],
@@ -102,7 +102,7 @@ export function splitEvolutions(text: string): ParsedEvolutionBlock[] {
 }
 
 /** Marcadores de tópico no início/fim da linha: "# HDA:", "• COMORBIDADES:", "# SMU #". */
-const LEAD_MARK = /^[\s#•*>●▪◦·]+|^-\s+/;
+const LEAD_MARK = /^[\s#•*>●▪◦·º°]+|^-\s*(?=[A-Z0-9À-Ú])/;
 const TRAIL_MARK = /\s*#+\s*$/;
 /** Cabeçalhos que costumam vir no meio da linha ("CIRURGIAS PRÉVIAS: NEGA HÁBITOS E VÍCIOS: NEGA"). */
 const INLINE_HEADER = /(?:^|[\s|•;])(?=(H[AÁ]BITOS( E V[IÍ]CIOS)?|ALERGIAS?|MEDICA[CÇ][OÕ]ES (EM USO|DE USO CONT[IÍ]NUO)|MUC|CIRURGIAS PR[EÉ]VIAS|ANTECEDENTES (CIR[UÚ]RGICOS|FAMILIARES|PESSOAIS)|COMORBIDADES|HDA|HPMA|HD|CD|EXAME F[IÍ]SICO|SSVV|SINAIS VITAIS)\s*:)/g;
@@ -134,6 +134,19 @@ export function splitSections(text: string): Partial<Record<SectionKey, string>>
     const line = rawLine.replace(LEAD_MARK, '').trim();
     if (!line) continue;
     const f = foldSameLength(line);
+    // "# DIH 11/12" (sem dois-pontos)
+    if (/^D\.?I\.?H\.?\s+\d{1,2}\/\d{1,2}/.test(f)) { out.dih = line.replace(/^D\.?I\.?H\.?\s+/i, ''); cur = 'dih'; continue; }
+    // "# IC CARDIOLOGIA PELO DR …: (RESPOSTA IC: …)" — interconsultas
+    if (/^(IC|INTERCONSULTAS?)\s+(COM |DA |DE |COM A )?[A-Z]{4,}/.test(f)) {
+      out.interconsultas = out.interconsultas ? `${out.interconsultas}\n${line}` : line;
+      cur = 'interconsultas';
+      continue;
+    }
+    // Dentro do exame físico, "AP:" (ausculta pulmonar), "AC:" (cardíaca) etc. não são antecedentes
+    if (cur === 'exameFisico' && /^(AP|AC|ACV|AR|ABD|EXT|NEURO|PELE)\s*:/.test(f)) {
+      out.exameFisico = `${out.exameFisico ?? ''}\n${line}`.trim();
+      continue;
+    }
     // "NEGA ALERGIAS" sem cabeçalho
     if (/^(NEGA|NEGOU|NAO TEM|SEM|DESCONHECE) ALERGIAS?\b/.test(f)) {
       out.alergias = out.alergias ? `${out.alergias}\n${line}` : line;
@@ -230,6 +243,12 @@ export function parseIdentification(text: string): ParsedRecord['identification'
   return id;
 }
 
+/** Sinais vitais de um momento; resumo em faixas ("FC 52–61") não vira valor único. */
+function pointVitals(text: string | undefined): VitalSigns | undefined {
+  if (!text || /\d\s*[–—-]\s*\d/.test(text)) return undefined;
+  return parseVitals(text);
+}
+
 /** Texto antes da primeira seção (onde ficam nome, idade, leito): evita pegar "HÁ 4 ANOS" da história. */
 function headerText(text: string): string {
   const lines = text.split('\n');
@@ -265,7 +284,17 @@ export function parseRecord(input: string): ParsedRecord {
 
   const identification = parseIdentification(merged.identificacao ?? headerText(text));
   const dihM = foldSameLength(merged.dih ?? text).match(/(?:DIH|INTERNA[CÇ][AÃ]O|ADMISS[AÃ]O)\s*(?:EM)?\s*:?\s*(\d{1,2}\/\d{1,2}\/\d{2,4})/);
-  const admitDate = parseBRDate(dihM?.[1] ?? merged.dih?.match(/\d{1,2}\/\d{1,2}\/\d{2,4}/)?.[0]);
+  let admitDate = parseBRDate(dihM?.[1] ?? merged.dih?.match(/\d{1,2}\/\d{1,2}\/\d{2,4}/)?.[0]);
+  if (!admitDate && merged.dih) {
+    // "DIH 11/12": sem ano — o mais recente que não esteja no futuro
+    const m = merged.dih.match(/^(\d{1,2})\/(\d{1,2})(?!\/)/);
+    if (m) {
+      const now = new Date();
+      let y = now.getFullYear();
+      if (+m[2] > now.getMonth() + 1 || (+m[2] === now.getMonth() + 1 && +m[1] > now.getDate())) y--;
+      admitDate = parseBRDate(`${m[1]}/${m[2]}/${y}`);
+    }
+  }
 
   if (blocks.length > 1 && !latest?.date) warnings.push('Não foi possível identificar a data da evolução mais recente.');
   if (!admitDate) warnings.push('Data de internação não identificada: confirme antes de salvar.');
@@ -277,7 +306,7 @@ export function parseRecord(input: string): ParsedRecord {
     blocks,
     latest,
     merged,
-    vitals: parseVitals(latest?.sections.sinaisVitais ?? merged.sinaisVitais),
+    vitals: pointVitals(latest?.sections.sinaisVitais ?? merged.sinaisVitais) ?? parseVitals((latest?.sections.exameFisico ?? merged.exameFisico ?? '').split('\n').slice(0, 2).join(' ')),
     warnings,
   };
 }
