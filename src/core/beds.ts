@@ -33,13 +33,34 @@ export function bedToken(s: string): string {
     .replace(/\d+/g, (d) => String(parseInt(d, 10)));
 }
 
-export function bedKeyOf(sectorId: string, bed: string): string {
-  return `${sectorId}|${bed}`;
+/** Letras opcionais de subdivisão de um leito (ex.: 1310 A, 1310 B). */
+export const BED_LETTERS = ['A', 'B', 'C', 'D', 'E'] as const;
+
+/** Chave "setor|leito" ou "setor|leito|letra" (letra opcional A–E dentro do leito). */
+export function bedKeyOf(sectorId: string, bed: string, letter?: string): string {
+  return letter ? `${sectorId}|${bed}|${letter}` : `${sectorId}|${bed}`;
 }
 
-export function splitBedKey(key: string): { sectorId: string; bed: string } {
-  const i = key.indexOf('|');
-  return { sectorId: key.slice(0, i), bed: key.slice(i + 1) };
+export function splitBedKey(key: string): { sectorId: string; bed: string; letter?: string } {
+  const [sectorId, bed, letter] = key.split('|');
+  return { sectorId, bed: bed ?? '', letter: letter || undefined };
+}
+
+/** Chave do leito sem a letra. */
+export function baseBedKey(key: string): string {
+  const { sectorId, bed } = splitBedKey(key);
+  return bedKeyOf(sectorId, bed);
+}
+
+/** Leito como exibido: "1310 A" (ou só "1310"). */
+export function bedDisplay(key: string): string {
+  const { bed, letter } = splitBedKey(key);
+  return letter ? `${bed} ${letter}` : bed;
+}
+
+/** O leito cadastrado já traz letra própria (ex.: "514 A")? Então não se subdivide. */
+export function bedHasOwnLetter(bed: string): boolean {
+  return /\s*[-/]?\s*[A-Z]$/i.test(bed) && /\d/.test(bed);
 }
 
 export interface BedMatch {
@@ -112,7 +133,9 @@ export function identifyBed(raw: string | undefined, sectors: Sector[]): BedMatc
   while ((mm = re.exec(n))) {
     const num = String(parseInt(mm[1], 10));
     const withLetter = mm[2] ? pick(num + mm[2], hint) : undefined;
-    const m = withLetter ?? pick(num, hint);
+    let m = withLetter ?? pick(num, hint);
+    // "1310 - A": leito 1310 cadastrado sem letra → subdivisão A–E
+    if (m && !withLetter && mm[2] && (BED_LETTERS as readonly string[]).includes(mm[2]) && !bedHasOwnLetter(m.bed)) m = { ...m, key: bedKeyOf(m.sectorId, m.bed, mm[2]) };
     if (m) found.push(m);
   }
   const uniq = Array.from(new Map(found.map((f) => [f.key, f])).values());
@@ -127,11 +150,12 @@ function escapeRe(s: string) {
 /** Posição de ordenação (setor, leito) conforme a sequência personalizada. */
 export function bedRank(bedKey: string | undefined, sectors: Sector[]): [number, number] {
   if (!bedKey) return [sectors.length + 1, 0];
-  const { sectorId, bed } = splitBedKey(bedKey);
+  const { sectorId, bed, letter } = splitBedKey(bedKey);
   const si = sectors.findIndex((s) => s.id === sectorId);
   if (si < 0) return [sectors.length + 1, 0];
   const bi = sectors[si].beds.indexOf(bed);
-  return [si, bi < 0 ? sectors[si].beds.length + 1 : bi];
+  const li = letter ? BED_LETTERS.indexOf(letter as never) + 1 : 0;
+  return [si, (bi < 0 ? sectors[si].beds.length + 1 : bi) * 10 + li];
 }
 
 export function compareByVisitOrder<T extends { bedKey?: string; name?: string }>(sectors: Sector[]) {
@@ -156,9 +180,9 @@ export function sectorOf(bedKey: string | undefined): string {
 
 export function bedLabel(bedKey: string | undefined, sectors: Sector[], raw?: string): string {
   if (!bedKey) return raw ? `${raw} (?)` : 'Sem leito';
-  const { sectorId, bed } = splitBedKey(bedKey);
+  const { sectorId } = splitBedKey(bedKey);
   const s = sectors.find((x) => x.id === sectorId);
-  return `${s?.name ?? sectorId} · ${bed}`;
+  return `${s?.name ?? sectorId} · ${bedDisplay(bedKey)}`;
 }
 
 /** Leitos ocupados por mais de um paciente ativo. */

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { StatusIcons } from '../components/Status';
 import { useApp, useStore } from '../ctx';
 import { Icon, Logo } from '../components/Icon';
-import { bedConflicts, bedKeyOf, splitBedKey } from '../../core/beds';
+import { baseBedKey, bedConflicts, bedDisplay, bedKeyOf, splitBedKey } from '../../core/beds';
 import { taskCounts } from '../../core/tasks';
 import { abnormality } from '../../core/labs/format';
 import { addDays, ageFrom, dihDay, fmtBR, norm, poDay, poLabel, todayISO } from '../../core/util';
@@ -166,20 +166,21 @@ export function VisitHome() {
       {conflicts.size > 0 && (
         <div className="warn-note" style={{ marginTop: 10 }}>
           <Icon name="alert" size={16} />
-          <span>Possível conflito de ocupação: {[...conflicts.keys()].map((k) => k.replace('|', ' ')).join(', ')}. Verifique os leitos.</span>
+          <span>Possível conflito de ocupação: {[...conflicts.keys()].map((k) => k.replaceAll('|', ' ')).join(', ')}. Verifique os leitos.</span>
         </div>
       )}
 
       {s.sectors.map((sec) => {
         const list = bySector.get(sec.id) ?? [];
         const collapsed = s.collapsedSectors.includes(sec.id);
-        const occupied = new Set(active.filter((a) => a.bedKey?.startsWith(sec.id + '|')).map((a) => a.bedKey));
+        const occupied = new Set(active.filter((a) => a.bedKey?.startsWith(sec.id + '|'))
+          .map((a) => baseBedKey(a.bedKey!)));
         const free = sec.beds.filter((b) => !occupied.has(bedKeyOf(sec.id, b)));
         if (!list.length && !(s.showAvailableBeds && filter === 'todos' && !q)) return null;
         // intercala leitos livres na sequência física quando solicitado
         const rows: ({ a: Admission } | { free: string })[] = s.showAvailableBeds && filter === 'todos' && !q
           ? sec.beds.flatMap((b): ({ a: Admission } | { free: string })[] => {
-            const here = list.filter((a) => a.bedKey === bedKeyOf(sec.id, b));
+            const here = list.filter((a) => a.bedKey && baseBedKey(a.bedKey) === bedKeyOf(sec.id, b));
             return here.length ? here.map((a) => ({ a })) : [{ free: b }];
           })
           : list.map((a) => ({ a }));
@@ -245,7 +246,7 @@ function PatientRow({ a, conflict, crit, abn }: { a: Admission; conflict: boolea
   const po = lastSurg ? poDay(lastSurg.date, visitDate) : undefined;
   const visited = a.visitedDates.includes(visitDate);
   const recentMove = a.bedHistory.length > 1 && a.bedHistory[a.bedHistory.length - 1].at.slice(0, 10) >= visitDate.slice(0, 10) && !visited;
-  const bed = a.bedKey ? splitBedKey(a.bedKey).bed : a.bedRaw ?? '?';
+  const bed = a.bedKey ? bedDisplay(a.bedKey) : a.bedRaw ?? '?';
   return (
     <button className="row" onClick={() => push({ r: 'patient', id: a.id })}>
       <div className={`bedpill ${visited ? 'visited' : ''}`}>{bedShort(bed)}</div>

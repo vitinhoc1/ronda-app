@@ -45,7 +45,7 @@ Stack: Vite + React + TypeScript, sem backend. OCR com Tesseract.js (português,
 ## O que está implementado
 
 - **Visita**: painel do dia (internados por setor, pendências, solicitadas, feitas, visitados, novos resultados, críticos, altas previstas, aguardando cirurgia), atalhos, busca e filtros, setores recolhíveis, leitos livres opcionais, alerta de conflito de leito, seção de classificação manual.
-- **Ordem física dos leitos** (Sala de Emergência 514 A→E; Urgência Maca 1→18; E1; E2; B2; CT, nas sequências definidas), editável em Ajustes → Setores e leitos.
+- **Ordem física dos leitos** (Sala de Emergência 514 A→E; Urgência Maca 1→18; E1; E2; B2; CT, nas sequências definidas), editável em Ajustes → Setores e leitos. Cada leito pode ter, opcionalmente, a letra A–E (ex.: 1310 A, 1310 B), escolhida no cadastro do paciente ou em Mudar de leito; "1310 - A" vindo de listas e prescrições é reconhecido.
 - **Importar lista por foto/print/PDF/texto**: OCR local, conciliação (novos, transferências, possíveis duplicidades, homônimos, leitos não reconhecidos), tela de conferência; **nenhum paciente é removido automaticamente**.
 - **Paciente**: cabeçalho compacto (DIH, PO, pendências, críticos, alergias), abas Visão geral, Prontuário, Evolução, Exames, Imagem, Cirúrgico, Histórico e Pendências; navegação anterior/próximo na ordem dos leitos; busca contextual.
 - **Pendências** com círculo de 3 estados (pendente → solicitada → concluída), edição inline, exclusão com desfazer, reordenação por arraste, prioridade, prazo, observação e histórico.

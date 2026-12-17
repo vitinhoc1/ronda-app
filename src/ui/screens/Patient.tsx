@@ -10,7 +10,8 @@ import { NavBar, Segmented, Sheet, Empty, Field } from '../components/ui';
 import { Icon } from '../components/Icon';
 import { TaskList } from '../components/TaskList';
 import { LabLine } from '../components/Labs';
-import { bedLabel, identifyBed, splitBedKey } from '../../core/beds';
+import { baseBedKey, bedDisplay, bedHasOwnLetter, bedKeyOf, bedLabel, identifyBed, splitBedKey } from '../../core/beds';
+import { LetterChips } from './PatientForm';
 import { taskCounts } from '../../core/tasks';
 import { abnormality, currentLabs } from '../../core/labs/format';
 import { ageFrom, daysBetween, dihDay, fmtBR, fmtDateTime, poDay, poLabel } from '../../core/util';
@@ -141,7 +142,7 @@ export function PatientHeader({ a }: { a: Admission }) {
         <div style={{ minWidth: 0 }}>
           <div className="name"><StatusIcons a={a} />{p.name}</div>
           <div className="muted small">
-            {[age !== undefined ? `${age} anos` : 'Idade não informada', p.sex === 'M' ? 'Masc.' : p.sex === 'F' ? 'Fem.' : '', sector, a.bedKey ? splitBedKey(a.bedKey).bed : a.bedRaw].filter(Boolean).join(' · ')}
+            {[age !== undefined ? `${age} anos` : 'Idade não informada', p.sex === 'M' ? 'Masc.' : p.sex === 'F' ? 'Fem.' : '', sector, a.bedKey ? bedDisplay(a.bedKey) : a.bedRaw].filter(Boolean).join(' · ')}
           </div>
         </div>
         {a.status !== 'active' && <span className="tag red">{OUTCOME_LABEL[a.status]}</span>}
@@ -242,6 +243,8 @@ function MoveBed({ a, onClose }: { a: Admission; onClose: () => void }) {
     onClose();
   };
   const match = raw ? identifyBed(raw, sectors) : undefined;
+  const occBase = new Map([...occupied].map(([k, n]) => [baseBedKey(k), n]));
+  const cur = a.bedKey ? splitBedKey(a.bedKey) : undefined;
   return (
     <Sheet title="Mudar de leito" onClose={onClose} full>
       <Field label="Digite o leito" hint={raw ? (match ? `Reconhecido: ${bedLabel(match.key, sectors)}` : 'Não reconhecido – será enviado para classificação manual') : 'Ex.: 514 B, Maca 4, 2323'}>
@@ -250,15 +253,20 @@ function MoveBed({ a, onClose }: { a: Admission; onClose: () => void }) {
           <button className="btn primary" disabled={!raw.trim()} onClick={() => move(match?.key, match ? undefined : raw.trim())}>Mover</button>
         </div>
       </Field>
+      {cur && !bedHasOwnLetter(cur.bed) && (
+        <Field label={`Letra no leito ${cur.bed}`}>
+          <LetterChips label={false} value={cur.letter} onChange={(l) => move(bedKeyOf(cur.sectorId, cur.bed, l))} />
+        </Field>
+      )}
       {sectors.map((s) => (
         <div key={s.id}>
           <div className="section-title">{s.name}</div>
           <div className="flex wrap" style={{ gap: 6 }}>
             {s.beds.map((b) => {
               const key = `${s.id}|${b}`;
-              const occ = occupied.get(key);
+              const occ = occBase.get(key);
               return (
-                <button key={b} className={`chip ${a.bedKey === key ? 'on' : occ ? 'orange' : ''}`} onClick={() => move(key)} title={occ ? `Ocupado: ${occ}` : 'Livre'}>
+                <button key={b} className={`chip ${a.bedKey && baseBedKey(a.bedKey) === key ? 'on' : occ ? 'orange' : ''}`} onClick={() => move(key)} title={occ ? `Ocupado: ${occ}` : 'Livre'}>
                   {b}{occ ? ' •' : ''}
                 </button>
               );

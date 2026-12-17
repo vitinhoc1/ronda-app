@@ -3,7 +3,7 @@ import type { Sex } from '../../core/types';
 import { useApp, useStore } from '../ctx';
 import { AutoText, Field, NavBar, Toggle } from '../components/ui';
 import { Icon } from '../components/Icon';
-import { bedLabel, identifyBed } from '../../core/beds';
+import { BED_LETTERS, bedDisplay, bedHasOwnLetter, bedLabel, identifyBed, splitBedKey } from '../../core/beds';
 import { fmtBR, nameKey, todayISO } from '../../core/util';
 
 export function PatientForm({ id }: { id?: string }) {
@@ -13,7 +13,7 @@ export function PatientForm({ id }: { id?: string }) {
   const p = a ? store.patientOf(a) : undefined;
   const [f, setF] = useState(() => ({
     name: p?.name ?? '', birthDate: p?.birthDate ?? '', age: p?.age?.toString() ?? '', sex: (p?.sex ?? '') as Sex, prontuario: p?.prontuario ?? '',
-    atendimento: a?.atendimento ?? '', bed: a?.bedKey ? a.bedKey.split('|')[1] : a?.bedRaw ?? '', bedKey: a?.bedKey ?? '', admitDate: a?.admitDate ?? '',
+    atendimento: a?.atendimento ?? '', bed: a?.bedKey ? bedDisplay(a.bedKey) : a?.bedRaw ?? '', bedKey: a?.bedKey ?? '', admitDate: a?.admitDate ?? '',
     diagnosisMain: a?.clinical.diagnosisMain ?? '', diagnosesSecondary: a?.clinical.diagnosesSecondary ?? '', comorbidities: a?.clinical.comorbidities ?? '',
     meds: a?.clinical.meds ?? '', allergies: a?.clinical.allergies ?? '', surgicalHistory: a?.clinical.surgicalHistory ?? '', hpma: a?.clinical.hpma ?? '',
     expectedDischarge: a?.expectedDischarge ?? '', awaitingSurgery: a?.awaitingSurgery ?? false,
@@ -21,7 +21,9 @@ export function PatientForm({ id }: { id?: string }) {
   const set = (k: keyof typeof f, v: unknown) => setF({ ...f, [k]: v });
   const sectors = store.settings.sectors;
   const match = f.bed ? identifyBed(f.bed, sectors) : undefined;
-  const bedKey = f.bedKey && f.bedKey.split('|')[1] === f.bed ? f.bedKey : match?.key;
+  const bedKey = f.bedKey && bedDisplay(f.bedKey) === f.bed ? f.bedKey : match?.key;
+  const bedParts = bedKey ? splitBedKey(bedKey) : undefined;
+  const setLetter = (l?: string) => { if (bedParts) setF({ ...f, bed: l ? `${bedParts.bed} ${l}` : bedParts.bed, bedKey: '' }); };
 
   const save = async () => {
     if (!f.name.trim()) { toast('Informe o nome do paciente'); return; }
@@ -105,6 +107,7 @@ export function PatientForm({ id }: { id?: string }) {
           <input className="input" value={f.bed} onChange={(e) => setF({ ...f, bed: e.target.value, bedKey: '' })} list="beds-list" autoComplete="off" />
           <datalist id="beds-list">{sectors.flatMap((s) => s.beds.map((b) => <option key={s.id + b} value={b}>{s.name}</option>))}</datalist>
         </Field>
+        {bedParts && !bedHasOwnLetter(bedParts.bed) && <LetterChips value={bedParts.letter} onChange={setLetter} />}
         <div className="grid2">
           <Field label="Data de internação"><input type="date" className="input" value={f.admitDate} onChange={(e) => set('admitDate', e.target.value)} /></Field>
           <Field label="Previsão de alta"><input type="date" className="input" value={f.expectedDischarge} onChange={(e) => set('expectedDischarge', e.target.value)} /></Field>
@@ -122,6 +125,17 @@ export function PatientForm({ id }: { id?: string }) {
         <Field label="História da moléstia atual"><AutoText value={f.hpma} onChange={(v) => set('hpma', v)} minRows={3} /></Field>
       </div>
       <p className="tiny faint">Campos não informados permanecem vazios. Nenhum dado é presumido.</p>
+    </div>
+  );
+}
+
+/** Subdivisão opcional do leito (A–E). */
+export function LetterChips({ value, onChange, label = true }: { value?: string; onChange: (l?: string) => void; label?: boolean }) {
+  return (
+    <div className="chips" style={{ margin: label ? '-4px 0 10px' : 0, flexWrap: 'wrap' }} aria-label="Letra do leito">
+      {label && <span className="tiny muted" style={{ alignSelf: 'center', marginRight: 4 }}>Letra do leito:</span>}
+      <button type="button" className={`chip ${!value ? 'on' : ''}`} onClick={() => onChange(undefined)}>Sem</button>
+      {BED_LETTERS.map((l) => <button key={l} type="button" className={`chip ${value === l ? 'on' : ''}`} onClick={() => onChange(l)}>{l}</button>)}
     </div>
   );
 }

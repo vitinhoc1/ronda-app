@@ -1,3 +1,4 @@
+import { bedDisplay } from '../../core/beds';
 import { useEffect, useState } from 'react';
 import { StatusCard } from '../components/Status';
 import { useApp, useStore } from '../ctx';
@@ -103,7 +104,7 @@ export function VisitMode() {
         <div className="chips" style={{ marginTop: 8 }}>
           {list.map((x, i) => (
             <button key={x.id} className={`chip ${x.id === a.id ? 'on' : x.visitedDates.includes(visitDate) ? 'green' : ''}`} onClick={() => goTo(x.id)} aria-label={`Paciente ${i + 1}`}>
-              {(x.bedKey?.split('|')[1] ?? x.bedRaw ?? '?').replace(/^Maca\s*/i, 'M')}
+              {(x.bedKey ? bedDisplay(x.bedKey) : x.bedRaw ?? '?').replace(/^Maca\s*/i, 'M')}
             </button>
           ))}
         </div>
