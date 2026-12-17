@@ -20,7 +20,8 @@ self.addEventListener('fetch', (e) => {
   // Only the app's own static files. External requests (e.g. lab integration) are never cached.
   if (url.origin !== self.location.origin) return;
   if (req.mode === 'navigate') {
-    e.respondWith(fetch(req).catch(() => caches.match('./index.html', { ignoreSearch: true, ignoreVary: true }).then((r) => r || caches.match('./'))));
+    // no-store: ignora o cache HTTP do GitHub Pages (10 min), para que cada abertura pegue a versão nova
+    e.respondWith(fetch(req.url, { cache: 'no-store', credentials: 'same-origin' }).catch(() => caches.match('./index.html', { ignoreSearch: true, ignoreVary: true }).then((r) => r || caches.match('./'))));
     return;
   }
   e.respondWith(caches.match(req, { ignoreSearch: true, ignoreVary: true }).then((hit) => hit || fetch(req)));

@@ -30,7 +30,24 @@ createRoot(document.getElementById('root')!).render(
 );
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  const hadController = !!navigator.serviceWorker.controller;
+  let pendingReload = false;
+  // Recarrega só quando seguro: sem janela de edição aberta e sem campo em edição.
+  const safeToReload = () => !document.querySelector('.sheet') && !(document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement);
+  const tryReload = () => { if (pendingReload && safeToReload()) setTimeout(() => location.reload(), 600); };
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController) return; // primeira instalação: nada a atualizar
+    pendingReload = true;
+    tryReload();
+  });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => undefined);
+    navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' }).then((reg) => {
+      // iOS reabre o app sem recarregar: procura versão nova sempre que ele volta ao primeiro plano
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState !== 'visible') return;
+        reg.update().catch(() => undefined);
+        tryReload();
+      });
+    }).catch(() => undefined);
   });
 }
