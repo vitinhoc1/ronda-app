@@ -86,11 +86,19 @@ export function seedDemo(store: Store, today = todayISO()) {
     store.updateAdmission(id, (a) => {
       a.procedures.push({ id: uid('pr_'), name: 'Gastrectomia subtotal com reconstrução em Y de Roux', date: d(-6), status: 'realizado', showInEvolution: true, history: [] });
       a.devices.push({ id: uid('dv_'), kind: 'SNE', insertedAt: d(-6) });
-      a.devices.push({ id: uid('dv_'), kind: 'SVD', insertedAt: d(-6) });
+      const svd = { id: uid('dv_'), kind: 'SVD', insertedAt: d(-6) };
+      a.devices.push(svd);
+      const now = new Date().toISOString();
+      const diu = [900, 1250, 1600, 1450, 1800, 2100];
+      const bh = [1800, 1200, 650, 300, -200, -450];
+      diu.forEach((v, i) => a.postOp.push({ id: uid('po_'), date: d(-5 + i), drenos: [], diurese: 'Presente', diureseMl: v, balancoHidrico: bh[i] }));
+      a.outputs = diu.map((v, i) => ({ id: uid('out_'), deviceId: svd.id, date: d(-5 + i), ml: v, aspecto: 'Citrino', at: now }));
     });
+    labs(id, [[-6, '11,8', '9.800', '4,2'], [-5, '10,9', '14.600', '18,5'], [-4, '10,1', '16.900', '24,3'], [-3, '9,6', '15.100', '19,8'], [-2, '9,3', '12.700', '14,1'], [-1, '9,1', '11.300', '9,6']]
+      .map(([dd, hb, leu, pcr]) => `Coleta: ${br(d(dd as number))}\nHemoglobina ${hb}\nLeucócitos ${leu}\nPCR ${pcr}`).join('\n'));
     store.addTask(id, 'Retirar sonda vesical');
     store.addTask(id, 'Solicitar avaliação da Cirurgia Vascular', 'alta');
-    labs(id, `Coleta: ${br(d(0))}\nHemoglobina 8,9\nLeucócitos 10.200\nPlaquetas 140.000\nAlbumina 2,6\nCA 19-9 54\nCEA 7,9\nPotássio 3,4\nMagnésio 1,4\nSódio 137`);
+    labs(id, `Coleta: ${br(d(0))}\nHemoglobina 8,9\nLeucócitos 10.200\nPCR 7,2\nPlaquetas 140.000\nAlbumina 2,6\nCA 19-9 54\nCEA 7,9\nPotássio 3,4\nMagnésio 1,4\nSódio 137`);
   }, { diagnosisMain: 'Adenocarcinoma gástrico', comorbidities: 'ICC, FA', meds: 'Varfarina (suspensa), carvedilol', allergies: 'Nega' });
 
   add('Fabio Exemplo Teste', 51, 'M', 'CT|117', 0, (id) => {

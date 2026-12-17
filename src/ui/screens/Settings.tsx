@@ -3,7 +3,7 @@ import { useApp, useStore } from '../ctx';
 import { Field, NavBar, Toggle, downloadText } from '../components/ui';
 import { Icon, Logo } from '../components/Icon';
 import { Vault, WrongPinError } from '../../data/vault';
-import { validatePin } from '../../data/crypto';
+import { validatePassword, validatePin, validateUser } from '../../data/crypto';
 import { platformAuthAvailable, registerPasskey } from '../../services/passkey';
 import { setHaptics } from '../../services/haptics';
 import { fmtDateTime, uid } from '../../core/util';
@@ -171,6 +171,12 @@ export function SecuritySettings() {
   const [hasPk, setHasPk] = useState(!!store.vault?.meta.passkey);
   const [pinForBio, setPinForBio] = useState('');
   const [backupPin, setBackupPin] = useState('');
+  const [pwUser, setPwUser] = useState(store.vault?.meta.password?.user ?? '');
+  const [pwNew, setPwNew] = useState('');
+  const [pwConf, setPwConf] = useState('');
+  const [pwPin, setPwPin] = useState('');
+  const [hasPw, setHasPw] = useState(!!store.vault?.meta.password);
+  const [pwBusy, setPwBusy] = useState(false);
   const [exportAllowed, setExportAllowed] = useState(localStorage.getItem('ronda.exportAllowed') === '1');
   const fileRef = useRef<HTMLInputElement>(null);
   useEffect(() => { void platformAuthAvailable().then(setBio); }, []);
@@ -189,6 +195,18 @@ export function SecuritySettings() {
       store.log('Desbloqueio biométrico ativado');
       toast('Face ID / Touch ID ativado');
     } catch (e) { toast(e instanceof WrongPinError ? 'PIN incorreto' : e instanceof Error ? e.message : String(e)); }
+  };
+  const savePassword = async () => {
+    const e = validateUser(pwUser) ?? validatePassword(pwNew) ?? (pwNew !== pwConf ? 'As senhas não conferem.' : null);
+    if (e) { toast(e); return; }
+    setPwBusy(true);
+    try {
+      await store.vault!.setPassword(pwPin, pwUser, pwNew);
+      store.log(hasPw ? 'Senha alterada' : 'Acesso por usuário e senha ativado');
+      toast(hasPw ? 'Usuário e senha atualizados' : 'Agora você também pode entrar com usuário e senha');
+      setHasPw(true); setPwUser(store.vault!.meta.password!.user); setPwNew(''); setPwConf(''); setPwPin('');
+    } catch (err) { toast(err instanceof WrongPinError ? 'PIN atual incorreto' : String(err)); }
+    finally { setPwBusy(false); }
   };
   const exportBackup = async () => {
     await store.flush();
@@ -224,7 +242,7 @@ export function SecuritySettings() {
     <div className="screen with-nav">
       <NavBar title="Segurança e privacidade" />
       <div className="card small">
-        <b>Proteções ativas:</b> dados cifrados com AES-256-GCM no aparelho; chave derivada do PIN (PBKDF2, 310 mil iterações); bloqueio automático; registro de auditoria; OCR e IA locais; notificações sem dados do paciente; ambientes de demonstração e produção separados.
+        <b>Proteções ativas:</b> dados cifrados com AES-256-GCM no aparelho; chave protegida pelo PIN e, se ativada, por usuário e senha (PBKDF2, 310 mil iterações); bloqueio automático; registro de auditoria; OCR e IA locais; notificações sem dados do paciente; ambientes de demonstração e produção separados.
       </div>
       <div className="section-title">Bloqueio</div>
       <div className="list">
@@ -239,6 +257,23 @@ export function SecuritySettings() {
         {!hasPk && bio && (
           <div className="row"><input className="input" type="password" inputMode="numeric" placeholder="PIN atual" value={pinForBio} onChange={(e) => setPinForBio(e.target.value)} /><button className="btn sm primary" disabled={pinForBio.length < 6} onClick={() => void enableBio()}>Ativar</button></div>
         )}
+      </div>
+      <div className="section-title">Usuário e senha</div>
+      <div className="card">
+        <div className="small muted" style={{ marginBottom: 8 }}>{hasPw ? <>Ativado para o usuário <b>{store.vault?.meta.password?.user}</b>. Na tela de bloqueio escolha “PIN” ou “Usuário e senha”.</> : 'Opção extra de entrada: o PIN numérico continua funcionando como hoje.'}</div>
+        <form onSubmit={(e) => { e.preventDefault(); void savePassword(); }} className="col" style={{ gap: 8 }}>
+          <input className="input" aria-label="Usuário" placeholder="Usuário" autoComplete="username" autoCapitalize="off" autoCorrect="off" spellCheck={false} value={pwUser} onChange={(e) => setPwUser(e.target.value)} />
+          <div className="grid2">
+            <input className="input" type="password" aria-label={hasPw ? 'Nova senha' : 'Senha'} placeholder={hasPw ? 'Nova senha' : 'Senha'} autoComplete="new-password" value={pwNew} onChange={(e) => setPwNew(e.target.value)} />
+            <input className="input" type="password" aria-label="Confirmar senha" placeholder="Confirmar senha" autoComplete="new-password" value={pwConf} onChange={(e) => setPwConf(e.target.value)} />
+          </div>
+          <input className="input" type="password" inputMode="numeric" aria-label="PIN atual para confirmar" placeholder="PIN atual (para confirmar)" autoComplete="off" value={pwPin} onChange={(e) => setPwPin(e.target.value)} />
+          <div className="tiny faint">Mínimo de 8 caracteres, com letras e números. A senha não é guardada: ela apenas protege a chave que cifra os dados.</div>
+          <div className="flex" style={{ gap: 8 }}>
+            <button type="submit" className="btn primary grow" disabled={pwBusy || !pwUser.trim() || !pwNew || !pwConf || pwPin.length < 6}>{hasPw ? 'Salvar novo usuário/senha' : 'Ativar usuário e senha'}</button>
+            {hasPw && <button type="button" className="btn danger" onClick={async () => { await store.vault!.disablePassword(); setHasPw(false); localStorage.setItem('ronda.login', 'pin'); store.log('Acesso por usuário e senha desativado'); toast('Usuário e senha desativados'); }}>Desativar</button>}
+          </div>
+        </form>
       </div>
       <div className="section-title">Alterar PIN</div>
       <div className="card">

@@ -17,11 +17,16 @@ export function LockScreen({ onUnlocked }: { onUnlocked: (v: Vault, isNew: boole
   const [shake, setShake] = useState(false);
   const [hasPasskey, setHasPasskey] = useState(false);
   const [bioAvail, setBioAvail] = useState(false);
+  const [hasPassword, setHasPassword] = useState(false);
+  const [usePw, setUsePw] = useState(() => localStorage.getItem('ronda.login') === 'senha');
+  const [user, setUser] = useState('');
+  const [pw, setPw] = useState('');
 
   useEffect(() => {
     (async () => {
       const meta = await Vault.readMeta(env);
       setHasPasskey(!!meta?.passkey);
+      setHasPassword(!!meta?.password);
       setBioAvail(await platformAuthAvailable());
       const known = localStorage.getItem('ronda.env');
       setMode(meta ? 'unlock' : known ? 'setup' : 'choose');
@@ -78,7 +83,7 @@ export function LockScreen({ onUnlocked }: { onUnlocked: (v: Vault, isNew: boole
 
   // No computador: digitar o PIN pelo teclado (números, Backspace, Enter)
   useEffect(() => {
-    if (mode !== 'setup' && mode !== 'confirm' && mode !== 'unlock') return;
+    if ((mode !== 'setup' && mode !== 'confirm' && mode !== 'unlock') || pwMode) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey || e.altKey) return;
       if (/^[0-9]$/.test(e.key)) { e.preventDefault(); press(e.key); }
@@ -96,6 +101,23 @@ export function LockScreen({ onUnlocked }: { onUnlocked: (v: Vault, isNew: boole
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, hasPasskey, bioAvail]);
+
+  const loginPw = async () => {
+    if (busy || !user.trim() || !pw) return;
+    setBusy(true);
+    try {
+      const v = await Vault.unlockWithPassword(env, user, pw);
+      localStorage.setItem('ronda.login', 'senha');
+      setPw('');
+      onUnlocked(v, false);
+    } catch (e) {
+      setPw('');
+      if (e instanceof WrongPinError) fail(e.remainingMs > 0 ? `Usuário ou senha incorretos. Aguarde ${Math.ceil(e.remainingMs / 1000)} s.` : 'Usuário ou senha incorretos.');
+      else fail(e instanceof Error ? e.message : String(e));
+    } finally { setBusy(false); }
+  };
+  const switchMode = (senha: boolean) => { setUsePw(senha); setErr(''); setPin(''); setPw(''); localStorage.setItem('ronda.login', senha ? 'senha' : 'pin'); };
+  const pwMode = mode === 'unlock' && hasPassword && usePw;
 
   if (mode === 'loading') return <div className="lock"><Logo size={84} /></div>;
 
@@ -127,6 +149,21 @@ export function LockScreen({ onUnlocked }: { onUnlocked: (v: Vault, isNew: boole
         <h1 style={{ fontSize: 26 }}>Ronda</h1>
         <span className="env-pill" style={{ background: env === 'demo' ? 'var(--orange)' : 'var(--green)' }}>{env === 'demo' ? 'DEMONSTRAÇÃO' : 'PRODUÇÃO'}</span>
       </div>
+      {mode === 'unlock' && hasPassword && (
+        <div className="lock-seg" role="tablist">
+          <button role="tab" aria-selected={!usePw} className={!usePw ? 'on' : ''} onClick={() => switchMode(false)}>PIN</button>
+          <button role="tab" aria-selected={usePw} className={usePw ? 'on' : ''} onClick={() => switchMode(true)}>Usuário e senha</button>
+        </div>
+      )}
+      {pwMode ? (
+        <form className="lock-form" onSubmit={(e) => { e.preventDefault(); void loginPw(); }}>
+          <input className={`input ${shake ? 'shake' : ''}`} aria-label="Usuário" placeholder="Usuário" autoComplete="username" autoCapitalize="off" autoCorrect="off" spellCheck={false} value={user} onChange={(e) => { setUser(e.target.value); setErr(''); }} autoFocus />
+          <input className="input" aria-label="Senha" placeholder="Senha" type="password" autoComplete="current-password" value={pw} onChange={(e) => { setPw(e.target.value); setErr(''); }} />
+          <div style={{ minHeight: 20, color: '#ffb3b3', fontSize: 13, fontWeight: 600 }}>{busy ? 'Verificando…' : err}</div>
+          <button type="submit" className="btn primary block" disabled={!user.trim() || !pw || busy}>Entrar</button>
+          {hasPasskey && bioAvail && <button type="button" className="btn block" onClick={() => void bio()}><Icon name="face" size={20} /> Face ID</button>}
+        </form>
+      ) : (<>
       <p>{title}</p>
       <div className={`pin-dots ${shake ? 'shake' : ''}`} aria-live="polite" aria-label={`${pin.length} dígitos`}>
         {Array.from({ length: Math.max(6, pin.length) }, (_, i) => <i key={i} className={i < pin.length ? 'on' : ''} />)}
@@ -154,22 +191,23 @@ export function LockScreen({ onUnlocked }: { onUnlocked: (v: Vault, isNew: boole
       <button className="btn primary" style={{ minWidth: 220, marginTop: 6 }} disabled={pin.length < 6 || busy} onClick={() => void submit(pin)}>
         {mode === 'unlock' ? 'Entrar' : 'Continuar'}
       </button>
+      </>)}
       <div className="flex" style={{ marginTop: 8, gap: 16 }}>
         <button className="navbtn" style={{ color: '#9cc4ff' }} onClick={() => { setPin(''); setErr(''); setEnv(env === 'demo' ? 'prod' : 'demo'); }}>
           Trocar para {env === 'demo' ? 'produção' : 'demonstração'}
         </button>
       </div>
-      {mode === 'unlock' && <ForgotPin env={env} onDone={() => { setMode('setup'); setPin(''); }} />}
+      {mode === 'unlock' && <ForgotPin hasPassword={hasPassword} env={env} onDone={() => { setMode('setup'); setPin(''); }} />}
     </div>
   );
 }
 
-function ForgotPin({ env, onDone }: { env: Env; onDone: () => void }) {
+function ForgotPin({ env, onDone, hasPassword }: { env: Env; onDone: () => void; hasPassword: boolean }) {
   const [step, setStep] = useState(0);
-  if (step === 0) return <button className="navbtn tiny" style={{ color: 'rgba(255,255,255,0.55)' }} onClick={() => setStep(1)}>Esqueci o PIN</button>;
+  if (step === 0) return <button className="navbtn tiny" style={{ color: 'rgba(255,255,255,0.55)' }} onClick={() => setStep(1)}>{hasPassword ? 'Esqueci o PIN e a senha' : 'Esqueci o PIN'}</button>;
   return (
     <div className="col" style={{ maxWidth: 320 }}>
-      <p className="tiny">Sem o PIN não é possível decifrar os dados. A única opção é apagar todos os dados deste ambiente ({env === 'demo' ? 'demonstração' : 'produção'}) e começar de novo (ou restaurar um backup).</p>
+      <p className="tiny">{hasPassword ? 'Se lembrar de um dos dois (PIN ou usuário e senha), use-o para entrar e troque o outro em Ajustes → Segurança. ' : ''}Sem o PIN não é possível decifrar os dados. A única opção é apagar todos os dados deste ambiente ({env === 'demo' ? 'demonstração' : 'produção'}) e começar de novo (ou restaurar um backup).</p>
       <div className="flex" style={{ justifyContent: 'center' }}>
         <button className="btn sm" onClick={() => setStep(0)}>Cancelar</button>
         <button className="btn sm danger primary" onClick={async () => { await Vault.wipe(env); onDone(); }}>Apagar dados</button>

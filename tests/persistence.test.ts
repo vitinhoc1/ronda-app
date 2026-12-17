@@ -55,6 +55,34 @@ describe('cofre cifrado e persistência', () => {
     await Vault.wipe('demo');
   });
 
+  it('usuário e senha: entra com senha, PIN continua valendo, erro conta tentativas', async () => {
+    const v = await Vault.create('demo', '482913', ITER);
+    const s = new Store(v);
+    s.createPatientAdmission({ name: 'Paciente Senha Ficticio', age: 30, sex: 'F' }, { bedKey: 'E1|1310' });
+    await s.flush();
+    await expect(v.setPassword('000000', 'Dra.Teste', 'senha123')).rejects.toBeInstanceOf(WrongPinError);
+    await v.setPassword('482913', '  Dra.Teste ', 'senha123', ITER);
+    expect(v.meta.password?.user).toBe('dra.teste');
+    expect(JSON.stringify(v.meta)).not.toContain('senha123');
+    v.close();
+    await expect(Vault.unlockWithPassword('demo', 'dra.teste', 'errada99')).rejects.toBeInstanceOf(WrongPinError);
+    await expect(Vault.unlockWithPassword('demo', 'outro', 'senha123')).rejects.toBeInstanceOf(WrongPinError);
+    expect((await Vault.readMeta('demo'))?.failedAttempts).toBe(2);
+    const v2 = await Vault.unlockWithPassword('demo', 'DRA.TESTE', 'senha123');
+    const s2 = new Store(v2); await s2.load();
+    expect(s2.patientOf(s2.activeAdmissions()[0]).name).toBe('Paciente Senha Ficticio');
+    expect(v2.meta.failedAttempts).toBe(0);
+    await v2.changePin('482913', '725814');
+    v2.close();
+    const v3 = await Vault.unlockWithPassword('demo', 'dra.teste', 'senha123'); // senha segue válida após trocar o PIN
+    v3.close();
+    const v4 = await Vault.unlockWithPin('demo', '725814');
+    await v4.disablePassword();
+    v4.close();
+    await expect(Vault.unlockWithPassword('demo', 'dra.teste', 'senha123')).rejects.toThrow(/não configurado/);
+    await Vault.wipe('demo');
+  });
+
   it('descrição cirúrgica do procedimento é gravada cifrada e recarregada', async () => {
     const v = await Vault.create('demo', '482913', ITER);
     const s = new Store(v);

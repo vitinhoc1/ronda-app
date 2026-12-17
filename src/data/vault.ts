@@ -1,7 +1,7 @@
 // Cofre local: IndexedDB com todos os registros cifrados (AES-GCM).
 // Ambientes separados: "demo" (dados fictícios) e "prod" (uso real).
 
-import { deriveKeyFromPin, importDataKey, keyFromSecret, newDataKey, open, openJSON, PBKDF2_ITERATIONS, randomBytes, b64, unb64, seal, sealJSON, type Sealed } from './crypto';
+import { normalizeUser, deriveKeyFromPin, importDataKey, keyFromSecret, newDataKey, open, openJSON, PBKDF2_ITERATIONS, randomBytes, b64, unb64, seal, sealJSON, type Sealed } from './crypto';
 
 export type Env = 'demo' | 'prod';
 export type Kind = 'patient' | 'admission' | 'lab' | 'imaging' | 'prescription' | 'doc' | 'audit' | 'settings';
@@ -15,6 +15,8 @@ export interface VaultMeta {
   iterations: number;
   wrappedByPin: Sealed;
   passkey?: { credId: string; prfSalt: string; wrapped: Sealed };
+  /** Acesso alternativo por usuário e senha: a senha nunca é guardada, só a chave do cofre embrulhada por ela. */
+  password?: { user: string; salt: string; iterations: number; wrapped: Sealed };
   createdAt: string;
   failedAttempts: number;
   lockedUntil?: number;
@@ -126,6 +128,51 @@ export class Vault {
     const key = await importDataKey(raw);
     raw.fill(0);
     return new Vault(env, db, key, meta);
+  }
+
+  /** Erros contam na mesma proteção do PIN (atraso progressivo após 5 tentativas). */
+  static async unlockWithPassword(env: Env, user: string, password: string): Promise<Vault> {
+    const db = await openDB(env);
+    const meta = await getMeta(db);
+    if (!meta) { db.close(); throw new Error('Cofre inexistente.'); }
+    if (!meta.password) { db.close(); throw new Error('Acesso por usuário e senha não configurado.'); }
+    if (meta.lockedUntil && Date.now() < meta.lockedUntil) { db.close(); throw new WrongPinError(meta.lockedUntil - Date.now()); }
+    const pw = meta.password;
+    let raw: Uint8Array | undefined;
+    if (normalizeUser(user) === pw.user) {
+      const kek = await deriveKeyFromPin(`${pw.user}\u0000${password}`, unb64(pw.salt), pw.iterations);
+      raw = await open(kek, pw.wrapped).catch(() => undefined);
+    }
+    if (!raw) {
+      meta.failedAttempts = (meta.failedAttempts ?? 0) + 1;
+      if (meta.failedAttempts >= 5) meta.lockedUntil = Date.now() + Math.min(30 * 60_000, 30_000 * 2 ** (meta.failedAttempts - 5));
+      await setMeta(db, meta);
+      db.close();
+      throw new WrongPinError(meta.lockedUntil ? meta.lockedUntil - Date.now() : 0);
+    }
+    meta.failedAttempts = 0;
+    meta.lockedUntil = undefined;
+    await setMeta(db, meta);
+    const key = await importDataKey(raw);
+    raw.fill(0);
+    return new Vault(env, db, key, meta);
+  }
+
+  /** Configura (ou troca) usuário e senha; exige o PIN atual. */
+  async setPassword(pin: string, user: string, password: string, iterations = PBKDF2_ITERATIONS): Promise<void> {
+    const kekPin = await deriveKeyFromPin(pin, unb64(this.meta.salt), this.meta.iterations);
+    const raw = await open(kekPin, this.meta.wrappedByPin).catch(() => { throw new WrongPinError(); });
+    const u = normalizeUser(user);
+    const salt = randomBytes(16);
+    const kek = await deriveKeyFromPin(`${u}\u0000${password}`, salt, iterations);
+    this.meta = { ...this.meta, password: { user: u, salt: b64(salt), iterations, wrapped: await seal(kek, raw) } };
+    raw.fill(0);
+    await setMeta(this.db, this.meta);
+  }
+
+  async disablePassword(): Promise<void> {
+    this.meta = { ...this.meta, password: undefined };
+    await setMeta(this.db, this.meta);
   }
 
   static async unlockWithSecret(env: Env, secret: Uint8Array): Promise<Vault> {

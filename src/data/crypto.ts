@@ -85,3 +85,22 @@ export function validatePin(pin: string): string | null {
   if ('01234567890123456789'.includes(pin) || '98765432109876543210'.includes(pin)) return 'Evite sequências.';
   return null;
 }
+
+/** Usuário: sem distinção de maiúsculas/acentos de espaço nas pontas. */
+export function normalizeUser(u: string): string {
+  return u.trim().toLowerCase().normalize('NFC');
+}
+
+export function validateUser(u: string): string | null {
+  const n = normalizeUser(u);
+  if (n.length < 3) return 'O usuário precisa ter ao menos 3 caracteres.';
+  if (n.length > 64) return 'Usuário longo demais.';
+  return null;
+}
+
+export function validatePassword(p: string): string | null {
+  if (p.length < 8) return 'A senha precisa ter ao menos 8 caracteres.';
+  if (!/[A-Za-zÀ-ÿ]/.test(p) || !/\d/.test(p)) return 'Use letras e números na senha.';
+  if (/^(.)\1+$/.test(p)) return 'Evite caracteres repetidos.';
+  return null;
+}

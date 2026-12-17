@@ -100,7 +100,7 @@ export function LabChart({ results, codes, events = [], overlay = false, from }:
   })).filter((s) => s.pts.length);
   if (!series.length) return <div className="empty">Sem valores numéricos para os exames selecionados no período.</div>;
 
-  const W = 340, H = overlay ? 220 : 160, L = 40, R = 12, T = 14, B = 28;
+  const W = 340, H = overlay ? 250 : 200, L = 22, R = 22, T = 40, B = 30;
   const allT = series.flatMap((s) => s.pts.map((p) => p.t));
   const evT = events.filter((e) => !from || e.date >= from).map((e) => new Date(`${e.date}T12:00:00`).getTime());
   let t0 = Math.min(...allT, ...evT), t1 = Math.max(...allT, ...evT);
@@ -145,10 +145,21 @@ export function LabChart({ results, codes, events = [], overlay = false, from }:
               {refs[0] !== undefined && refs[1] !== undefined && y(refs[1]) < y(refs[0]) && (
                 <rect x={L} width={W - L - R} y={Math.max(T, y(refs[1]))} height={Math.max(0, Math.min(H - B, y(refs[0])) - Math.max(T, y(refs[1])))} fill="var(--green)" opacity="0.08" />
               )}
+              {refs[0] !== undefined && refs[1] !== undefined && <text x={W - R} y={12} textAnchor="end" className="chart-tick">faixa verde = referência {fmtNum(refs[0])}–{fmtNum(refs[1])}</text>}
+              <defs>
+                {group.map((s) => {
+                  const color = COLORS[series.indexOf(s) % COLORS.length];
+                  return (
+                    <linearGradient key={s.code} id={`g-${gi}-${series.indexOf(s)}`} x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor={color} stopOpacity={group.length === 1 ? 0.28 : 0.1} />
+                      <stop offset="100%" stopColor={color} stopOpacity="0" />
+                    </linearGradient>
+                  );
+                })}
+              </defs>
               {ticks.map((tv, i) => (
                 <g key={i}>
-                  <line x1={L} x2={W - R} y1={y(tv)} y2={y(tv)} stroke="var(--sep)" />
-                  <text x={L - 4} y={y(tv) + 3} textAnchor="end">{fmtNum(tv)}</text>
+                  <line x1={L} x2={W - R} y1={y(tv)} y2={y(tv)} stroke="var(--sep)" strokeDasharray="2 4" />
                 </g>
               ))}
               {events.filter((e) => !from || e.date >= from).map((e, i) => {
@@ -156,24 +167,33 @@ export function LabChart({ results, codes, events = [], overlay = false, from }:
                 return (
                   <g key={i}>
                     <line x1={ex} x2={ex} y1={T} y2={H - B} stroke="var(--purple)" strokeDasharray="3 3" />
-                    <text x={ex + 2} y={T + 8} style={{ fill: 'var(--purple)', fontSize: 9 }}>{e.label.slice(0, 18)}</text>
+                    <text x={ex + 3} y={H - B - 4} style={{ fill: 'var(--purple)', fontSize: 9, fontWeight: 600 }}>{e.label.slice(0, 22)}</text>
                   </g>
                 );
               })}
               {group.map((s) => {
                 const color = COLORS[series.indexOf(s) % COLORS.length];
+                const xy = s.pts.map((p) => [x(p.t), y(p.v)] as [number, number]);
+                const line = smoothPath(xy);
+                const base = H - B;
                 return (
                   <g key={s.code}>
-                    <polyline fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round" points={s.pts.map((p) => `${x(p.t)},${y(p.v)}`).join(' ')} />
-                    {s.pts.map((p, i) => {
-                      const ab = abnormality(p.r);
-                      return (
-                        <circle key={i} cx={x(p.t)} cy={y(p.v)} r={sel?.code === s.code && sel.i === i ? 6 : 4} fill={ab ? (ab === 'low' ? 'var(--accent)' : 'var(--red)') : color} stroke="var(--card)" strokeWidth="1.5" onClick={() => setSel({ code: s.code, i })} style={{ cursor: 'pointer' }} />
-                      );
-                    })}
+                    {xy.length > 1 && <path d={`${line} L${xy[xy.length - 1][0]},${base} L${xy[0][0]},${base} Z`} fill={`url(#g-${gi}-${series.indexOf(s)})`} stroke="none" />}
+                    <path d={line} fill="none" stroke={color} strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
                   </g>
                 );
               })}
+              {pointLabels(group.map((s) => ({ color: COLORS[series.indexOf(s) % COLORS.length], pts: s.pts.map((p) => ({ x: x(p.t), y: y(p.v), text: labelOf(p.r), ab: abnormality(p.r) })) })), T, H - B, W).map((l) => (
+                <g key={l.key} onClick={() => setSel({ code: group[l.si].code, i: l.pi })} style={{ cursor: 'pointer' }}>
+                  <circle cx={l.px} cy={l.py} r={sel?.code === group[l.si].code && sel.i === l.pi ? 6.5 : 5} fill="var(--card)" stroke={l.ab ? (l.ab === 'low' ? 'var(--accent)' : 'var(--red)') : l.color} strokeWidth="2.6" />
+                  {l.show && (
+                    <>
+                      <rect x={l.lx - l.w / 2} y={l.ly - 9} width={l.w} height={17} rx={8.5} fill={l.ab ? (l.ab === 'low' ? 'var(--accent)' : 'var(--red)') : l.color} />
+                      <text x={l.lx} y={l.ly + 3.6} textAnchor="middle" className="chart-val">{l.text}</text>
+                    </>
+                  )}
+                </g>
+              ))}
               {[...new Set(allT)].filter((_, i, arr) => arr.length <= 6 || i % Math.ceil(arr.length / 6) === 0).map((t) => (
                 <text key={t} x={x(t)} y={H - 10} textAnchor="middle">{fmtBRShort(isoLocal(t))}</text>
               ))}
@@ -196,6 +216,61 @@ export function LabChart({ results, codes, events = [], overlay = false, from }:
       })}
     </div>
   );
+}
+
+/** Valor exibido no ponto (o próprio resultado, sem arredondar além do laudo). */
+function labelOf(r: LabResult): string {
+  return `${r.display}${r.unit === '%' ? '%' : ''}`;
+}
+
+/** Curva suave sem "ultrapassar" os valores reais (interpolação monotônica de Fritsch–Carlson). */
+function smoothPath(p: [number, number][]): string {
+  if (!p.length) return '';
+  if (p.length < 3) return p.map(([px, py], i) => `${i ? 'L' : 'M'}${px},${py}`).join(' ');
+  const n = p.length;
+  const d: number[] = [], m: number[] = [];
+  for (let i = 0; i < n - 1; i++) d.push((p[i + 1][1] - p[i][1]) / (p[i + 1][0] - p[i][0] || 1));
+  m.push(d[0]);
+  for (let i = 1; i < n - 1; i++) m.push(d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2);
+  m.push(d[n - 2]);
+  for (let i = 0; i < n - 1; i++) {
+    if (d[i] === 0) { m[i] = 0; m[i + 1] = 0; continue; }
+    const a = m[i] / d[i], b = m[i + 1] / d[i], h = a * a + b * b;
+    if (h > 9) { const t = 3 / Math.sqrt(h); m[i] = t * a * d[i]; m[i + 1] = t * b * d[i]; }
+  }
+  let out = `M${p[0][0]},${p[0][1]}`;
+  for (let i = 0; i < n - 1; i++) {
+    const dx = (p[i + 1][0] - p[i][0]) / 3;
+    out += ` C${p[i][0] + dx},${p[i][1] + m[i] * dx} ${p[i + 1][0] - dx},${p[i + 1][1] - m[i + 1] * dx} ${p[i + 1][0]},${p[i + 1][1]}`;
+  }
+  return out;
+}
+
+type PointIn = { x: number; y: number; text: string; ab: ReturnType<typeof abnormality> };
+/** Etiquetas de valor sobre os pontos: acima (ou abaixo em vales/topo), sem sobreposição; o último ponto sempre aparece. */
+function pointLabels(groups: { color: string; pts: PointIn[] }[], top: number, bottom: number, width: number) {
+  const placed: { x0: number; x1: number; y0: number; y1: number }[] = [];
+  const out: { key: string; si: number; pi: number; px: number; py: number; lx: number; ly: number; w: number; text: string; color: string; ab: PointIn['ab']; show: boolean }[] = [];
+  const order: [number, number][] = [];
+  groups.forEach((g, si) => { if (g.pts.length) order.push([si, g.pts.length - 1]); g.pts.forEach((_, pi) => { if (pi !== g.pts.length - 1) order.push([si, pi]); }); });
+  for (const [si, pi] of order) {
+    const g = groups[si], p = g.pts[pi];
+    const w = Math.max(24, p.text.length * 6.6 + 12);
+    const prev = g.pts[pi - 1], next = g.pts[pi + 1];
+    const valley = (prev ? p.y > prev.y : true) && (next ? p.y > next.y : true) && (prev || next);
+    const sides = valley && p.y + 20 < bottom ? [1, -1] : [-1, 1];
+    const lx = Math.min(width - w / 2 - 1, Math.max(w / 2 + 1, p.x));
+    let show = false, ly = 0;
+    for (const sd of sides) {
+      const cy = p.y + sd * 17;
+      if (cy - 9 < top - 26 || cy + 9 > bottom + 2) continue;
+      const box = { x0: lx - w / 2 - 2, x1: lx + w / 2 + 2, y0: cy - 10, y1: cy + 10 };
+      if (placed.some((b) => b.x0 < box.x1 && box.x0 < b.x1 && b.y0 < box.y1 && box.y0 < b.y1)) continue;
+      placed.push(box); show = true; ly = cy; break;
+    }
+    out.push({ key: `${si}-${pi}`, si, pi, px: p.x, py: p.y, lx, ly, w, text: p.text, color: g.color, ab: p.ab, show });
+  }
+  return out.sort((a, b) => a.si - b.si || a.pi - b.pi);
 }
 
 function isoLocal(t: number): string {
