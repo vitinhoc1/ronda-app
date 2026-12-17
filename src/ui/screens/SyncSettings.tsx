@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { DEFAULT_PROJECT_CODE } from '../CloudLogin';
 import { useApp, useStore } from '../ctx';
 import { CopyBtn, Field, NavBar } from '../components/ui';
 import { Icon } from '../components/Icon';
@@ -13,7 +14,7 @@ export function SyncSettings() {
   const m = vault.meta.sync;
   const [, refresh] = useState(0);
 
-  const [code, setCode] = useState('');
+  const [code, setCode] = useState(DEFAULT_PROJECT_CODE);
   const [anon, setAnon] = useState('');
   const [email, setEmail] = useState('');
   const [pw, setPw] = useState('');

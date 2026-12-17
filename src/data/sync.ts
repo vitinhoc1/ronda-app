@@ -39,7 +39,7 @@ grant usage on sequence public.ronda_seq to authenticated;
 revoke all on public.ronda_records from anon;`;
 
 export class SyncError extends Error {
-  constructor(message: string, public kind: 'auth' | 'network' | 'setup' | 'key' | 'server' = 'server') { super(message); }
+  constructor(message: string, public kind: 'auth' | 'network' | 'setup' | 'key' | 'saved' | 'server' = 'server') { super(message); }
 }
 
 // ---------- código do projeto (endereço + chave pública), para levar de um aparelho ao outro ----------
@@ -449,7 +449,42 @@ export async function relogin(vault: Vault, password: string, fetchFn?: typeof f
   await vault.saveSyncSecret({ ...secret, refreshToken: ses.refreshToken, accessToken: ses.accessToken, expiresAt: ses.expiresAt });
 }
 
-export interface CloudLoginOptions { url: string; anon: string; email: string; password: string; passphrase: string; env: Env; fetchFn?: typeof fetch }
+export interface CloudLoginOptions {
+  url: string; anon: string; email: string; password: string; env: Env; fetchFn?: typeof fetch;
+  /** Senha de criptografia digitada (ou, no lugar dela, a chave salva neste computador). */
+  passphrase?: string;
+  savedKey?: SavedKey;
+  /** Recebe a chave cifrada pela senha da conta, para guardar neste computador. */
+  onSavedKey?: (k: SavedKey) => void;
+  iterations?: number;
+}
+
+/**
+ * Chave de criptografia guardada no computador, cifrada (AES-GCM) com uma chave derivada da SENHA DA CONTA
+ * (PBKDF2). Nada em texto simples: sem a senha da conta ela não abre. Atrelada a projeto, e-mail e ambiente.
+ */
+export interface SavedKey { v: 1; url: string; email: string; env: Env; salt: string; iv: string; ct: string; it: number }
+
+const SAVED_KEY_ITERATIONS = 600_000;
+const savedAad = (url: string, email: string, env: Env) => new TextEncoder().encode(`ronda-saved|${url}|${email}|${env}`);
+
+async function passwordKek(password: string, salt: Uint8Array, it: number): Promise<CryptoKey> {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password.normalize('NFC')), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: salt as BufferSource, iterations: it }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+
+export async function wrapKeyWithPassword(keyRaw: Uint8Array, password: string, url: string, email: string, env: Env, it = SAVED_KEY_ITERATIONS): Promise<SavedKey> {
+  const salt = randomBytes(16);
+  const iv = randomBytes(12);
+  const kek = await passwordKek(password, salt, it);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv as BufferSource, additionalData: savedAad(url, email, env) as BufferSource }, kek, keyRaw as BufferSource));
+  return { v: 1, url, email, env, salt: b64(salt), iv: b64(iv), ct: b64(ct), it };
+}
+
+export async function unwrapKeyWithPassword(k: SavedKey, password: string): Promise<Uint8Array> {
+  const kek = await passwordKek(password, unb64(k.salt), k.it);
+  return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(k.iv) as BufferSource, additionalData: savedAad(k.url, k.email, k.env) as BufferSource }, kek, unb64(k.ct) as BufferSource));
+}
 
 /**
  * Computador compartilhado: entra pela nuvem, sem PIN. Cria um cofre temporário (ou reabre o que ficou
@@ -464,9 +499,17 @@ export async function cloudLogin(o: CloudLoginOptions): Promise<Vault> {
   const rows = await client.fetchRows(session.accessToken, o.env, [META_ID]);
   if (!rows.length) throw new SyncError(`Não há dados deste ambiente (${o.env === 'demo' ? 'demonstração' : 'produção'}) na nuvem. Conecte primeiro o celular em Ajustes → Sincronização.`, 'setup');
   const meta = JSON.parse(rows[0].data) as SpaceMeta;
-  const keyRaw = await deriveSyncKeyRaw(o.passphrase, unb64(meta.salt), meta.iterations);
+  const usable = !o.passphrase && o.savedKey && o.savedKey.url === url && o.savedKey.email === email && o.savedKey.env === o.env ? o.savedKey : undefined;
+  if (!o.passphrase && !usable) throw new SyncError('Digite a senha de criptografia (primeira vez neste computador).', 'key');
+  let keyRaw: Uint8Array;
+  if (usable) {
+    const k = await unwrapKeyWithPassword(usable, o.password).catch(() => undefined);
+    if (!k) throw new SyncError('A senha de criptografia salva neste computador não abriu (a senha da conta mudou?). Digite a senha de criptografia novamente.', 'saved');
+    keyRaw = k;
+  } else keyRaw = await deriveSyncKeyRaw(o.passphrase!, unb64(meta.salt), meta.iterations);
   const ok = await openJSON<string>(await importDataKey(keyRaw), meta.check).then((t) => t === 'ronda').catch(() => false);
-  if (!ok) throw new SyncError('Senha de criptografia incorreta.', 'key');
+  if (!ok) throw new SyncError(usable ? 'A senha de criptografia salva neste computador não confere mais (foi trocada?). Digite a senha de criptografia novamente.' : 'Senha de criptografia incorreta.', usable ? 'saved' : 'key');
+  if (o.onSavedKey && !usable) o.onSavedKey(await wrapKeyWithPassword(keyRaw, o.password, url, email, o.env, o.iterations));
   const existing = await Vault.readMeta(o.env);
   let v: Vault;
   try {

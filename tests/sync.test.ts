@@ -3,7 +3,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { describe, expect, it } from 'vitest';
 import { Vault } from '../src/data/vault';
 import { Store } from '../src/data/store';
-import { SyncEngine, cleanupShared, cloudLogin, endSharedSession, linkDevice, mergeValues, parseProjectCode, projectCode, normalizeUrl } from '../src/data/sync';
+import { SyncEngine, cleanupShared, cloudLogin, endSharedSession, linkDevice, mergeValues, parseProjectCode, projectCode, normalizeUrl, unwrapKeyWithPassword, type SavedKey } from '../src/data/sync';
 // @ts-expect-error módulo JS de teste
 import { createMockSupabase } from './mock-supabase.mjs';
 
@@ -164,4 +164,26 @@ describe('sincronização cifrada entre aparelhos', () => {
     await ePhone.syncNow();
     expect(phone.s.admissions.get(a.id)!.tasks.map((t) => t.text)).toContain('Feito sem internet');
   }, 30000);
+});
+
+describe('computador compartilhado: senha de criptografia salva, cifrada pela senha da conta', () => {
+  it('na segunda entrada pede só e-mail e senha da conta; senha errada ou trocada não abre', async () => {
+    const mock = createMockSupabase(ANON);
+    const phone = await device();
+    await linkDevice(phone.v, phone.s, { url: URL_, anon: ANON, email: 'm@e.com', password: 'conta-123', passphrase: 'frase secreta longa', create: true, fetchFn: mock.fetchFn, iterations: ITER });
+    (globalThis as { indexedDB: IDBFactory }).indexedDB = new IDBFactory();
+    let saved: SavedKey | undefined;
+    const base = { url: URL_, anon: ANON, email: 'm@e.com', password: 'conta-123', env: 'prod' as const, fetchFn: mock.fetchFn, iterations: ITER };
+    const v = await cloudLogin({ ...base, passphrase: 'frase secreta longa', onSavedKey: (k) => { saved = k; } });
+    expect(saved).toBeDefined();
+    expect(JSON.stringify(saved)).not.toContain('frase secreta longa');
+    v.close(); await Vault.wipe('prod');
+    const v2 = await cloudLogin({ ...base, savedKey: saved });
+    expect(v2.meta.shared).toBeTruthy();
+    v2.close(); await Vault.wipe('prod');
+    // a chave salva não abre com outra senha (o login falha antes, e mesmo com outra conta válida não serviria)
+    await expect(unwrapKeyWithPassword(saved!, 'outra-senha')).rejects.toBeTruthy();
+    await expect(cloudLogin({ ...base, email: 'outro@e.com', savedKey: saved })).rejects.toThrow();
+    await expect(cloudLogin(base)).rejects.toThrow(/primeira vez/);
+  });
 });

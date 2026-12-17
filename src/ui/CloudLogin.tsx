@@ -1,24 +1,35 @@
 import { useEffect, useState } from 'react';
 import type { Env, Vault } from '../data/vault';
-import { SyncError, cloudLogin, normalizeUrl, parseProjectCode } from '../data/sync';
+import { SyncError, cloudLogin, normalizeUrl, parseProjectCode, projectCode, type SavedKey } from '../data/sync';
 import { Logo, Icon } from './components/Icon';
 
-/** Separador das duas senhas guardadas juntas no gerenciador de senhas do navegador. */
+/**
+ * Projeto padrão (endereço + chave pública "publishable" do Supabase). A chave pública é feita para ficar no
+ * app: sem conta e senha ela não lê nada (as regras de acesso do banco exigem login) e os dados são cifrados.
+ */
+export const DEFAULT_PROJECT_CODE = 'ronda1:eyJ1IjoiaHR0cHM6Ly9yb3V4enlya2thaWp3a2p0Y3RhYS5zdXBhYmFzZS5jbyIsImsiOiJzYl9wdWJsaXNoYWJsZV9HMEF5aFdtSGQtUG9kRVluOTV2dGZBX2V2cGExUkRpIn0=';
+
+/** Separador usado pela versão anterior (senhas juntas no gerenciador do navegador): ainda é separado se vier. */
 const SEP = '\u241E';
-type PwCred = Credential & { password?: string };
-type PwCredCtor = new (d: { id: string; password: string; name?: string }) => Credential;
-/** Chrome/Edge: o gerenciador de senhas do navegador guarda (cifrado pelo sistema) as duas senhas. */
-export const canSavePasswords = (): boolean => typeof window !== 'undefined' && 'PasswordCredential' in window && !!navigator.credentials;
-const SAVED = 'ronda.cloudSaved';
+const CODE = 'ronda.cloudCode';
+const keyItem = (env: Env) => `ronda.cloudKey.${env}`;
+
+function readSavedKey(env: Env): SavedKey | undefined {
+  try { return JSON.parse(localStorage.getItem(keyItem(env)) ?? 'null') ?? undefined; } catch { return undefined; }
+}
 
 /**
  * Computador compartilhado: entra pela nuvem cifrada, sem PIN. Os dados são baixados ao entrar e
  * apagados deste computador ao sair (somente depois que a nuvem confirmar o recebimento de tudo).
+ * O código do projeto e a senha de criptografia ficam salvos neste computador — a senha de criptografia
+ * cifrada pela senha da conta — e cada entrada pede só e-mail e senha da conta.
  */
 export function CloudLogin({ env, setEnv, onUnlocked, onBack, note, pending }: {
   env: Env; setEnv: (e: Env) => void; onUnlocked: (v: Vault) => void; onBack?: () => void; note?: string; pending: number;
 }) {
-  const [code, setCode] = useState(() => localStorage.getItem('ronda.cloudCode') ?? '');
+  const savedCode = localStorage.getItem(CODE) || DEFAULT_PROJECT_CODE;
+  const [code, setCode] = useState(savedCode);
+  const [editCode, setEditCode] = useState(!parseProjectCode(savedCode));
   const [anon, setAnon] = useState('');
   const [email, setEmail] = useState(() => localStorage.getItem('ronda.cloudEmail') ?? '');
   const [remember, setRemember] = useState(() => !!localStorage.getItem('ronda.cloudEmail'));
@@ -27,62 +38,59 @@ export function CloudLogin({ env, setEnv, onUnlocked, onBack, note, pending }: {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [privateTab, setPrivateTab] = useState(false);
-  const [savePw, setSavePw] = useState(() => localStorage.getItem(SAVED) === '1');
-  const [autoGo, setAutoGo] = useState(false);
+  const [savedKey, setSavedKey] = useState<SavedKey | undefined>(() => readSavedKey(env));
   const parsed = parseProjectCode(code);
-  /** Senha vinda do gerenciador do navegador traz as duas, juntas: separa. */
+  const url = parsed?.url ?? normalizeUrl(code);
+  // a chave salva vale para o mesmo projeto, e-mail e ambiente
+  const keyFits = !!savedKey && savedKey.url === url && savedKey.env === env && (!email.trim() || savedKey.email === email.trim().toLowerCase());
+  const needPhrase = !keyFits;
+
+  useEffect(() => { setSavedKey(readSavedKey(env)); }, [env]);
+  useEffect(() => {
+    localStorage.removeItem('ronda.cloudSaved'); // opção antiga (senhas no gerenciador do navegador)
+    // Abas anônimas costumam ter pouco espaço de armazenamento: avisa (o que não foi enviado se perderia ao fechar).
+    navigator.storage?.estimate?.().then((e) => { if (e.quota && e.quota < 300 * 1024 * 1024) setPrivateTab(true); }).catch(() => undefined);
+  }, []);
+
   const setAccountPw = (v: string) => {
     const i = v.indexOf(SEP);
     if (i >= 0) { setPw(v.slice(0, i)); setPhrase(v.slice(i + 1)); } else setPw(v);
     setErr('');
   };
 
-  useEffect(() => {
-    // Senhas salvas neste navegador: o próprio navegador pede para escolher a conta (nada fica guardado pelo Ronda).
-    if (!canSavePasswords() || localStorage.getItem(SAVED) !== '1') return;
-    let alive = true;
-    (navigator.credentials.get({ password: true, mediation: 'optional' } as CredentialRequestOptions) as Promise<PwCred | null>)
-      .then((c) => {
-        if (!alive || !c?.password) return;
-        setEmail(c.id); setAccountPw(c.password);
-        if (c.password.includes(SEP)) setAutoGo(true); // só a senha da conta salva: falta digitar a de criptografia
-      })
-      .catch(() => undefined);
-    return () => { alive = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    // Abas anônimas costumam ter pouco espaço de armazenamento: avisa (o que não foi enviado se perderia ao fechar).
-    navigator.storage?.estimate?.().then((e) => { if (e.quota && e.quota < 300 * 1024 * 1024) setPrivateTab(true); }).catch(() => undefined);
-  }, []);
+  const forget = () => {
+    localStorage.removeItem(keyItem('prod')); localStorage.removeItem(keyItem('demo'));
+    localStorage.removeItem(CODE); localStorage.removeItem('ronda.cloudEmail');
+    setSavedKey(undefined); setCode(DEFAULT_PROJECT_CODE); setEditCode(false); setEmail(''); setRemember(false);
+    setErr('Senha de criptografia e e-mail apagados deste computador.');
+  };
 
   const submit = async () => {
     if (busy) return;
-    const url = parsed?.url ?? normalizeUrl(code);
     const key = parsed?.anon ?? anon.trim();
-    if (!/^https:\/\/[^/]+$/.test(url) || !key) { setErr('Cole o código do projeto (Ajustes → Sincronização, no celular).'); return; }
-    if (!email.trim() || !pw || !phrase) { setErr('Preencha e-mail, senha da conta e senha de criptografia.'); return; }
+    if (!/^https:\/\/[^/]+$/.test(url) || !key) { setEditCode(true); setErr('Cole o código do projeto (Ajustes → Sincronização, no celular).'); return; }
+    if (!email.trim() || !pw || (needPhrase && !phrase)) { setErr(needPhrase ? 'Preencha e-mail, senha da conta e senha de criptografia.' : 'Preencha e-mail e senha da conta.'); return; }
     setBusy(true); setErr('');
     try {
-      const v = await cloudLogin({ url, anon: key, email, password: pw, passphrase: phrase, env });
-      localStorage.setItem('ronda.cloudCode', parsed ? code.trim() : code.trim());
+      let fresh: SavedKey | undefined;
+      const v = await cloudLogin({
+        url, anon: key, email, password: pw, env,
+        passphrase: needPhrase ? phrase : undefined,
+        savedKey: needPhrase ? undefined : savedKey,
+        onSavedKey: (k) => { fresh = k; },
+      });
+      localStorage.setItem(CODE, projectCode(url, key));
+      if (fresh) { localStorage.setItem(keyItem(env), JSON.stringify(fresh)); setSavedKey(fresh); }
       if (remember) localStorage.setItem('ronda.cloudEmail', email.trim()); else localStorage.removeItem('ronda.cloudEmail');
       localStorage.setItem('ronda.device', 'shared');
       localStorage.setItem('ronda.env', env);
-      if (savePw && canSavePasswords()) {
-        localStorage.setItem(SAVED, '1');
-        const Ctor = (window as unknown as { PasswordCredential: PwCredCtor }).PasswordCredential;
-        await navigator.credentials.store(new Ctor({ id: email.trim(), password: pw + SEP + phrase, name: 'Ronda (conta + criptografia)' })).catch(() => undefined);
-      } else localStorage.removeItem(SAVED);
       setPw(''); setPhrase('');
       onUnlocked(v);
     } catch (e) {
+      if (e instanceof SyncError && e.kind === 'saved') { localStorage.removeItem(keyItem(env)); setSavedKey(undefined); }
       setErr(e instanceof SyncError ? e.message : `Não foi possível entrar: ${(e as Error)?.message ?? e}`);
     } finally { setBusy(false); }
   };
-
-  useEffect(() => { if (autoGo && pw && phrase && email) { setAutoGo(false); void submit(); } });
 
   return (
     <div className="lock">
@@ -98,26 +106,31 @@ export function CloudLogin({ env, setEnv, onUnlocked, onBack, note, pending }: {
       {!!pending && <p className="small" style={{ maxWidth: 360, color: '#ffd59a', opacity: 1 }}>Há {pending} alteração(ões) feitas neste computador que ainda não foram enviadas. Entre com a mesma conta para enviá-las.</p>}
       <p style={{ maxWidth: 360 }}>Os pacientes vêm da nuvem cifrada. Ao bloquear ou sair, tudo é enviado e apagado deste computador.</p>
       <form className="lock-form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
-        <input className="input" aria-label="Código do projeto" placeholder="Código do projeto (ronda1:…)" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={code} onChange={(e) => { setCode(e.target.value); setErr(''); }} />
-        {!parsed && code.trim() && <input className="input" aria-label="Chave pública" placeholder="Chave pública (anon)" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={anon} onChange={(e) => setAnon(e.target.value)} />}
+        {editCode && (
+          <>
+            <input className="input" aria-label="Código do projeto" placeholder="Código do projeto (ronda1:…)" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={code} onChange={(e) => { setCode(e.target.value); setErr(''); }} />
+            {!parsed && code.trim() && <input className="input" aria-label="Chave pública" placeholder="Chave pública (anon)" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={anon} onChange={(e) => setAnon(e.target.value)} />}
+          </>
+        )}
         <input className="input" aria-label="E-mail da conta" placeholder="E-mail da conta" type="email" autoComplete="username" autoCapitalize="none" value={email} onChange={(e) => { setEmail(e.target.value); setErr(''); }} />
         <input className="input" aria-label="Senha da conta" placeholder="Senha da conta" type="password" autoComplete="current-password" value={pw} onChange={(e) => setAccountPw(e.target.value)} />
-        <input className="input" aria-label="Senha de criptografia" placeholder="Senha de criptografia" type="password" autoComplete="off" value={phrase} onChange={(e) => { setPhrase(e.target.value); setErr(''); }} />
+        {needPhrase ? (
+          <>
+            <input className="input" aria-label="Senha de criptografia" placeholder="Senha de criptografia" type="password" autoComplete="off" value={phrase} onChange={(e) => { setPhrase(e.target.value); setErr(''); }} />
+            <p className="tiny" style={{ margin: 0, opacity: 0.8, textAlign: 'left' }}>Só na primeira vez neste computador: depois ela fica salva aqui, cifrada pela senha da conta.</p>
+          </>
+        ) : (
+          <div className="tiny" style={{ opacity: 0.85, textAlign: 'left' }}>🔒 Senha de criptografia salva neste computador (abre só com a senha da conta).</div>
+        )}
         <label className="tiny" style={{ display: 'flex', gap: 8, alignItems: 'center', opacity: 0.85 }}>
           <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /> Lembrar o e-mail neste computador
         </label>
-        {canSavePasswords() ? (
-          <>
-            <label className="tiny" style={{ display: 'flex', gap: 8, alignItems: 'center', opacity: 0.85 }}>
-              <input type="checkbox" checked={savePw} onChange={(e) => { setSavePw(e.target.checked); if (!e.target.checked) localStorage.removeItem(SAVED); }} /> Salvar as senhas no navegador deste computador
-            </label>
-            {savePw && <p className="tiny" style={{ margin: 0, color: '#ffd59a', opacity: 1, textAlign: 'left' }}>Só use se este usuário do computador for só seu: quem abrir este navegador poderá entrar com suas senhas e ver os pacientes. As senhas ficam no gerenciador de senhas do navegador (para apagar: Configurações → Senhas → Ronda).</p>}
-          </>
-        ) : null}
         <div style={{ minHeight: 20, color: '#ffb3b3', fontSize: 13, fontWeight: 600 }}>{busy ? 'Entrando e baixando os dados…' : err}</div>
         <button type="submit" className="btn primary block" disabled={busy}><Icon name="cloud" size={18} /> Entrar pela nuvem</button>
       </form>
       {privateTab && <p className="tiny" style={{ maxWidth: 340, color: '#ffd59a', opacity: 1 }}>Esta parece ser uma aba anônima/privada. Funciona, mas se a internet cair, o que não foi enviado se perde ao fechar a aba.</p>}
+      {savedKey && <button className="navbtn" style={{ color: '#9cc4ff', fontSize: 13 }} onClick={forget}>Esquecer a senha de criptografia deste computador</button>}
+      {!editCode && <button className="navbtn" style={{ color: '#9cc4ff', fontSize: 12, opacity: 0.8 }} onClick={() => setEditCode(true)}>Outro projeto</button>}
       {onBack && <button className="navbtn" style={{ color: '#9cc4ff' }} onClick={onBack}>Usar PIN neste aparelho</button>}
     </div>
   );
