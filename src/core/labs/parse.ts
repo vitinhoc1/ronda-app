@@ -113,6 +113,9 @@ function multiplyDisplay(n: ParsedNumber, factor: number): ParsedNumber {
 }
 
 // Faixas plausíveis para descartar números que não são resultados.
+/** Exames que podem ter valor negativo. */
+const CAN_BE_NEGATIVE = new Set(['BE']);
+
 const PLAUSIBLE: Record<string, [number, number]> = {
   HB: [1, 25], HT: [5, 75], LEUCO: [50, 500000], PLAQ: [1000, 3000000], K: [1, 12], NA: [90, 200],
   CREAT: [0.05, 30], URE: [1, 600], MG: [0.2, 10], RNI: [0.5, 20], TP: [5, 200], TTPA: [10, 300],
@@ -375,7 +378,14 @@ function parseSegment(def: LabDef, seg: string, fseg: string, ctx: Ctx): Omit<Pa
     // ignora expoentes de unidade (10³, 10^3, x10)
     if (/^\s*[³^]/.test(after) || /X\s*$/.test(head.slice(Math.max(0, m.index - 2), m.index))) continue;
     if (/^10$/.test(m[0]) && /^\s*(\^|³|E3|\*\*)/.test(after)) continue;
-    nums.push({ n, idx: m.index, end: m.index + m[0].length, pct: /^\s*%/.test(after) });
+    // sinal negativo colado ao número ("BE -2,0"): não confundir com separador "BE - 2,0" nem faixa "3-5"
+    let idx = m.index;
+    if (CAN_BE_NEGATIVE.has(def.code) && !m[1] && head[idx - 1] === '-' && (idx < 2 || /[\s:=(]/.test(head[idx - 2]))) {
+      n.value = -n.value;
+      n.display = `-${n.display}`;
+      idx--;
+    }
+    nums.push({ n, idx, end: m.index + m[0].length, pct: /^\s*%/.test(after) });
     if (nums.length >= 3) break;
   }
 

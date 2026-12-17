@@ -1,0 +1,238 @@
+Hospital Fictício
+Rua Exemplo, 100 -
+Centro - SP
+CEP: 00000-000
+RA:  10000001	 - PACIENTE FICTICIO TESTE - NI -	 70 anos
+Entrada:  16/12/2026 09:47:52
+Dr.(a):  NI - NOME ILEGIVEL
+Recebido:  16/12/2026 22:47:26
+Unidade:  HOSPITAL FICTICIO -	 Posto:  000001 - CTI  Solicitação:  000000  Local de Entrega:
+43-CTI -  Quarto:  0001 -  Leito:  0001
+HEMOGRAMA
+Resultados Anteriores
+Valor de Referência
+Laudo Evolutivo
+Resultado Atual
+10000005	10000004	10000002
+Adulto - Masculino
+15/12/2026 14/12/2026 13/12/2026
+ERITROGRAMA
+^	^
+Hemácias	 	2,82  1 0 6/uL  	3,03  	2,54  	2,71  	4,5 - 5,5  1 0 6/uL
+Hemoglobina	 	7,8  g/dL  	8,3  	7,0  	7,5  	13,0 - 17,0  g/dL
+Hematócrito	 	25,6  %  	27,6  	23,9  	25,2  	40,0 - 50,0  %
+VCM  	90,8  fL  	91,1  	94,1  	93,0  	83,0 - 101,0  fL
+HCM  	27,7  pg  	27,4  	27,6  	27,7  	27,0 - 32,0  pg
+CHCM	 	30,5  g/dL  	30,1  	29,3  	29,8  	31,0 - 35,0  g/dL
+RDW  	16,9  %  	17,2  	17,9  	18,3  	11,6 - 14,0  %
+DISCRETA ANISOCITOSE,
+LEUCOGRAMA	 	Adulto
+Leucócitos	 	100  %  	9000  /uL  11300  	10700  	15100  	1 0 0  %  	4.000 - 10.000 /uL
+Neutrófilos  	82,0  %  	7380  /uL  	9673  	7158  	11219  40,0 - 80,0 %  1.800 - 7.800 /uL
+Eosinófilos  	0,0  %  	0  /uL  	11  	257  	181  	1,0 - 6,0 %  	20 - 500 /uL
+Basófilos  	0,0  %  	0  /uL  	11  	32  	45  	0 - 2,0 %  	20 - 100 /uL
+Linfócitos  	13,6  %  	1224  /uL  	1322  	2579  	2703  	20,0 - 40,0 %  1.000 - 3.000 /uL
+Monócitos	 	4,4  %  	396  /uL  	283  	674  	951  	2,0 - 10,0 %  200 - 1.000 /uL
+Plaquetas	 	202.000	 /uL  	248  	247  	298  	150.000 - 450.000 /uL
+Material: SANGUE  	Método: Impedância e Colorimétrico
+Fontes: Greer, J., 2003. Wintrobes clinical hematology. 11th ed. Philadelphia: Lippincott-Raven. Wong, E., Brugnara, C., Straseski, J., Kellogg,
+M. and Adeli, K., 2020. Pediatric reference intervals. 8th ed. Academic Press. Dacie and Lewis , 12ed, 2017.
+Nota: Valores de referência alterados a partir de 22/11/2023.
+DRA FICTICIA L
+BIOMÉDICA
+CRBM: 00000
+Data Assinatura: 16/12/2026 23:27:54
+Exames Assinados Eletronicamente
+AMOSTRA NÃO COLETADA PELO LABORATÓRIO
+Data da Impressão:  17/12/2026 18:47:29 Página: 1/6
+Laudo assinado. Autenticação: 0000
+
+Hospital Fictício
+Rua Exemplo, 100 -
+Centro - SP
+CEP: 00000-000
+RA:  10000001	 - PACIENTE FICTICIO TESTE - NI -	 70 anos
+Entrada:  16/12/2026 09:47:52
+Dr.(a):  NI - NOME ILEGIVEL
+Recebido:  16/12/2026 22:47:26
+Unidade:  HOSPITAL FICTICIO -	 Posto:  000001 - CTI  Solicitação:  000000  Local de Entrega:
+43-CTI -  Quarto:  0001 -  Leito:  0001
+CÁLCIO IÔNICO
+Resultado	 	Valor de Referência:
+1,04  mmol/L	Adultos: 1,14 a 1,34 mmol/L
+10000005  - 15/12/2026 - 1,04 |  10000004  - 14/12/2026 - 1,13 |  10000003  - 14/12/2026 - 1,11 |  10000002  - 13/12/2026 - 1,06 |
+M a t e r i a l : S A N G U E H E P A R I N I Z A D O  	M é t o d o : P O L A R O G R A F I A
+Data Assinatura: 16/12/2026 22:49:48
+LACTATO ARTERIAL
+Resultado	 	Valor de Referência:
+1,1  mmol/L	De 0,5 a 1,6 mmol/L
+10000005  - 15/12/2026 - 1,4 |  10000004  - 14/12/2026 - 1,0 |  10000002  - 13/12/2026 - 1,3 |  10000006  - 12/12/2026 - 2,6 |
+M a t e r i a l : S A N G U E H E P A R I N I Z A D O  	M é t o d o : P O L A R O G R A F I A
+Data Assinatura: 16/12/2026 22:49:48
+PROTEÍNA C REATIVA
+Resultado	 	Valor de Referência:
+19,70  mg/dL	Inferior a 1,0 mg/dL
+10000005  - 15/12/2026 - 26,80 |  10000004  - 14/12/2026 - 28,60 |  10000002  - 13/12/2026 - 38,10 |  10000006  - 12/12/2026 - 36,00 |
+A M O S T R A  C O N F I R M A D A  C O M  D I L U I Ç Ã O
+Material: SORO  	M é t o d o : Q U I M I C A S E C A
+DRA FICTICIA L
+BIOMÉDICA
+CRBM: 00000
+Data Assinatura: 17/12/2026 00:39:01
+Exames Assinados Eletronicamente
+AMOSTRA NÃO COLETADA PELO LABORATÓRIO
+Data da Impressão:  17/12/2026 18:47:29 Página: 2/6
+Laudo assinado. Autenticação: 0000
+
+Hospital Fictício
+Rua Exemplo, 100 -
+Centro - SP
+CEP: 00000-000
+RA:  10000001	 - PACIENTE FICTICIO TESTE - NI -	 70 anos
+Entrada:  16/12/2026 09:47:52
+Dr.(a):  NI - NOME ILEGIVEL
+Recebido:  16/12/2026 22:47:26
+Unidade:  HOSPITAL FICTICIO -	 Posto:  000001 - CTI  Solicitação:  000000  Local de Entrega:
+43-CTI -  Quarto:  0001 -  Leito:  0001
+GASOMETRIA ARTERIAL
+Resultados Anteriores
+Laudo Evolutivo
+Valor de Referência
+10000005	10000004	10000002
+15/12/2026 14/12/2026 13/12/2026
+Horário da Coleta	 	---  	---  	---
+Local da Coleta	 	---  	---  	---
+pH  	7,41  	7,37  	7,35  	7,38  	D e  7,350 a 7,450
+pO 2  	100,0  mmHg	 	80,0  	76,0  	75,0  	D e  83 a 108 mmHg
+Saturação de O	2  	98,0  %  	95,0  	94,0  	95,0  	D e  95 a 99 %
+pCO 2  	39,0  mmHg	 	40,0  	44,0  	40,0  	D e  32 a 48 mmHg
+HCO 3  	24,7  mmol/L	 	23,1  	24,3  	23,7  	D e  22 a 26 mmol/L
+CO 2 T  	25,9  mmol/L	 	24,3  	25,7  	24,9  	D e  23 a 27 mmol/L
+BE  	0,1  mmol/L	 	-2,0  	-1,3  	-1,3  	D e  -3 a +3 mmol/L
+Nota: A amostra enviada para a realização de gasometria pode ser de sangue arterial ou venoso, é importante saber qual a origem da amostra
+para uma interpretação correta dos resultados. Em caso de discordância de resultado, fica a critério médico a solicitação de nova coleta.
+Material: SANGUE  	Método: GEM 3500
+DRA FICTICIA L
+BIOMÉDICA
+CRBM: 00000
+Data Assinatura: 16/12/2026 22:49:48
+Exames Assinados Eletronicamente
+AMOSTRA NÃO COLETADA PELO LABORATÓRIO
+Data da Impressão:  17/12/2026 18:47:29 Página: 3/6
+Laudo assinado. Autenticação: 0000
+
+Hospital Fictício
+Rua Exemplo, 100 -
+Centro - SP
+CEP: 00000-000
+RA:  10000001	 - PACIENTE FICTICIO TESTE - NI -	 70 anos
+Entrada:  16/12/2026 09:47:52
+Dr.(a):  NI - NOME ILEGIVEL
+Recebido:  16/12/2026 22:47:26
+Unidade:  HOSPITAL FICTICIO -	 Posto:  000001 - CTI  Solicitação:  000000  Local de Entrega:
+43-CTI -  Quarto:  0001 -  Leito:  0001
+SÓDIO
+Resultado	 	Valor de Referência:
+142  mmol/L	137 - 145 mmol/L
+10000005  - 15/12/2026 - 142 |  10000004  - 14/12/2026 - 147 |  10000003  - 14/12/2026 - 142 |  10000002  - 13/12/2026 - 148 |
+Material: SORO  	M é t o d o : Q U I M I C A S E C A
+Data Assinatura: 16/12/2026 22:49:48
+POTÁSSIO
+Resultado	 	Valor de Referência:
+Soro: 3,5 - 5,1 mmol/L
+3,6  mmol/L
+Plasma: 0,1 - 0,7 mmol/L
+inferior ao intervalo do soro.
+10000005  - 15/12/2026 - 3,8 |  10000004  - 14/12/2026 - 3,6 |  10000002  - 13/12/2026 - 3,6 |  10000006  - 12/12/2026 - 4,1 |
+Material: SORO  	M é t o d o : Q U I M I C A S E C A
+Data Assinatura: 16/12/2026 22:49:48
+UREIA
+Resultado	 	Valor de Referência:
+Masculino: 19 - 43 mg/dL
+84  mg/dL	Feminino: 15 - 36 mg/dL
+10000005  - 15/12/2026 - 80 |  10000004  - 14/12/2026 - 83 |  10000002  - 13/12/2026 - 95 |  10000006  - 12/12/2026 - 106 |
+Material: SORO  	M é t o d o : Q U I M I C A S E C A
+DRA FICTICIA L
+BIOMÉDICA
+CRBM: 00000
+Data Assinatura: 17/12/2026 00:06:15
+Exames Assinados Eletronicamente
+AMOSTRA NÃO COLETADA PELO LABORATÓRIO
+Data da Impressão:  17/12/2026 18:47:30 Página: 4/6
+Laudo assinado. Autenticação: 0000
+
+Hospital Fictício
+Rua Exemplo, 100 -
+Centro - SP
+CEP: 00000-000
+RA:  10000001	 - PACIENTE FICTICIO TESTE - NI -	 70 anos
+Entrada:  16/12/2026 09:47:52
+Dr.(a):  NI - NOME ILEGIVEL
+Recebido:  16/12/2026 22:47:26
+Unidade:  HOSPITAL FICTICIO -	 Posto:  000001 - CTI  Solicitação:  000000  Local de Entrega:
+43-CTI -  Quarto:  0001 -  Leito:  0001
+CREATININA
+Creatinina  	Valor de Referência:
+0 – 7 dias: 0,6 - 1,1 mg/dL
+0,90  mg/dL
+7 dias – 1 mês: 0,3 - 0,7 mg/dL
+1 mês – 1 ano: 0,2 - 0,4 mg/dL
+1 ano – 18 anos: 0,2 - 0,7 mg/dL
+A partir de 19 anos:
+Feminino: 0,52 - 1,04 mg/dL
+Masculino: 0,66 - 1,25 mg/dL
+10000005  - 15/12/2026 - 1,10 |  10000004  - 14/12/2026 - 1,10 |  10000002  - 13/12/2026 - 1,30 |  10000006  - 12/12/2026 - 1,20 |
+eGFR
+Normal: ≥ 90 mL/min/1,73m²
+87,42  mL/min/1,73m²
+Redução Leve da função renal: 60 a 89 mL/min/1,73m²
+(pode ser normal para idosos, mas sugere monitoramento em adultos jovens)
+Sugestivo de Doença Renal Crônica (DRC): <60 mL/min/1,73m² por mais de 3
+m e s e s
+Método: Cálculo
+* O valor do eGFR isoladamente não deve ser considerado para o diagnóstico de Doença Renal Crônica (RDC). Outros dados do paciente
+devem ser correlacionados.
+Nota: Mudança no cálculo da estimativa da Taxa de Filtração Glomerular a partir de 16/04/2026 (vide referência)
+Cálculo da estimativa da Taxa de Filtração Glomerular (eGFR) pela fórmula CKD-EPI Versão 2021 que retirou do cálculo o critério de
+afrodescendência.
+Esta equação é válida para pacientes acima de 18 anos. Deve-se ter cautela na interpretação da eGFR em gestantes e em pacientes com
+alterações importantes da massa muscular ou da produção e secreção da creatinina.
+Referência:
+Delgado, C et al. A Unifying Approach for GFR Estimation: Recommendations of the NKF-ASN Task Force on Reassessing the Inclusion of Race
+in Diagnosing  Kidney Disease. AM J Kidney Dis. 2022 Feb:79(2):268-288.e1.
+Nota:
+O método utilizado nesta dosagem sofre interferência da presença de dipirona e N-Acetilcisteína provocando diminuição do resultado. Faça
+contato com o laboratório se necessário a repetição por outra metodologia.
+Material: SORO  	M é t o d o : Q U I M I C A S E C A
+DRA FICTICIA L
+BIOMÉDICA
+CRBM: 00000
+Data Assinatura: 17/12/2026 00:04:46
+Exames Assinados Eletronicamente
+AMOSTRA NÃO COLETADA PELO LABORATÓRIO
+Data da Impressão:  17/12/2026 18:47:30 Página: 5/6
+Laudo assinado. Autenticação: 0000
+
+Hospital Fictício
+Rua Exemplo, 100 -
+Centro - SP
+CEP: 00000-000
+RA:  10000001	 - PACIENTE FICTICIO TESTE - NI -	 70 anos
+Entrada:  16/12/2026 09:47:52
+Dr.(a):  NI - NOME ILEGIVEL
+Recebido:  16/12/2026 22:47:26
+Unidade:  HOSPITAL FICTICIO -	 Posto:  000001 - CTI  Solicitação:  000000  Local de Entrega:
+43-CTI -  Quarto:  0001 -  Leito:  0001
+MAGNÉSIO
+Resultado	 	Valor de Referência:
+1,9  mg/dL	1,6 - 2,3 mg/dL
+10000005  - 15/12/2026 - 2,0 |  10000004  - 14/12/2026 - 2,0 |  10000007  - 11/12/2026 - 2,3 |  10000008  - 10/12/2026 - 2,2 |
+Material: SORO  	M é t o d o : Q U I M I C A S E C A
+DRA FICTICIA L
+BIOMÉDICA
+CRBM: 00000
+Data Assinatura: 17/12/2026 00:04:46
+Exames Assinados Eletronicamente
+AMOSTRA NÃO COLETADA PELO LABORATÓRIO
+Data da Impressão:  17/12/2026 18:47:30 Página: 6/6
+Laudo assinado. Autenticação: 0000

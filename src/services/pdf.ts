@@ -2,6 +2,7 @@
 // pela posição vertical dos itens. PDFs escaneados (sem texto) caem no OCR.
 // Build "legacy" do pdf.js (compatível com Safari/iOS mais antigos) e carregado sob demanda,
 // para que o leitor de PDF nunca impeça a abertura do app.
+import { itemsToLines, type RawPdfItem } from './pdfLines';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 
 type PdfJs = typeof import('pdfjs-dist');
@@ -25,31 +26,14 @@ export async function pdfToText(file: Blob): Promise<{ text: string; pages: numb
   for (let i = 1; i <= doc.numPages; i++) {
     const page = await doc.getPage(i);
     const content = await page.getTextContent();
-    const rows = new Map<number, { x: number; s: string }[]>();
+    const raw: RawPdfItem[] = [];
     const pageItems: PdfTextItem[] = [];
     for (const it of content.items as { str: string; transform: number[]; width?: number }[]) {
       if (!('str' in it)) continue;
       if (it.str.trim()) pageItems.push({ x: it.transform[4], y: it.transform[5], w: it.width ?? 0, s: it.str });
-      const y = Math.round(it.transform[5] / 3) * 3;
-      const l = rows.get(y) ?? [];
-      l.push({ x: it.transform[4], s: it.str });
-      rows.set(y, l);
+      raw.push({ x: it.transform[4], y: it.transform[5], s: it.str });
     }
-    const lines = [...rows.entries()]
-      .sort((a, b) => b[0] - a[0])
-      .map(([, items]) => {
-        items.sort((a, b) => a.x - b.x);
-        let line = '';
-        let lastEnd = -1;
-        for (const it of items) {
-          if (lastEnd >= 0 && it.x - lastEnd > 12) line += '\t';
-          else if (line && !line.endsWith(' ')) line += ' ';
-          line += it.s;
-          lastEnd = it.x + it.s.length * 4.5;
-        }
-        return line.trim();
-      })
-      .filter(Boolean);
+    const lines = itemsToLines(raw);
     pages.push(lines.join('\n'));
     positioned.push(pageItems);
   }

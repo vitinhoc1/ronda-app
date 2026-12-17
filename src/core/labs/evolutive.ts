@@ -53,8 +53,18 @@ function valueLine(line: string): { name?: string; value: string; unit: string }
   return { name: m[1]?.trim() || undefined, value: m[2].replace(/\s+/g, ''), unit };
 }
 
+/**
+ * Junta pedaços que o PDF separa: subscritos ("pO 2", "HCO 3", "CO 2 T", "Saturação de O ⇥ 2")
+ * e a unidade com expoente ("2,82 1 0 6/uL" → "2,82 10^6/uL").
+ */
+function tidy(line: string): string {
+  return line
+    .replace(/^(p?C?O|HCO|Satura[cç][aã]o de O)\s+([23])(?:\s+(T))?(?=\s|$)/i, (_m, a: string, b: string, c?: string) => `${a}${b}${c ?? ''}`)
+    .replace(/(^|\s)1\s?0\s*\^?\s*([369])\s*\/\s*(u?L|mm³)/gi, '$110^$2/$3');
+}
+
 export function normalizeEvolutiveReport(text: string): string | undefined {
-  const lines = text.split('\n').map((l) => l.trim());
+  const lines = text.split('\n').map((l) => tidy(l.trim()));
   HIST.lastIndex = 0;
   if (!/LAUDO EVOLUTIVO|RESULTADOS ANTERIORES/i.test(text) && !HIST.test(text)) return undefined;
 
@@ -86,6 +96,17 @@ export function normalizeEvolutiveReport(text: string): string | undefined {
       i--;
       cols = ds; title = undefined;
       continue;
+    }
+
+    // cabeçalho de colunas numa linha só ("74231805 74199216 74173069"), datas logo abaixo
+    // (às vezes com "Adulto - Masculino" entre as duas linhas)
+    if (/^\d{5,}(\s+\d{5,})+$/.test(line)) {
+      const n = line.split(/\s+/).length;
+      for (let k = i + 1; k <= i + 3 && k < lines.length; k++) {
+        const ds = lines[k].match(/\d{2}\/\d{2}\/\d{4}/g);
+        if (ds && ds.length === n && /^[\d/\s]+$/.test(lines[k])) { cols = ds; title = undefined; i = k; break; }
+      }
+      if (cols && i > 0 && lines[i].includes('/')) continue;
     }
 
     // histórico de exame isolado: "74228129 - 15/12/2026 - 1,07 | …"
