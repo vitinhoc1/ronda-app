@@ -9,6 +9,7 @@ permissions:
   contents: read
   pages: write
   id-token: write
+  actions: read
 
 concurrency:
   group: pages
@@ -38,5 +39,19 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      # Se o Pages estiver configurado como "Deploy from a branch", o GitHub também publica os arquivos-fonte
+      # (workflow "pages build and deployment"), o que deixa o site preso em "Carregando". Esperamos essa
+      # publicação terminar para que a versão compilada (esta) seja sempre a última.
+      - name: Aguardar publicação automática do GitHub terminar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 40); do
+            n=$(gh api "repos/${{ github.repository }}/actions/runs?head_sha=${{ github.sha }}&per_page=20" \
+              --jq '[.workflow_runs[] | select(.name == "pages build and deployment" and .status != "completed")] | length')
+            echo "publicações automáticas em andamento: $n"
+            [ "$n" = "0" ] && break
+            sleep 10
+          done
       - id: deployment
         uses: actions/deploy-pages@v4
