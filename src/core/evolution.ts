@@ -1,6 +1,7 @@
 // Geração de textos (evolução, prontuário, passagem de plantão) a partir dos
 // dados confirmados. Só usa o que está registrado; campos vazios ficam vazios.
 
+import { formatOutput, outputOn } from './outputs';
 import type { Admission, ImagingReport, ISODate, LabResult, Patient, Sector, VitalSigns } from './types';
 import { bedLabel } from './beds';
 import { formatLabLine, formatSelectedDates, currentLabs, lineItems, abnormality } from './labs/format';
@@ -58,10 +59,15 @@ export function antibioticLines(a: Admission, ref: ISODate): string[] {
     });
 }
 
-export function deviceLines(a: Admission): string[] {
+/** Dispositivos em uso; com `ref`, acrescenta o débito registrado naquele dia (aba Débitos). */
+export function deviceLines(a: Admission, ref?: ISODate): string[] {
   return a.devices
     .filter((d) => !d.removedAt)
-    .map((d) => `- ${upper([d.kind, d.site].filter(Boolean).join(' '))}${d.insertedAt ? ` (${fmtBR(d.insertedAt)})` : ''}${d.notes ? ` – ${upper(d.notes)}` : ''}`);
+    .map((d) => {
+      const r = ref ? outputOn(a, d.id, ref) : undefined;
+      const deb = r && formatOutput(r) ? ` – DÉBITO ${fmtBR(ref)}: ${formatOutput(r)}` : '';
+      return `- ${upper([d.kind, d.site].filter(Boolean).join(' '))}${d.insertedAt ? ` (${fmtBR(d.insertedAt)})` : ''}${d.notes ? ` – ${upper(d.notes)}` : ''}${deb}`;
+    });
 }
 
 function joinLines(l: string[]): string {
@@ -122,7 +128,7 @@ export function buildEvolution(c: Ctx, input: EvolutionDraftInput, opts: { upper
     sec('HISTÓRIA DA MOLÉSTIA ATUAL', U(cl.hpma)),
     sec('PROCEDIMENTOS CIRÚRGICOS', procedureLines(a, ref, input.procedureIds).join('\n')),
     sec('ANTIBIOTICOTERAPIA', antibioticLines(a, ref).join('\n')),
-    sec('DISPOSITIVOS', deviceLines(a).join('\n')),
+    sec('DISPOSITIVOS', deviceLines(a, ref).join('\n')),
     sec('EVOLUÇÃO', U(input.evolucao)),
     sec('SINAIS VITAIS', formatVitals(input.sinaisVitais)),
     sec('EXAME FÍSICO', U(input.exameFisico)),
@@ -150,7 +156,7 @@ export function buildRecordText(c: Ctx, ref: ISODate, labDate?: ISODate): string
     `AP:\n${upper([cl.comorbidities, cl.surgicalHistory && `ANTECEDENTES CIRÚRGICOS: ${cl.surgicalHistory}`, cl.previousAdmissions && `INTERNAÇÕES ANTERIORES: ${cl.previousAdmissions}`, cl.meds && `MUC: ${cl.meds}`, cl.allergies && `ALERGIAS: ${cl.allergies}`, cl.habits, cl.familyHistory && `AF: ${cl.familyHistory}`].filter(Boolean).join('\n'))}`,
     `PROCEDIMENTOS CIRÚRGICOS:\n${procedureLines(a, ref, a.procedures.map((p) => p.id)).join('\n')}`,
     `ANTIBIOTICOTERAPIA:\n${antibioticLines(a, ref).join('\n')}`,
-    `DISPOSITIVOS:\n${deviceLines(a).join('\n')}`,
+    `DISPOSITIVOS:\n${deviceLines(a, ref).join('\n')}`,
     `SINAIS VITAIS${v ? ` (${fmtBR(v.date)})` : ''}: ${formatVitals(v)}`,
     `EXAME FÍSICO${ex ? ` (${fmtBR(ex.date)})` : ''}:\n${ex ? physicalExamText(ex) : ''}`,
     `EVOLUÇÃO${lastEvo ? ` (${fmtBR(lastEvo.date)})` : ''}:\n${lastEvo ? lastEvo.sections?.evolucao ?? '' : 'AINDA NÃO REGISTRADA'}`,

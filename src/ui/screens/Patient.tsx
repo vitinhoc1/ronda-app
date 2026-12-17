@@ -1,4 +1,6 @@
 import { PrescriptionTab } from './Prescription';
+import { OutputsTab } from './Outputs';
+import { hasOutputs, outputDevices, outputOn } from '../../core/outputs';
 import { useState } from 'react';
 import type { Admission, AdmissionStatus } from '../../core/types';
 import { OUTCOME_LABEL } from '../../core/types';
@@ -83,6 +85,7 @@ export function PatientScreen({ id, initialTab }: { id: string; initialTab?: Pat
           { value: 'geral', label: 'Visão geral' },
           { value: 'prontuario', label: 'Prontuário' },
           { value: 'evolucao', label: 'Evolução' },
+          ...(hasOutputs(a) || tab === 'debitos' ? [{ value: 'debitos' as PatientTab, label: 'Débitos' }] : []),
           { value: 'labs', label: 'Exames', badge: store.inbox.filter((i) => i.admissionId === id).reduce((n, i) => n + i.results.length, 0) },
           { value: 'imagem', label: 'Imagem' },
           { value: 'prescricao', label: 'Prescrição' },
@@ -94,6 +97,7 @@ export function PatientScreen({ id, initialTab }: { id: string; initialTab?: Pat
       {tab === 'geral' && <Overview a={a} onTab={changeTab} />}
       {tab === 'prontuario' && <RecordTab a={a} onSearch={() => setSearching(true)} />}
       {tab === 'evolucao' && <EvolutionTab a={a} />}
+      {tab === 'debitos' && <OutputsTab a={a} />}
       {tab === 'labs' && <LabsTab a={a} />}
       {tab === 'imagem' && <ImagingTab a={a} />}
       {tab === 'prescricao' && <PrescriptionTab a={a} />}
@@ -161,7 +165,8 @@ function Overview({ a, onTab }: { a: Admission; onTab: (t: PatientTab) => void }
   const cur = currentLabs(labs, visitDate);
   const procs = procedureLines(a, visitDate, a.procedures.map((p) => p.id));
   const atb = antibioticLines(a, visitDate);
-  const dev = deviceLines(a);
+  const dev = deviceLines(a, visitDate);
+  const missing = outputDevices(a).active.filter((d) => !outputOn(a, d.id, visitDate)).length;
   const cd = lastConduct(a);
   const c = a.clinical;
   const img = store.imagingOf(a.id)[0];
@@ -199,7 +204,12 @@ function Overview({ a, onTab }: { a: Admission; onTab: (t: PatientTab) => void }
         </button>
       </div>
       <div className="spacer" />
-      {dev.length > 0 && <div className="card"><h3>Dispositivos</h3><div className="small pre">{dev.join('\n').replace(/^- /gm, '')}</div></div>}
+      {dev.length > 0 && (
+        <button className="card" style={{ width: '100%', textAlign: 'left', border: 0 }} onClick={() => hasOutputs(a) && onTab('debitos')}>
+          <div className="flex between"><h3 style={{ margin: 0 }}>Dispositivos e débitos</h3>{missing > 0 && <span className="tag orange">{missing} débito(s) de hoje sem registro</span>}</div>
+          <div className="small pre" style={{ marginTop: 4 }}>{dev.join('\n').replace(/^- /gm, '')}</div>
+        </button>
+      )}
       <div className="card">
         <div className="flex between"><h3 style={{ margin: 0 }}>Última conduta</h3><button className="btn sm" onClick={() => onTab('prontuario')}>Nova</button></div>
         {cd ? <><div className="tiny faint" style={{ margin: '4px 0' }}>{fmtDateTime(cd.at)}{cd.date < visitDate ? ' · anterior à visita de hoje: revisar' : ''}</div><div className="pre small">{cd.text}</div></> : <Empty>Nenhuma conduta registrada.</Empty>}

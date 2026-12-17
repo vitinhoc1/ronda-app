@@ -26,7 +26,9 @@ export function seedDemo(store: Store, today = todayISO()) {
     store.updateAdmission(id, (a) => {
       a.awaitingSurgery = true;
       a.procedures.push({ id: uid('pr_'), name: 'Laparotomia exploradora', date: d(0), status: 'programado', showInEvolution: true, history: [] });
-      a.devices.push({ id: uid('dv_'), kind: 'SNG', site: 'aberta em frasco', insertedAt: d(-1) });
+      const sng = { id: uid('dv_'), kind: 'SNG', site: 'aberta em frasco', insertedAt: d(-1) };
+      a.devices.push(sng);
+      a.outputs = [{ id: uid('out_'), deviceId: sng.id, date: d(-1), ml: 450, aspecto: 'Bilioso', at: new Date().toISOString() }];
       a.conducts.push({ id: uid('c_'), text: 'Jejum. SNG aberta. Hidratação venosa. Programar laparotomia exploradora.', at: new Date().toISOString(), date: d(0) });
     });
     store.addTask(id, 'Termo de consentimento cirúrgico', 'alta');
@@ -39,10 +41,16 @@ export function seedDemo(store: Store, today = todayISO()) {
       a.antibiotics.push({ id: uid('ab_'), drug: 'Ceftriaxona 2 g/dia', start: d(-2), plannedDays: 7, active: true });
       a.antibiotics.push({ id: uid('ab_'), drug: 'Metronidazol 500 mg 8/8h', start: d(-2), plannedDays: 7, active: true });
       a.procedures.push({ id: uid('pr_'), name: 'Apendicectomia videolaparoscópica', date: d(-1), time: '22:30', status: 'realizado', showInEvolution: true, findings: 'Apêndice necrosado com perfuração em ponta, secreção purulenta em FID.', history: [] });
-      a.devices.push({ id: uid('dv_'), kind: 'Dreno tubular', site: 'FID', insertedAt: d(-1) });
+      const dr = { id: uid('dv_'), kind: 'Dreno tubular', site: 'FID', insertedAt: d(-1) };
+      a.devices.push(dr);
+      const now = new Date().toISOString();
+      a.outputs = [
+        { id: uid('out_'), deviceId: dr.id, date: d(-1), ml: 110, aspecto: 'Serossanguinolento', at: now },
+        { id: uid('out_'), deviceId: dr.id, date: d(0), ml: 60, aspecto: 'Seroso', at: now },
+      ];
       a.expectedDischarge = d(2);
-      a.postOp.push({ id: uid('po_'), date: d(0), dieta: 'Líquida', aceitacao: 'Boa', flatos: 'Sim', evacuacao: 'Não', diurese: 'Presente', diureseMl: 1400, dor: 'Controlada', deambulacao: 'Sim', drenos: [{ name: 'Dreno FID', ml: 60, aspecto: 'Seroso' }] });
-      a.postOp.push({ id: uid('po_'), date: d(-1), dieta: 'Zero', drenos: [{ name: 'Dreno FID', ml: 110, aspecto: 'Serossanguinolento' }], diureseMl: 900 });
+      a.postOp.push({ id: uid('po_'), date: d(0), dieta: 'Líquida', aceitacao: 'Boa', flatos: 'Sim', evacuacao: 'Não', diurese: 'Presente', diureseMl: 1400, dor: 'Controlada', deambulacao: 'Sim', drenos: [] });
+      a.postOp.push({ id: uid('po_'), date: d(-1), dieta: 'Zero', drenos: [], diureseMl: 900 });
     });
     store.addTask(id, 'Progredir dieta conforme aceitação');
     const t = store.addTask(id, 'Avaliar débito do dreno');

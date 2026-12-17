@@ -2,7 +2,7 @@
 // sinais vitais/exame físico, condutas e seções do prontuário).
 import { useState } from 'react';
 import type { Admission, Antibiotic, ClinicalInfo, Device, PhysicalExam, Procedure, ProcedureStatus, VitalSigns } from '../../core/types';
-import { AutoText, CopyBtn, Field, Segmented, Sheet, Toggle } from '../components/ui';
+import { AutoText, CopyBtn, Field, Sheet, Toggle } from '../components/ui';
 import { SourcePicker } from '../components/SourcePicker';
 import type { Origin } from '../../services/extract';
 import { useApp, useStore } from '../ctx';
@@ -14,7 +14,6 @@ import { Icon } from '../components/Icon';
 export function ProcedureEditor({ a, proc, onClose, initialTab = 'dados' }: { a: Admission; proc?: Procedure; onClose: () => void; initialTab?: 'dados' | 'descricao' }) {
   const store = useStore();
   const { visitDate, toast } = useApp();
-  const [tab, setTab] = useState<'dados' | 'descricao'>(initialTab);
   const [importing, setImporting] = useState(false);
   const [pendingDoc, setPendingDoc] = useState<{ text: string; origin: Origin; fileName?: string } | null>(null);
   const [p, setP] = useState<Procedure>(proc ?? { id: uid('pr_'), name: '', status: 'realizado', showInEvolution: true, history: [], date: visitDate });
@@ -42,41 +41,10 @@ export function ProcedureEditor({ a, proc, onClose, initialTab = 'dados' }: { a:
     onClose();
   };
   const po = p.status === 'realizado' ? poDay(p.date, visitDate) : undefined;
+  const legacy = ([['description', 'Descrição resumida'], ['findings', 'Achados intraoperatórios'], ['complications', 'Intercorrências'], ['devices', 'Dispositivos e drenos'], ['notes', 'Observações']] as const).filter(([k]) => (proc?.[k] ?? '').trim());
   return (
     <Sheet title={proc ? 'Editar procedimento' : 'Novo procedimento'} onClose={onClose} full right={<button className="navbtn bold" onClick={save}>Salvar</button>}>
-      <Segmented value={tab} onChange={setTab} options={[{ value: 'dados', label: 'Dados' }, { value: 'descricao', label: p.surgicalDescription?.trim() ? 'Descrição cirúrgica ✓' : 'Descrição cirúrgica' }]} />
-      {tab === 'descricao' ? (
-        <div>
-          <div className="small muted" style={{ marginBottom: 8 }}>{upper(p.name) || 'Procedimento'}{p.date ? ` · ${fmtBR(p.date)}` : ''}{p.time ? ` ${p.time}` : ''}{p.team ? ` · ${p.team}` : ''}</div>
-          {importing ? (
-            <div>
-              <SourcePicker hint="Foto, PDF ou texto da descrição cirúrgica. Leitura local, no próprio aparelho." onText={(text, origin, fileName) => {
-                const clean = text.replace(/\r/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-                const prev = p.surgicalDescription?.trim();
-                set('surgicalDescription', prev ? `${prev}\n\n${clean}` : clean);
-                setPendingDoc({ text, origin, fileName });
-                setImporting(false);
-                toast(prev ? 'Texto importado adicionado ao final – revise' : 'Texto importado – revise antes de salvar');
-              }} />
-              <button className="btn block" style={{ marginTop: 8 }} onClick={() => setImporting(false)}>Cancelar importação</button>
-            </div>
-          ) : (
-            <>
-              <div className="flex wrap" style={{ gap: 6, marginBottom: 8 }}>
-                <button className="btn sm" onClick={() => setImporting(true)}><Icon name="doc" size={14} /> Importar PDF / foto / texto</button>
-                {p.surgicalDescription?.trim() && <CopyBtn text={() => `DESCRIÇÃO CIRÚRGICA – ${upper(p.name)}${p.date ? ` (${fmtBR(p.date)})` : ''}\n${p.surgicalDescription ?? ''}`} />}
-              </div>
-              <AutoText label="Descrição cirúrgica" value={p.surgicalDescription ?? ''} onChange={(v) => set('surgicalDescription', v)} minRows={14} placeholder={'Ex.: Paciente em DDH, sob anestesia geral. Antissepsia e assepsia. Laparotomia mediana... Achados: ... Procedimento: ... Hemostasia, contagem de compressas conferida, fechamento por planos.'} />
-              <div className="tiny faint" style={{ marginTop: 6 }}>
-                {p.surgicalDescriptionAt ? `Última alteração: ${fmtDateTime(p.surgicalDescriptionAt)}. ` : ''}
-                Registre apenas o que consta na descrição oficial. Texto importado não é interpretado nem resumido e não entra automaticamente na evolução.
-              </div>
-              {pendingDoc && <div className="tiny faint">Documento de origem ({pendingDoc.fileName ?? pendingDoc.origin}) será guardado ao salvar.</div>}
-            </>
-          )}
-        </div>
-      ) : (<>
-      <Field label="Procedimento"><input className="input upper" value={p.name} onChange={(e) => set('name', e.target.value)} placeholder="Ex.: Colecistectomia videolaparoscópica" autoFocus /></Field>
+      <Field label="Procedimento"><input className="input upper" value={p.name} onChange={(e) => set('name', e.target.value)} placeholder="Ex.: Colecistectomia videolaparoscópica" autoFocus={!proc} /></Field>
       <Field label="Situação">
         <div className="flex wrap">
           {(['programado', 'realizado', 'adiado', 'cancelado'] as ProcedureStatus[]).map((s) => (
@@ -89,12 +57,49 @@ export function ProcedureEditor({ a, proc, onClose, initialTab = 'dados' }: { a:
         <Field label="Horário"><input type="time" className="input" value={p.time ?? ''} onChange={(e) => set('time', e.target.value || undefined)} /></Field>
       </div>
       <Field label="Equipe (opcional)"><input className="input" value={p.team ?? ''} onChange={(e) => set('team', e.target.value)} /></Field>
-      <Field label="Descrição resumida"><AutoText value={p.description ?? ''} onChange={(v) => set('description', v)} /></Field>
-      <Field label="Achados intraoperatórios"><AutoText value={p.findings ?? ''} onChange={(v) => set('findings', v)} /></Field>
-      <Field label="Intercorrências"><AutoText value={p.complications ?? ''} onChange={(v) => set('complications', v)} /></Field>
-      <Field label="Dispositivos e drenos instalados"><AutoText value={p.devices ?? ''} onChange={(v) => set('devices', v)} minRows={1} /></Field>
-      <Field label="Observações"><AutoText value={p.notes ?? ''} onChange={(v) => set('notes', v)} minRows={1} /></Field>
-      <div className="card switch-row"><span>Exibir na evolução atual</span><Toggle label="Exibir na evolução" checked={p.showInEvolution} onChange={(v) => set('showInEvolution', v)} /></div>
+
+      <div className="section-title" id="desc-cir"><Icon name="doc" size={15} /> Descrição cirúrgica</div>
+      {importing ? (
+        <div>
+          <SourcePicker hint="Foto, PDF ou texto da descrição cirúrgica. Leitura local, no próprio aparelho." onText={(text, origin, fileName) => {
+            const clean = text.replace(/\r/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+            const prev = p.surgicalDescription?.trim();
+            set('surgicalDescription', prev ? `${prev}\n\n${clean}` : clean);
+            setPendingDoc({ text, origin, fileName });
+            setImporting(false);
+            toast(prev ? 'Texto importado adicionado ao final – revise' : 'Texto importado – revise antes de salvar');
+          }} />
+          <button className="btn block" style={{ marginTop: 8 }} onClick={() => setImporting(false)}>Cancelar importação</button>
+        </div>
+      ) : (
+        <>
+          <div className="flex wrap" style={{ gap: 6, marginBottom: 8 }}>
+            <button className="btn sm" onClick={() => setImporting(true)}><Icon name="doc" size={14} /> Importar PDF / foto / texto</button>
+            {p.surgicalDescription?.trim() && <CopyBtn text={() => `DESCRIÇÃO CIRÚRGICA – ${upper(p.name)}${p.date ? ` (${fmtBR(p.date)})` : ''}\n${p.surgicalDescription ?? ''}`} />}
+          </div>
+          <AutoText label="Descrição cirúrgica" value={p.surgicalDescription ?? ''} onChange={(v) => set('surgicalDescription', v)} minRows={12} autoFocus={initialTab === 'descricao'} placeholder={'Cole, dite ou importe a descrição cirúrgica.'} />
+          <div className="tiny faint" style={{ marginTop: 6 }}>
+            {p.surgicalDescriptionAt ? `Última alteração: ${fmtDateTime(p.surgicalDescriptionAt)}. ` : ''}
+            Registre apenas o que consta na descrição oficial. O texto não é resumido nem entra automaticamente na evolução.
+          </div>
+          {pendingDoc && <div className="tiny faint">Documento de origem ({pendingDoc.fileName ?? pendingDoc.origin}) será guardado ao salvar.</div>}
+        </>
+      )}
+
+      {legacy.length > 0 && (
+        <details className="card small" style={{ marginTop: 10 }}>
+          <summary className="bold">Informações registradas anteriormente ({legacy.length})</summary>
+          {legacy.map(([k, label]) => (
+            <Field key={k} label={label}><AutoText value={p[k] ?? ''} onChange={(v) => set(k, v)} minRows={1} /></Field>
+          ))}
+          <button className="btn sm" onClick={() => {
+            const txt = legacy.map(([k, label]) => `${label.toUpperCase()}: ${p[k] ?? ''}`).join('\n');
+            setP({ ...p, surgicalDescription: [p.surgicalDescription?.trim(), txt].filter(Boolean).join('\n\n'), description: undefined, findings: undefined, complications: undefined, devices: undefined, notes: undefined });
+          }}>Mover para a descrição cirúrgica</button>
+        </details>
+      )}
+
+      <div className="card switch-row" style={{ marginTop: 10 }}><span>Exibir na evolução atual</span><Toggle label="Exibir na evolução" checked={p.showInEvolution} onChange={(v) => set('showInEvolution', v)} /></div>
       {proc && p.history.length > 0 && (
         <div className="card small">
           <h3>Histórico de alterações</h3>
@@ -106,7 +111,6 @@ export function ProcedureEditor({ a, proc, onClose, initialTab = 'dados' }: { a:
           <Icon name="trash" size={18} /> Excluir procedimento
         </button>
       )}
-      </>)}
     </Sheet>
   );
 }
@@ -148,7 +152,7 @@ export function AntibioticEditor({ a, atb, onClose }: { a: Admission; atb?: Anti
   );
 }
 
-export function DeviceEditor({ a, dev, onClose }: { a: Admission; dev?: Device; onClose: () => void }) {
+export function DeviceEditor({ a, dev, onClose, kinds = ['Dreno', 'SNG', 'SNE', 'SVD', 'CVC', 'PICC', 'Cateter', 'Gastrostomia', 'Estomia'] }: { a: Admission; dev?: Device; onClose: () => void; kinds?: string[] }) {
   const store = useStore();
   const { visitDate } = useApp();
   const [x, setX] = useState<Device>(dev ?? { id: uid('dv_'), kind: '', insertedAt: visitDate });
@@ -164,7 +168,7 @@ export function DeviceEditor({ a, dev, onClose }: { a: Admission; dev?: Device; 
     <Sheet title="Dispositivo" onClose={onClose} right={<button className="navbtn bold" onClick={save}>Salvar</button>}>
       <Field label="Tipo">
         <div className="chips" style={{ marginBottom: 6 }}>
-          {['Dreno', 'SNG', 'SNE', 'SVD', 'CVC', 'PICC', 'Cateter', 'Gastrostomia', 'Estomia'].map((k) => <button key={k} className={`chip ${x.kind === k ? 'on' : ''}`} onClick={() => setX({ ...x, kind: k })}>{k}</button>)}
+          {kinds.map((k) => <button key={k} className={`chip ${x.kind === k ? 'on' : ''}`} onClick={() => setX({ ...x, kind: k })}>{k}</button>)}
         </div>
         <input className="input" value={x.kind} onChange={(e) => setX({ ...x, kind: e.target.value })} placeholder="Ex.: Dreno tubular" />
       </Field>
@@ -173,7 +177,7 @@ export function DeviceEditor({ a, dev, onClose }: { a: Admission; dev?: Device; 
         <Field label="Instalação"><input type="date" className="input" value={x.insertedAt ?? ''} onChange={(e) => setX({ ...x, insertedAt: e.target.value || undefined })} /></Field>
         <Field label="Retirada"><input type="date" className="input" value={x.removedAt ?? ''} onChange={(e) => setX({ ...x, removedAt: e.target.value || undefined })} /></Field>
       </div>
-      <Field label="Débito, aspecto, observações"><AutoText value={x.notes ?? ''} onChange={(v) => setX({ ...x, notes: v })} minRows={1} /></Field>
+      <Field label="Observações"><AutoText value={x.notes ?? ''} onChange={(v) => setX({ ...x, notes: v })} minRows={1} /></Field>
       {dev && <button className="btn danger block" onClick={() => { store.updateAdmission(a.id, (adm) => { adm.devices = adm.devices.filter((y) => y.id !== x.id); }, 'Dispositivo excluído'); onClose(); }}>Excluir registro</button>}
     </Sheet>
   );

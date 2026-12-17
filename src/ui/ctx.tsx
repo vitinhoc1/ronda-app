@@ -29,7 +29,7 @@ export type Route =
   | { r: 'security' }
   | { r: 'textSettings' };
 
-export type PatientTab = 'geral' | 'prontuario' | 'evolucao' | 'labs' | 'imagem' | 'prescricao' | 'cirurgia' | 'historico' | 'pendencias';
+export type PatientTab = 'geral' | 'prontuario' | 'evolucao' | 'debitos' | 'labs' | 'imagem' | 'prescricao' | 'cirurgia' | 'historico' | 'pendencias';
 
 export interface ToastMsg { id: number; text: string; undo?: () => void }
 

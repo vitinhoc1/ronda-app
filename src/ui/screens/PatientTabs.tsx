@@ -284,7 +284,7 @@ export function SurgeryTab({ a }: { a: Admission }) {
           <input type="date" className="input" style={{ maxWidth: 180 }} value={a.expectedDischarge ?? ''} onChange={(e) => store.updateAdmission(a.id, (adm) => { adm.expectedDischarge = e.target.value || undefined; })} />
         </div>
       </div>
-      <button className="btn primary block" onClick={() => setEditing(today ?? { id: uid('po_'), date: visitDate, drenos: drainNames.map((n) => ({ name: n })) })} style={{ marginBottom: 10 }}>
+      <button className="btn primary block" onClick={() => setEditing(today ?? { id: uid('po_'), date: visitDate, drenos: [] })} style={{ marginBottom: 10 }}>
         <Icon name="edit" size={18} /> {today ? 'Editar registro de hoje' : 'Registrar dia de hoje'}
       </button>
       {drainNames.map((n) => (
@@ -309,7 +309,6 @@ export function SurgeryTab({ a }: { a: Admission }) {
 function PostOpEditor({ a, day, onClose }: { a: Admission; day: PostOpDay; onClose: () => void }) {
   const store = useStore();
   const [d, setD] = useState<PostOpDay>(structuredClone(day));
-  const [newDrain, setNewDrain] = useState('');
   const save = () => {
     store.updateAdmission(a.id, (adm) => {
       adm.postOp = adm.postOp.filter((x) => x.id !== d.id && x.date !== d.date);
@@ -341,6 +340,10 @@ function PostOpEditor({ a, day, onClose }: { a: Admission; day: PostOpDay; onClo
       </div>
       <Field label="Balanço hídrico (mL)"><input className="input" inputMode="numeric" value={d.balancoHidrico ?? ''} onChange={(e) => setD({ ...d, balancoHidrico: e.target.value === '' ? undefined : +e.target.value })} /></Field>
       <Field label="Ferida operatória"><input className="input" value={d.ferida ?? ''} onChange={(e) => setD({ ...d, ferida: e.target.value })} /></Field>
+      <div className="tiny faint" style={{ margin: '4px 0 10px' }}>Débitos de SNG, SVD e drenos: registre na aba <b>Débitos</b> do paciente.</div>
+      {(day.sng || day.sne || day.svd || day.drenos.length > 0) && (
+        <details className="card small">
+          <summary className="bold">Registros anteriores de sondas e drenos</summary>
       <div className="grid3">
         <Field label="SNG"><input className="input" value={d.sng ?? ''} onChange={(e) => setD({ ...d, sng: e.target.value })} placeholder="débito/aspecto" /></Field>
         <Field label="SNE"><input className="input" value={d.sne ?? ''} onChange={(e) => setD({ ...d, sne: e.target.value })} /></Field>
@@ -354,7 +357,8 @@ function PostOpEditor({ a, day, onClose }: { a: Admission; day: PostOpDay; onClo
           <Field label="Aspecto"><input className="input" value={x.aspecto ?? ''} onChange={(e) => { const dr = [...d.drenos]; dr[i] = { ...x, aspecto: e.target.value }; setD({ ...d, drenos: dr }); }} /></Field>
         </div>
       ))}
-      <div className="flex"><input className="input" placeholder="Novo dreno (ex.: Dreno FID)" value={newDrain} onChange={(e) => setNewDrain(e.target.value)} /><button className="btn" onClick={() => { if (newDrain.trim()) { setD({ ...d, drenos: [...d.drenos, { name: newDrain.trim() }] }); setNewDrain(''); } }}>Adicionar</button></div>
+        </details>
+      )}
       <Field label="Observações"><AutoText value={d.notes ?? ''} onChange={(v) => setD({ ...d, notes: v })} minRows={2} /></Field>
     </Sheet>
   );

@@ -209,6 +209,8 @@ export interface Admission {
   tasks: Task[];
   bedHistory: BedMove[];
   postOp: PostOpDay[];
+  /** Débitos diários (24 h) de SNG, SVD e drenos, por dispositivo. */
+  outputs?: OutputRecord[];
   expectedDischarge?: ISODate;
   awaitingSurgery?: boolean;
   /** Datas (YYYY-MM-DD) em que o paciente foi visitado. */
@@ -340,4 +342,15 @@ export interface Prescription {
   items: PrescriptionItem[];
   sourceDocId?: string;
   importedAt: ISODateTime;
+}
+
+/** Débito de um dispositivo (SNG, SVD, dreno) em um dia. */
+export interface OutputRecord {
+  id: string;
+  deviceId: string;
+  date: ISODate;
+  ml?: number;
+  aspecto?: string;
+  notes?: string;
+  at: ISODateTime;
 }
