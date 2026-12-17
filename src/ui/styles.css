@@ -68,12 +68,15 @@ button { cursor: pointer; }
   flex: 1;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  padding: calc(var(--safe-top) + 8px) 14px calc(var(--tabbar-h) + var(--safe-bottom) + 24px);
+  /* Sem padding-top no contêiner de rolagem: o Safari soma esse padding ao "top" dos
+     elementos sticky (barra do modo visita, abas do paciente). O espaço do topo vem do ::before. */
+  padding: 0 14px calc(var(--tabbar-h) + var(--safe-bottom) + 24px);
   max-width: 900px;
   width: 100%;
   margin: 0 auto;
 }
-.screen.with-nav { padding-top: calc(var(--safe-top) + 56px); }
+.screen::before { content: ''; display: block; height: calc(var(--safe-top) + 8px); }
+.screen.with-nav::before { height: calc(var(--safe-top) + 56px); }
 .large-title { font-size: 32px; font-weight: 800; letter-spacing: -0.02em; margin: 8px 2px 2px; }
 .subtitle { color: var(--text-2); font-size: 14px; margin: 0 2px 12px; }
 
@@ -310,7 +313,7 @@ button.row:active, .row.tappable:active { background: var(--fill); }
 @keyframes shake { 0%, 100% { transform: none; } 20%, 60% { transform: translateX(-8px); } 40%, 80% { transform: translateX(8px); } }
 
 /* ---------- Visita ---------- */
-.visit-bar { position: sticky; top: calc(var(--safe-top) + 52px); z-index: 12; background: var(--glass); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-radius: 14px; padding: 8px 12px; margin-bottom: 10px; box-shadow: var(--shadow); }
+.visit-bar { position: sticky; top: calc(var(--safe-top) + 56px); z-index: 12; background: var(--card); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-radius: 14px; padding: 8px 12px; margin-bottom: 10px; box-shadow: var(--shadow); }
 .fab-row { position: fixed; left: 0; right: 0; bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 16px); display: flex; justify-content: center; gap: 10px; z-index: 25; pointer-events: none; }
 .fab-row > * { pointer-events: auto; box-shadow: 0 8px 24px rgba(10, 100, 255, 0.3); }
 
@@ -322,5 +325,6 @@ button.row:active, .row.tappable:active { background: var(--fill); }
 @media print {
   .tabbar, .navbar, .fab-row, .seg, .no-print { display: none !important; }
   .screen { padding: 0; }
+  .screen::before { display: none; }
   body { background: #fff; color: #000; }
 }
