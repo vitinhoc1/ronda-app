@@ -45,6 +45,9 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
       const cur = a?.clinical[f.key];
       ap[f.key] = !cur || cur.trim() === v.trim() ? true : false; // não sobrescreve sem confirmação
     }
+    // Seção "EVOLUÇÃO" da evolução mais recente → aba Evolução (editável antes de confirmar)
+    vals.evolucao = r.latest?.sections.evolucao ?? '';
+    ap.evoText = !!vals.evolucao;
     ap.evolutions = r.blocks.some((b) => (b.date || r.blocks.length === 1) && (b.sections.evolucao || b.sections.condutas || b.sections.exameFisico));
     ap.procedures = !!r.merged.procedimentos;
     ap.atb = !!r.merged.atb;
@@ -82,6 +85,9 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
     const admId = id!;
     // Documento único sem data (ex.: admissão colada do SMU): usa a data de referência confirmada
     const dateOf = (b: ParsedRecord['blocks'][number]) => b.date ?? (rec.blocks.length === 1 ? refDate : undefined);
+    const evoText = apply.evoText ? (values.evolucao ?? '').trim() : '';
+    /** Texto da seção EVOLUÇÃO de um bloco: o da mais recente é o revisado na tela. */
+    const evoOf = (b: ParsedRecord['blocks'][number]) => (b === rec.latest ? evoText || undefined : b.sections.evolucao);
     const doc = store.addDoc({ admissionId: admId, kind: 'prontuario', origin: rec.origin, text: rec.text });
     const now = new Date().toISOString();
     let labsN = 0;
@@ -104,10 +110,14 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
       if (apply.evolutions) {
         for (const b of rec.blocks) {
           const date = dateOf(b);
-          if (!date || !(b.sections.evolucao || b.sections.condutas || b.sections.exameFisico)) continue;
+          if (!date || !(evoOf(b) || b.sections.condutas || b.sections.exameFisico)) continue;
           if (adm.evolutions.some((e) => e.source === 'importado' && e.date === date && e.text === b.raw.trim())) continue;
-          adm.evolutions.push({ id: uid('e_'), date, at: `${date}T${b.time ?? '00:00'}:00`, title: b.title ?? (b.sections.hpma ? 'Admissão (importada)' : 'Evolução importada'), text: b.raw.trim(), status: 'final', source: 'importado', sections: { evolucao: b.sections.evolucao, condutas: b.sections.condutas, exameFisico: b.sections.exameFisico, sinaisVitais: b.sections.sinaisVitais } });
+          adm.evolutions.push({ id: uid('e_'), date, at: `${date}T${b.time ?? '00:00'}:00`, title: b.title ?? (b.sections.hpma ? 'Admissão (importada)' : 'Evolução importada'), text: b.raw.trim(), status: 'final', source: 'importado', sections: { evolucao: evoOf(b), condutas: b.sections.condutas, exameFisico: b.sections.exameFisico, sinaisVitais: b.sections.sinaisVitais } });
         }
+      }
+      // Só a evolução marcada (sem importar o histórico): vai sozinha para a aba Evolução
+      if (!apply.evolutions && evoText && !adm.evolutions.some((e) => e.date === refDate && e.sections?.evolucao?.trim() === evoText)) {
+        adm.evolutions.push({ id: uid('e_'), date: refDate, at: `${refDate}T${rec.latest?.time ?? '00:00'}:00`, title: 'Evolução importada', text: evoText, status: 'final', source: 'importado', sections: { evolucao: evoText } });
       }
       if (apply.conduct && rec.latest?.sections.condutas) {
         const t = rec.latest.sections.condutas;
@@ -203,10 +213,18 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
           );
         })}
         {!FIELD_MAP.some((f) => values[f.key]) && <div className="row muted small">Nenhuma seção de antecedentes/HD identificada.</div>}
+        <label className="row" style={{ alignItems: 'flex-start' }}>
+          <input type="checkbox" checked={!!apply.evoText} onChange={(e) => setApply({ ...apply, evoText: e.target.checked })} style={{ width: 20, height: 20, marginTop: 2 }} aria-label="Importar evolução" />
+          <div className="grow">
+            <div className="bold small">Evolução <span className="muted">→ aba Evolução{refDate ? ` (${fmtBR(refDate)})` : ''}</span></div>
+            <textarea className="textarea small" style={{ minHeight: 70, marginTop: 4 }} value={values.evolucao ?? ''} placeholder="Nenhuma seção EVOLUÇÃO encontrada no texto." onChange={(e) => { setValues({ ...values, evolucao: e.target.value }); setApply({ ...apply, evoText: !!e.target.value.trim() }); }} aria-label="Texto da evolução" />
+            <div className="tiny faint">Somente o texto da seção "EVOLUÇÃO" do documento; exame físico e sinais vitais ficam separados, na data de referência.</div>
+          </div>
+        </label>
       </div>
       <div className="section-title">Itens adicionais</div>
       <div className="list">
-        {single && (single.sections.evolucao || single.sections.condutas || single.sections.exameFisico) && check('evolutions', `${single.sections.hpma ? 'Admissão' : 'Evolução'} → histórico, com a data de referência (${refDate ? fmtBR(refDate) : 'escolha acima'})`, (single.sections.hd ? `HD: ${single.sections.hd}\n` : '') + (single.sections.condutas ?? single.sections.exameFisico ?? '').slice(0, 200))}
+        {single && (single.sections.evolucao || single.sections.condutas || single.sections.exameFisico) && check('evolutions', `${single.sections.hpma ? 'Admissão' : 'Evolução'} → histórico, com a data de referência (${refDate ? fmtBR(refDate) : 'escolha acima'})`, (single.sections.hd ? `HD: ${single.sections.hd}\n` : '') + (single.sections.evolucao ?? single.sections.condutas ?? single.sections.exameFisico ?? '').slice(0, 200))}
         {datedBlocks.length > 0 && check('evolutions', `Evoluções (${datedBlocks.length}) → histórico`, datedBlocks.map((b) => `${fmtBR(b.date)} ${b.time ?? ''} – ${(b.sections.evolucao ?? b.raw).slice(0, 80)}`).join('\n'))}
         {rec.latest?.sections.condutas && check('conduct', `Última conduta (${fmtBR(refDate)})`, rec.latest.sections.condutas)}
         {(rec.latest?.sections.exameFisico || rec.vitals) && check('exam', `Exame físico / SSVV de ${fmtBR(refDate)} (não serão usados como atuais em outras datas)`, [rec.vitals ? formatVitals(rec.vitals) : '', rec.latest?.sections.exameFisico ?? ''].filter(Boolean).join('\n'))}
