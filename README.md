@@ -7,6 +7,7 @@ App web instalável (PWA) para residentes de Cirurgia Geral organizarem a visita
 ## Como usar no iPhone
 
 1. Abra **https://vitinhoc1.github.io/ronda-app/** (publicado automaticamente pelo GitHub Pages a cada envio para `main`; ou publique a pasta `dist/` em outro servidor **HTTPS**).
+   - Em *Settings → Pages*, a origem (*Source*) deve ser **GitHub Actions**. Com "Deploy from a branch" o GitHub publica também os arquivos-fonte, e o site fica preso em "Carregando".
 2. Abra o endereço no **Safari** → **Compartilhar** → **Adicionar à Tela de Início**.
 3. Na primeira abertura, escolha **Demonstração** (dados fictícios) ou **Uso real**, e crie um PIN de 6 a 12 dígitos.
 4. Em Ajustes → Segurança, ative o **Face ID** (requer iOS 18+ / passkeys com PRF).
