@@ -60,6 +60,8 @@ export function App() {
       // Computador compartilhado: envia tudo e apaga os dados deste computador
       store.log('Sessão encerrada (computador compartilhado)');
       const left = await endSharedSession(vault, store);
+      // senhas salvas no navegador: ao sair, o próximo acesso exige escolher a conta (sem entrar sozinho)
+      void navigator.credentials?.preventSilentAccess?.().catch(() => undefined);
       sessionStorage.removeItem('ronda.stacks');
       sessionStorage.removeItem('ronda.tab');
       setLockNote(left

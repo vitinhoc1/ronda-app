@@ -240,7 +240,7 @@ export function SecuritySettings() {
       <div className="list">
         <div className="row"><div className="grow">Bloquear após inatividade</div>
           <select className="select" style={{ width: 120 }} value={s.autoLockMin} onChange={(e) => store.updateSettings({ autoLockMin: +e.target.value })}>
-            {[1, 2, 5, 10, 15].map((m) => <option key={m} value={m}>{m} min</option>)}
+            {[...new Set([1, 2, 5, 10, 15, 30, 60, 90, 180, s.autoLockMin])].sort((a, b) => a - b).map((m) => <option key={m} value={m}>{m} min{m >= 60 ? ` (${m % 60 ? (m / 60).toLocaleString('pt-BR') : m / 60} h)` : ''}</option>)}
           </select>
         </div>
         <div className="row"><div className="grow">Face ID / Touch ID<div className="small muted">{hasPk ? 'Ativado' : bio ? 'Disponível (passkey com PRF)' : 'Indisponível neste navegador'}</div></div>
