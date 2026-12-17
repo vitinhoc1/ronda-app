@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { StatusIcons } from '../components/Status';
 import { useApp, useStore } from '../ctx';
 import { Icon, Logo } from '../components/Icon';
 import { bedConflicts, bedKeyOf, splitBedKey } from '../../core/beds';
@@ -249,7 +250,7 @@ function PatientRow({ a, conflict, crit, abn }: { a: Admission; conflict: boolea
     <button className="row" onClick={() => push({ r: 'patient', id: a.id })}>
       <div className={`bedpill ${visited ? 'visited' : ''}`}>{bedShort(bed)}</div>
       <div className="grow">
-        <div className="pt-name ellipsis">{p.name}</div>
+        <div className="pt-name ellipsis"><StatusIcons a={a} />{p.name}</div>
         <div className="pt-sub ellipsis">
           {[age !== undefined ? `${age}a` : '', dih !== undefined ? `${dih}º DIH` : '', po !== undefined ? poLabel(po) : '', a.clinical.diagnosisMain].filter(Boolean).join(' · ') || 'Sem diagnóstico registrado'}
         </div>

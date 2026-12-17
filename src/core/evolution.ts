@@ -2,7 +2,8 @@
 // dados confirmados. Só usa o que está registrado; campos vazios ficam vazios.
 
 import { formatOutput, outputOn } from './outputs';
-import type { Admission, ImagingReport, ISODate, LabResult, Patient, Sector, VitalSigns } from './types';
+import type { Admission, ImagingReport, ISODate, LabResult, Patient, Prescription, Sector, VitalSigns } from './types';
+import { statusIcons } from './status';
 import { bedLabel } from './beds';
 import { formatLabLine, formatSelectedDates, currentLabs, lineItems, abnormality } from './labs/format';
 import { formatImagingHeader } from './imaging';
@@ -29,6 +30,8 @@ export interface Ctx {
   imaging: ImagingReport[];
   sectors: Sector[];
   dihAs: 0 | 1;
+  /** Para os símbolos de status (💊 etc.). */
+  prescriptions?: Prescription[];
 }
 
 export function ageText(p: Patient, ref: ISODate): string {
@@ -193,7 +196,7 @@ export function buildHandoff(items: Ctx[], ref: ISODate): string {
     const lastEvo = [...a.evolutions].sort((x, y) => (x.at < y.at ? 1 : -1))[0];
     const lastCd = lastConduct(a);
     const lines = [
-      `${upper(bedLabel(a.bedKey, c.sectors, a.bedRaw))} – ${upper(p.name)}${ageText(p, ref) ? `, ${ageText(p, ref)}` : ''}`,
+      `${statusIcons(a, ref, c.prescriptions) ? statusIcons(a, ref, c.prescriptions) + ' ' : ''}${upper(bedLabel(a.bedKey, c.sectors, a.bedRaw))} – ${upper(p.name)}${ageText(p, ref) ? `, ${ageText(p, ref)}` : ''}`,
       a.clinical.diagnosisMain ? `HD: ${upper(a.clinical.diagnosisMain)}` : '',
       lastProc ? `PROCEDIMENTO: ${upper(lastProc.name)}${lastProc.date ? ` (${fmtBR(lastProc.date)})` : ''}${po !== undefined ? ` – ${poLabel(po)}` : ''}` : '',
       lastEvo?.sections?.evolucao ? `ESTADO (${fmtBR(lastEvo.date)}): ${upper(lastEvo.sections.evolucao).slice(0, 280)}` : '',

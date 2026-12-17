@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { StatusCard } from '../components/Status';
 import { useApp, useStore } from '../ctx';
 import { AutoText, NavBar, Empty } from '../components/ui';
 import { Icon } from '../components/Icon';
@@ -108,6 +109,7 @@ export function VisitMode() {
         </div>
       </div>
       <PatientHeader a={a} />
+      <StatusCard a={a} />
       {isVisited && <div className="card tight small" style={{ color: 'var(--green)' }}>✓ Visitado nesta data</div>}
       <div className="card">
         <h3><Icon name="sparkles" size={14} /> Resumo</h3>

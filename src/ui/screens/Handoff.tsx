@@ -11,7 +11,7 @@ export function Handoff() {
   const list = store.activeAdmissions();
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
   const s = store.settings;
-  const text = useMemo(() => buildHandoff(list.filter((a) => !excluded.has(a.id)).map((a) => ({ patient: store.patientOf(a), admission: a, labs: store.labsOf(a.id), imaging: store.imagingOf(a.id), sectors: s.sectors, dihAs: s.dihCountsAdmissionDayAs })), visitDate), [list, excluded, store, s, visitDate]);
+  const text = useMemo(() => buildHandoff(list.filter((a) => !excluded.has(a.id)).map((a) => ({ patient: store.patientOf(a), admission: a, labs: store.labsOf(a.id), imaging: store.imagingOf(a.id), sectors: s.sectors, dihAs: s.dihCountsAdmissionDayAs, prescriptions: store.prescriptionsOf(a.id) })), visitDate), [list, excluded, store, s, visitDate]);
   const exportAllowed = env === 'demo' || localStorage.getItem('ronda.exportAllowed') === '1';
   return (
     <div className="screen with-nav">

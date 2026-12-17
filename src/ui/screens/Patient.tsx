@@ -1,4 +1,5 @@
 import { PrescriptionTab } from './Prescription';
+import { StatusCard, StatusIcons } from '../components/Status';
 import { OutputsTab } from './Outputs';
 import { outputDevices, outputOn } from '../../core/outputs';
 import { useState } from 'react';
@@ -138,7 +139,7 @@ export function PatientHeader({ a }: { a: Admission }) {
     <div className="pt-header">
       <div className="flex between" style={{ alignItems: 'flex-start' }}>
         <div style={{ minWidth: 0 }}>
-          <div className="name">{p.name}</div>
+          <div className="name"><StatusIcons a={a} />{p.name}</div>
           <div className="muted small">
             {[age !== undefined ? `${age} anos` : 'Idade não informada', p.sex === 'M' ? 'Masc.' : p.sex === 'F' ? 'Fem.' : '', sector, a.bedKey ? splitBedKey(a.bedKey).bed : a.bedRaw].filter(Boolean).join(' · ')}
           </div>
@@ -172,6 +173,7 @@ function Overview({ a, onTab }: { a: Admission; onTab: (t: PatientTab) => void }
   const img = store.imagingOf(a.id)[0];
   return (
     <div>
+      <StatusCard a={a} />
       <div className="card">
         <h3>Resumo clínico</h3>
         <dl className="kv">

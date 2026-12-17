@@ -1,0 +1,47 @@
+import type { Admission } from '../../core/types';
+import { STATUS_DEFS, statusOf, toggleMark } from '../../core/status';
+import { useApp, useStore } from '../ctx';
+import { tap } from '../../services/haptics';
+
+/** Símbolos na frente do nome do paciente. */
+export function StatusIcons({ a }: { a: Admission }) {
+  const store = useStore();
+  const { visitDate } = useApp();
+  const st = statusOf(a, visitDate, store.prescriptionsOf(a.id));
+  if (!st.length) return null;
+  return (
+    <span className="st-icons" role="img" aria-label={st.map((s) => s.label).join(', ')}>
+      {st.map((s) => <span key={s.flag} title={s.label}>{s.icon}</span>)}
+    </span>
+  );
+}
+
+/** Marcar/desmarcar os símbolos do dia. */
+export function StatusCard({ a }: { a: Admission }) {
+  const store = useStore();
+  const { visitDate, toast } = useApp();
+  const st = new Map(statusOf(a, visitDate, store.prescriptionsOf(a.id)).map((s) => [s.flag, s]));
+  return (
+    <div className="card">
+      <div className="flex between"><h3 style={{ margin: 0 }}>Status do dia</h3><span className="tiny faint">toque para marcar</span></div>
+      <div className="st-grid">
+        {STATUS_DEFS.map((d) => {
+          const s = st.get(d.flag);
+          const autoOnly = s && !s.manual;
+          return (
+            <button key={d.flag} className={`st-chip ${s ? 'on' : ''} ${autoOnly ? 'auto' : ''}`} aria-pressed={!!s}
+              onClick={() => {
+                if (autoOnly) { toast(`Marcado automaticamente: ${s!.auto}`); return; }
+                tap();
+                store.updateAdmission(a.id, (adm) => toggleMark(adm, d.flag, visitDate), `${s ? 'Desmarcado' : 'Marcado'}: ${d.label}`);
+              }}>
+              <span className="st-ico">{d.icon}</span>
+              <span className="st-lbl">{d.label}{autoOnly && <span className="st-auto">automático</span>}{d.flag === 'cross' && s && <span className="st-auto">até desmarcar</span>}</span>
+            </button>
+          );
+        })}
+      </div>
+      <div className="tiny faint" style={{ marginTop: 6 }}>💊 acende com a prescrição do dia importada; 🩸 também se ela tiver hemocomponente. 🧪 🩻 🔦 🧑‍🧒 acendem com pendências em “solicitado”. ©️ fica até ser desmarcado.</div>
+    </div>
+  );
+}

@@ -350,3 +350,16 @@ a.btn { text-decoration: none; }
 #update-banner span { flex: 1; }
 #update-banner button { border: 0; border-radius: 10px; padding: 8px 12px; font: inherit; font-weight: 700; background: #0A64FF; color: #fff; }
 #update-banner button:last-child { background: transparent; padding: 8px; }
+
+/* Símbolos de status (💊 🧪 🩻 🔦 🧑‍🧒 🩸 ❌ ©️) */
+.st-icons { display: inline-flex; gap: 1px; margin-right: 6px; font-size: 0.95em; vertical-align: -1px; letter-spacing: 0; }
+.st-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
+.st-chip { display: flex; align-items: center; gap: 8px; text-align: left; border: 1.5px solid transparent; background: var(--fill); border-radius: 12px; padding: 7px 9px; font: inherit; color: var(--text); min-height: 44px; }
+.st-chip .st-ico { font-size: 20px; line-height: 1; filter: grayscale(1); opacity: 0.45; }
+.st-chip .st-lbl { font-size: 12.5px; line-height: 1.2; color: var(--text-2); }
+.st-chip.on { background: rgba(10, 100, 255, 0.1); background: color-mix(in srgb, var(--accent) 12%, var(--card)); border-color: var(--accent); }
+.st-chip.on .st-ico { filter: none; opacity: 1; }
+.st-chip.on .st-lbl { color: var(--text); font-weight: 600; }
+.st-chip.auto { border-style: dashed; }
+.st-auto { display: block; font-size: 10.5px; font-weight: 500; color: var(--text-2); }
+@media (min-width: 700px) { .st-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }

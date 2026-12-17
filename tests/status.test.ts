@@ -1,0 +1,50 @@
+import { describe, expect, it } from 'vitest';
+import type { Admission, Prescription } from '../src/core/types';
+import { flagFromText, statusIcons, statusOf, toggleMark } from '../src/core/status';
+
+const adm = (): Admission => ({
+  id: 'a1', patientId: 'p1', status: 'active', admitDate: '2026-12-14', clinical: {}, procedures: [], antibiotics: [], conducts: [],
+  evolutions: [], physicalExams: [], vitals: [], tasks: [], bedHistory: [], postOp: [], visitedDates: [], events: [], devices: [],
+} as unknown as Admission);
+const task = (text: string, state: 'pending' | 'requested' | 'done') => ({ id: text, text, state, priority: 'normal', createdAt: '' } as Admission['tasks'][number]);
+
+describe('símbolos de status', () => {
+  it.each([
+    ['Solicitar hemograma e PCR', 'labs'],
+    ['Colher eletrólitos', 'labs'],
+    ['TC de abdome com contraste', 'imagem'],
+    ['USG de vias biliares', 'imagem'],
+    ['Solicitar EDA', 'endoscopia'],
+    ['Agendar colonoscopia', 'endoscopia'],
+    ['Solicitar avaliação da Cirurgia Vascular', 'interconsulta'],
+    ['Parecer da cardiologia', 'interconsulta'],
+    ['Transfundir 1 concentrado de hemácias', 'transfusao'],
+    ['Avaliar débito do dreno', undefined],
+    ['Termo de consentimento cirúrgico', undefined],
+  ])('%s → %s', (t, f) => expect(flagFromText(t)).toBe(f));
+
+  it('prescrição do dia e transfusão detectadas pela prescrição', () => {
+    const rx = [{ id: 'r', admissionId: 'a1', date: '2026-12-17', importedAt: '', items: [{ id: 'i', text: 'CONCENTRADO DE HEMÁCIAS 1 UNIDADE EV AGORA', name: 'CH', kind: 'horario', category: 'medicamento' }] }] as Prescription[];
+    expect(statusIcons(adm(), '2026-12-17', rx)).toBe('💊🩸');
+    expect(statusIcons(adm(), '2026-12-16', rx)).toBe('');
+  });
+
+  it('pendência em "solicitado" acende o símbolo; pendente ou concluída não', () => {
+    const a = adm();
+    a.tasks = [task('Solicitar TC de abdome', 'requested'), task('Solicitar EDA', 'pending'), task('Hemograma', 'done')];
+    expect(statusIcons(a, '2026-12-17')).toBe('🩻');
+  });
+
+  it('marcação manual: diária vale só no dia; CROSS permanece até desmarcar', () => {
+    const a = adm();
+    toggleMark(a, 'alta', '2026-12-17');
+    toggleMark(a, 'cross', '2026-12-15');
+    expect(statusIcons(a, '2026-12-17')).toBe('❌©️');
+    expect(statusIcons(a, '2026-12-18')).toBe('©️');
+    expect(statusIcons(a, '2026-12-14')).toBe('');
+    toggleMark(a, 'cross', '2026-12-18');
+    expect(statusIcons(a, '2026-12-17')).toBe('❌');
+    toggleMark(a, 'alta', '2026-12-17');
+    expect(statusOf(a, '2026-12-17')).toEqual([]);
+  });
+});

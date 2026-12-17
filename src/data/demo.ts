@@ -32,6 +32,9 @@ export function seedDemo(store: Store, today = todayISO()) {
       a.conducts.push({ id: uid('c_'), text: 'Jejum. SNG aberta. Hidratação venosa. Programar laparotomia exploradora.', at: new Date().toISOString(), date: d(0) });
     });
     store.addTask(id, 'Termo de consentimento cirúrgico', 'alta');
+    const tc = store.addTask(id, 'Solicitar TC de abdome com contraste');
+    if (tc) store.cycleTask(id, tc.id);
+    store.updateAdmission(id, (a) => { a.statusMarks = [{ flag: 'labs', date: d(0), at: new Date().toISOString() }]; });
     store.addTask(id, 'Reservar hemoconcentrado', 'alta');
     labs(id, `Data da coleta: ${br(d(-1))} 05:40\nHemoglobina 13,1\nLeucócitos 15.800\nBastonetes 8 %\nSegmentados 80 %\nLinfócitos 9 %\nPlaquetas 310.000\nCreatinina 1,40\nUreia 68\nPotássio 3,3\nSódio 134\nPCR 9,8\nLactato 2,9\nData da coleta: ${br(d(0))} 05:30\nHemoglobina 12,4\nLeucócitos 17.200\nBastonetes 11 %\nSegmentados 79 %\nLinfócitos 7 %\nPlaquetas 298.000\nCreatinina 1,62\nUreia 81\nPotássio 3,1\nSódio 133\nPCR 14,2\nLactato 3,4`);
   }, { diagnosisMain: 'Obstrução intestinal – a esclarecer', comorbidities: 'HAS, DM2', meds: 'Losartana 50 mg 12/12h; metformina 850 mg 12/12h', allergies: 'Nega', hpma: 'Dor abdominal em cólica há 3 dias, parada de eliminação de flatos e fezes há 2 dias, vômitos.' });
@@ -97,7 +100,9 @@ export function seedDemo(store: Store, today = todayISO()) {
     labs(id, [[-6, '11,8', '9.800', '4,2'], [-5, '10,9', '14.600', '18,5'], [-4, '10,1', '16.900', '24,3'], [-3, '9,6', '15.100', '19,8'], [-2, '9,3', '12.700', '14,1'], [-1, '9,1', '11.300', '9,6']]
       .map(([dd, hb, leu, pcr]) => `Coleta: ${br(d(dd as number))}\nHemoglobina ${hb}\nLeucócitos ${leu}\nPCR ${pcr}`).join('\n'));
     store.addTask(id, 'Retirar sonda vesical');
-    store.addTask(id, 'Solicitar avaliação da Cirurgia Vascular', 'alta');
+    const ic = store.addTask(id, 'Solicitar avaliação da Cirurgia Vascular', 'alta');
+    if (ic) store.cycleTask(id, ic.id);
+    store.updateAdmission(id, (a) => { a.statusMarks = [{ flag: 'cross', date: d(-2), at: new Date().toISOString() }, { flag: 'transfusao', date: d(0), at: new Date().toISOString() }]; });
     labs(id, `Coleta: ${br(d(0))}\nHemoglobina 8,9\nLeucócitos 10.200\nPCR 7,2\nPlaquetas 140.000\nAlbumina 2,6\nCA 19-9 54\nCEA 7,9\nPotássio 3,4\nMagnésio 1,4\nSódio 137`);
   }, { diagnosisMain: 'Adenocarcinoma gástrico', comorbidities: 'ICC, FA', meds: 'Varfarina (suspensa), carvedilol', allergies: 'Nega' });
 

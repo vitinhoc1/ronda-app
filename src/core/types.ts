@@ -211,6 +211,8 @@ export interface Admission {
   postOp: PostOpDay[];
   /** Débitos diários (24 h) de SNG, SVD e drenos, por dispositivo. */
   outputs?: OutputRecord[];
+  /** Símbolos de status marcados pelo médico (💊 🧪 🩻 🔦 🧑‍🧒 🩸 ❌ ©️). */
+  statusMarks?: { flag: StatusFlag; date: ISODate; at: ISODateTime }[];
   expectedDischarge?: ISODate;
   awaitingSurgery?: boolean;
   /** Datas (YYYY-MM-DD) em que o paciente foi visitado. */
@@ -356,3 +358,5 @@ export interface OutputRecord {
   notes?: string;
   at: ISODateTime;
 }
+
+export type StatusFlag = 'prescricao' | 'labs' | 'imagem' | 'endoscopia' | 'interconsulta' | 'transfusao' | 'alta' | 'cross';
