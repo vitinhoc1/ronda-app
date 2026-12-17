@@ -6,7 +6,7 @@ App web instalável (PWA) para residentes de Cirurgia Geral organizarem a visita
 
 ## Como usar no iPhone
 
-1. Publique a pasta `dist/` em um servidor **HTTPS** (exigência do iOS para PWA, criptografia e Face ID).
+1. Abra **https://vitinhoc1.github.io/ronda-app/** (publicado automaticamente pelo GitHub Pages a cada envio para `main`; ou publique a pasta `dist/` em outro servidor **HTTPS**).
 2. Abra o endereço no **Safari** → **Compartilhar** → **Adicionar à Tela de Início**.
 3. Na primeira abertura, escolha **Demonstração** (dados fictícios) ou **Uso real**, e crie um PIN de 6 a 12 dígitos.
 4. Em Ajustes → Segurança, ative o **Face ID** (requer iOS 18+ / passkeys com PRF).
