@@ -1,28 +1,32 @@
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import type { ISODate, LabResult } from '../../core/types';
-import { abnormality, lineItems, trendOf, DISPLAY_LABEL } from '../../core/labs/format';
+import { abnormality, lineItems, DISPLAY_LABEL } from '../../core/labs/format';
 import { LAB_BY_CODE, STANDARD_ORDER, LAB_DEFS } from '../../core/labs/catalog';
 import { fmtBR, fmtBRShort, brNumber } from '../../core/util';
 
-/** Linha padronizada com destaques discretos por cor. */
-export function LabLine({ results, date, showDate = true, all }: { results: LabResult[]; date: ISODate; showDate?: boolean; all?: LabResult[] }) {
+/**
+ * Linha padronizada, no mesmo formato do texto copiado:
+ * "DD/MM/AAAA – HB 10,6 | HT 32,6 | LEUCO 6500 | ...". Valores alterados em cor.
+ * Espaços reais entre os itens permitem quebra de linha também no Safari.
+ */
+export function LabLine({ results, date, showDate = true }: { results: LabResult[]; date: ISODate; showDate?: boolean; all?: LabResult[] }) {
   const items = lineItems(results.filter((r) => r.collectedDate === date));
   if (!items.length) return null;
   return (
     <div className="labline">
-      {showDate && <b>{fmtBR(date)} – </b>}
+      {showDate && <><b className="it">{fmtBR(date)} –</b>{' '}</>}
       {items.map((it, i) => {
         const ab = abnormality(it.r);
         const cls = ab === 'critical' ? 'crit' : ab === 'high' ? 'hi' : ab === 'low' ? 'lo' : ab === 'flag' ? 'fl' : '';
-        const tr = all ? trendOf(all, it.r) : undefined;
         const partial = it.r.status !== 'final';
         return (
-          <span key={i} className="it">
-            {i > 0 && <span className="sep">|</span>}
-            <span className={cls} title={`${LAB_BY_CODE.get(it.r.code.replace('_ABS', ''))?.label ?? it.r.code}${it.r.refText ? ' · VR ' + it.r.refText : ''}`}>{it.text}</span>
-            {tr && tr.dir !== 'none' && tr.dir !== 'same' && <span className="tiny faint">{tr.dir === 'up' ? '↑' : '↓'}</span>}
-            {partial && <sup className="tiny" style={{ color: 'var(--orange)' }}>{it.r.status === 'parcial' ? 'P' : 'PR'}</sup>}
-          </span>
+          <Fragment key={i}>
+            {i > 0 && <>{' '}<span className="sep">|</span>{' '}</>}
+            <span className={`it ${cls}`} title={`${LAB_BY_CODE.get(it.r.code.replace('_ABS', ''))?.label ?? it.r.code}${it.r.refText ? ' · VR ' + it.r.refText : ''}`}>
+              {it.text}
+              {partial && <sup className="tiny" style={{ color: 'var(--orange)' }}>{it.r.status === 'parcial' ? 'P' : 'PR'}</sup>}
+            </span>
+          </Fragment>
         );
       })}
     </div>

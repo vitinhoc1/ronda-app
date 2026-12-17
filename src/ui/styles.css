@@ -241,9 +241,9 @@ button.row:active, .row.tappable:active { background: var(--fill); }
 .empty { color: var(--text-3); font-style: italic; font-size: 13.5px; }
 
 /* ---------- Exames ---------- */
-.labline { font-size: 14px; line-height: 1.6; word-break: break-word; }
+.labline { font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; white-space: normal; }
 .labline .it { white-space: nowrap; }
-.labline .sep { color: var(--text-3); margin: 0 4px; }
+.labline .sep { color: var(--text-3); }
 .labline .hi { color: var(--red); font-weight: 700; }
 .labline .lo { color: var(--accent); font-weight: 700; }
 .labline .crit { color: #fff; background: var(--red); border-radius: 5px; padding: 0 4px; font-weight: 800; }

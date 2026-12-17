@@ -76,7 +76,7 @@ export function ExamsScreen() {
           {cur.date ? (
             <>
               {!cur.isToday && <div className="tiny" style={{ color: 'var(--orange)' }}>Sem exames novos hoje · últimos {fmtBR(cur.date)}</div>}
-              <LabLine results={cur.results} date={cur.date} all={labs} showDate={cur.isToday ? false : true} />
+              <LabLine results={cur.results} date={cur.date} all={labs} />
             </>
           ) : <div className="small faint">Sem exames</div>}
         </button>

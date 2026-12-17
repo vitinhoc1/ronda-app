@@ -118,7 +118,7 @@ export function VisitMode() {
       </div>
       <div className="card">
         <h3><Icon name="flask" size={14} /> {cur.isToday ? 'Exames de hoje' : cur.date ? `Últimos exames (${fmtBR(cur.date)})` : 'Exames'}</h3>
-        {cur.date ? <LabLine results={cur.results} date={cur.date} all={labs} showDate={false} /> : <Empty>Nenhum exame.</Empty>}
+        {cur.date ? <LabLine results={cur.results} date={cur.date} all={labs} /> : <Empty>Nenhum exame.</Empty>}
         {altered.length > 0 && <div className="small" style={{ marginTop: 6, color: 'var(--red)' }}>Alterados: {altered.map((x) => x.text).join(' · ')}</div>}
       </div>
       <div className="section-title">Pendências abertas</div>
