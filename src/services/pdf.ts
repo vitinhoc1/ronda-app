@@ -1,11 +1,21 @@
 // Extração de texto de PDF no próprio aparelho (pdf.js), reconstruindo linhas
 // pela posição vertical dos itens. PDFs escaneados (sem texto) caem no OCR.
-import * as pdfjs from 'pdfjs-dist';
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+// Build "legacy" do pdf.js (compatível com Safari/iOS mais antigos) e carregado sob demanda,
+// para que o leitor de PDF nunca impeça a abertura do app.
+import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 
-pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+type PdfJs = typeof import('pdfjs-dist');
+let lib: Promise<PdfJs> | undefined;
+function loadPdfJs(): Promise<PdfJs> {
+  lib ??= (import('pdfjs-dist/legacy/build/pdf.mjs') as unknown as Promise<PdfJs>).then((m) => {
+    m.GlobalWorkerOptions.workerSrc = workerUrl;
+    return m;
+  });
+  return lib;
+}
 
 export async function pdfToText(file: Blob): Promise<{ text: string; pages: number; scanned: boolean }> {
+  const pdfjs = await loadPdfJs();
   const data = new Uint8Array(await file.arrayBuffer());
   const doc = await pdfjs.getDocument({ data, isEvalSupported: false }).promise;
   const pages: string[] = [];
@@ -43,6 +53,7 @@ export async function pdfToText(file: Blob): Promise<{ text: string; pages: numb
 
 /** Renderiza páginas de PDF escaneado em imagens para OCR. */
 export async function pdfToImages(file: Blob, maxPages = 10): Promise<Blob[]> {
+  const pdfjs = await loadPdfJs();
   const data = new Uint8Array(await file.arrayBuffer());
   const doc = await pdfjs.getDocument({ data, isEvalSupported: false }).promise;
   const out: Blob[] = [];

@@ -1,11 +1,31 @@
-import { StrictMode } from 'react';
+import './polyfills';
+import { Component, StrictMode, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './ui/App';
 import './ui/styles.css';
 
+/** Em caso de erro inesperado, mostra a mensagem (os dados continuam cifrados no aparelho). */
+class Boundary extends Component<{ children: ReactNode }, { error?: Error }> {
+  state: { error?: Error } = {};
+  static getDerivedStateFromError(error: Error) { return { error }; }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div style={{ padding: '40px 20px', maxWidth: 520, margin: 'auto' }}>
+        <h2>Ocorreu um erro no Ronda</h2>
+        <p>Seus dados continuam salvos e cifrados neste aparelho. Recarregue o app; se o erro persistir, envie a mensagem abaixo ao desenvolvedor.</p>
+        <pre style={{ whiteSpace: 'pre-wrap', fontSize: 12, background: 'rgba(127,127,127,.15)', padding: 10, borderRadius: 10 }}>{String(this.state.error.stack || this.state.error.message)}{'\n\n'}{navigator.userAgent}</pre>
+        <button className="btn primary" onClick={() => location.reload()}>Recarregar</button>
+      </div>
+    );
+  }
+}
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <Boundary>
+      <App />
+    </Boundary>
   </StrictMode>,
 );
 

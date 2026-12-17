@@ -40,6 +40,6 @@ export default defineConfig({
   base: './',
   plugins: [react(), pwa()],
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
-  build: { target: 'es2022', chunkSizeWarningLimit: 1500 },
+  build: { target: ['es2020', 'safari15', 'chrome100'], chunkSizeWarningLimit: 1500 },
   test: { environment: 'node', include: ['tests/**/*.test.ts'] },
 } as never);

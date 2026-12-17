@@ -65,7 +65,9 @@ function sentences(text: string): string[] {
   return text
     .replace(/\s*\n\s*[-•*]\s*/g, '. ')
     .replace(/\n+/g, ' ')
-    .split(/(?<=[.;])\s+(?=[A-ZÀ-Ú0-9])/)
+    // sem lookbehind (não suportado no Safari < 16.4): marca a quebra e divide
+    .replace(/([.;])\s+(?=[A-ZÀ-Ú0-9])/g, '$1\u0000')
+    .split('\u0000')
     .map((s) => s.trim())
     .filter((s) => s.length > 3);
 }
