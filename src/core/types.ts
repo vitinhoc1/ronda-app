@@ -336,6 +336,21 @@ export interface PrescriptionItem {
   /** Condição do "se necessário" (ex.: "SE DOR OU FEBRE"). */
   condition?: string;
   times?: string[];
+  /** Quantidade prescrita (ex.: "1 AMPOLA") — leitura estruturada (MV). */
+  dose?: string;
+  /** Coluna "Dose Padrão", quando diferente da quantidade. */
+  doseStd?: string;
+  duration?: string;
+  /** Aprazamento (ex.: "18/12: 06h 14h"). */
+  schedule?: string[];
+  /** Dia de antibiótico (ex.: "D2/7"). */
+  atbDay?: string;
+  /** Diluente / solução acompanhante (ex.: "ÁGUA DESTILADA 10ML"). */
+  diluent?: string;
+  /** Observação do item (ex.: escala de insulina). */
+  obs?: string;
+  /** Seção da prescrição (DIETA, SOROTERAPIA, MEDICAMENTOS…). */
+  section?: string;
 }
 
 export interface Prescription {

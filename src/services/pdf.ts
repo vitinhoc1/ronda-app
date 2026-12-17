@@ -14,17 +14,22 @@ function loadPdfJs(): Promise<PdfJs> {
   return lib;
 }
 
-export async function pdfToText(file: Blob): Promise<{ text: string; pages: number; scanned: boolean }> {
+export interface PdfTextItem { x: number; y: number; w: number; s: string }
+
+export async function pdfToText(file: Blob): Promise<{ text: string; pages: number; scanned: boolean; items: PdfTextItem[][] }> {
   const pdfjs = await loadPdfJs();
   const data = new Uint8Array(await file.arrayBuffer());
   const doc = await pdfjs.getDocument({ data, isEvalSupported: false }).promise;
   const pages: string[] = [];
+  const positioned: PdfTextItem[][] = [];
   for (let i = 1; i <= doc.numPages; i++) {
     const page = await doc.getPage(i);
     const content = await page.getTextContent();
     const rows = new Map<number, { x: number; s: string }[]>();
-    for (const it of content.items as { str: string; transform: number[] }[]) {
+    const pageItems: PdfTextItem[] = [];
+    for (const it of content.items as { str: string; transform: number[]; width?: number }[]) {
       if (!('str' in it)) continue;
+      if (it.str.trim()) pageItems.push({ x: it.transform[4], y: it.transform[5], w: it.width ?? 0, s: it.str });
       const y = Math.round(it.transform[5] / 3) * 3;
       const l = rows.get(y) ?? [];
       l.push({ x: it.transform[4], s: it.str });
@@ -46,9 +51,10 @@ export async function pdfToText(file: Blob): Promise<{ text: string; pages: numb
       })
       .filter(Boolean);
     pages.push(lines.join('\n'));
+    positioned.push(pageItems);
   }
   const text = pages.join('\n\n');
-  return { text, pages: doc.numPages, scanned: text.replace(/\s/g, '').length < 30 };
+  return { text, pages: doc.numPages, scanned: text.replace(/\s/g, '').length < 30, items: positioned };
 }
 
 /** Renderiza páginas de PDF escaneado em imagens para OCR. */

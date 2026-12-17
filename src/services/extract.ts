@@ -1,11 +1,12 @@
 // Obtém texto de qualquer origem: texto colado, PDF (com ou sem camada de texto) ou imagens.
-import { pdfToImages, pdfToText } from './pdf';
+import { pdfToImages, pdfToText, type PdfTextItem } from './pdf';
 import { recognizeImages } from './ocr';
 
 export type Origin = 'texto' | 'pdf' | 'imagem';
 
-export async function textFromFiles(files: File[], onProgress?: (msg: string) => void): Promise<{ text: string; origin: Origin; names: string }> {
+export async function textFromFiles(files: File[], onProgress?: (msg: string) => void): Promise<{ text: string; origin: Origin; names: string; pdfPages?: PdfTextItem[][] }> {
   const parts: string[] = [];
+  const pdfPages: PdfTextItem[][] = [];
   let origin: Origin = 'imagem';
   const images: File[] = [];
   for (const f of files) {
@@ -17,7 +18,7 @@ export async function textFromFiles(files: File[], onProgress?: (msg: string) =>
         onProgress?.('PDF escaneado: reconhecendo texto (OCR)…');
         const imgs = await pdfToImages(f);
         parts.push(await recognizeImages(imgs, (d, t, p) => onProgress?.(`OCR página ${Math.min(d + 1, t)}/${t} – ${Math.round(p * 100)}%`)));
-      } else parts.push(r.text);
+      } else { parts.push(r.text); pdfPages.push(...r.items); }
     } else if (f.type.startsWith('text/') || /\.(txt|html?|csv)$/i.test(f.name)) {
       origin = 'texto';
       parts.push(await f.text());
@@ -29,5 +30,5 @@ export async function textFromFiles(files: File[], onProgress?: (msg: string) =>
     onProgress?.('Reconhecendo texto das imagens…');
     parts.push(await recognizeImages(images, (d, t, p) => onProgress?.(`OCR imagem ${Math.min(d + 1, t)}/${t} – ${Math.round(p * 100)}%`)));
   }
-  return { text: parts.join('\n\n'), origin, names: files.map((f) => f.name).join(', ') };
+  return { text: parts.join('\n\n'), origin, names: files.map((f) => f.name).join(', '), pdfPages: pdfPages.length ? pdfPages : undefined };
 }

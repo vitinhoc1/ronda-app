@@ -4,6 +4,8 @@ import { AiNote, AutoText, CopyBtn, Empty, Field, NavBar, Sheet } from '../compo
 import { Icon } from '../components/Icon';
 import { SourcePicker } from '../components/SourcePicker';
 import { comparePrescriptions, formatPrescription, itemName, KIND_LABEL, KIND_ORDER, parsePrescription, type ItemChange, classifyItem } from '../../core/prescription';
+import { isMVPrescription, parseMVPrescription } from '../../core/prescriptionMV';
+import { foldSameLength } from '../../core/labs/parse';
 import type { Admission, ISODate, Prescription, PrescriptionItem, PrescriptionKind } from '../../core/types';
 import { fmtBR, uid, upper } from '../../core/util';
 
@@ -34,13 +36,31 @@ function ItemRow({ it, change, onClick }: { it: PrescriptionItem; change?: ItemC
     <button className="row" style={{ alignItems: 'flex-start', textAlign: 'left' }} onClick={onClick}>
       <div className="grow" style={{ minWidth: 0 }}>
         <div className="small" style={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{it.text}</div>
-        <div className="flex wrap" style={{ gap: 4, marginTop: 4 }}>
-          {tag && <span className={`tag ${tag.cls}`}>{tag.label}</span>}
-          {it.kind === 'sn' && it.condition && <span className="tag orange">{it.condition}</span>}
-          {it.times?.map((t) => <span key={t} className="tag">{t}</span>)}
-        </div>
+        <ItemDetails it={it} tag={tag} />
       </div>
     </button>
+  );
+}
+
+/** Quantidade, via, frequência, horários, dia de ATB, diluente, condição e aprazamento. */
+function ItemDetails({ it, tag }: { it: PrescriptionItem; tag?: { cls: string; label: string } }) {
+  const main = [it.dose, it.route, it.frequency].filter(Boolean).join(' · ');
+  return (
+    <>
+      {(main || it.atbDay || tag) && (
+        <div className="flex wrap" style={{ gap: 4, marginTop: 4 }}>
+          {tag && <span className={`tag ${tag.cls}`}>{tag.label}</span>}
+          {it.atbDay && <span className="tag green">ATB {it.atbDay}</span>}
+          {main && <span className="tag blue" style={{ fontWeight: 700 }}>{main}</span>}
+          {it.times?.map((t) => <span key={t} className="tag">{t}</span>)}
+        </div>
+      )}
+      {!main && !it.atbDay && !tag && !!it.times?.length && <div className="flex wrap" style={{ gap: 4, marginTop: 4 }}>{it.times.map((t) => <span key={t} className="tag">{t}</span>)}</div>}
+      {it.kind === 'sn' && it.condition && <div className="tiny" style={{ marginTop: 4, color: 'var(--orange)', fontWeight: 600 }}>{it.condition}</div>}
+      {it.diluent && <div className="tiny muted" style={{ marginTop: 3 }}>+ {it.diluent}</div>}
+      {it.obs && <div className="tiny muted" style={{ marginTop: 3 }}>Obs.: {it.obs}</div>}
+      {it.schedule && <div className="tiny faint" style={{ marginTop: 3 }}>Aprazamento: {it.schedule.join(' · ')}</div>}
+    </>
   );
 }
 
@@ -85,6 +105,9 @@ export function PrescriptionTab({ a }: { a: Admission }) {
               {prev && cmp && <> · comparada com {fmtBR(prev.date)}: {[...cmp.changes.values()].filter((x) => x === 'novo').length} novo(s), {[...cmp.changes.values()].filter((x) => x === 'alterado').length} alterado(s), {cmp.suspended.length} suspenso(s)</>}
               {sel.date < visitDate && <span style={{ color: 'var(--orange)' }}> · não é a prescrição de hoje</span>}
             </div>
+            {sel.items.filter((i) => i.category === 'dieta').map((i) => (
+              <div key={i.id} style={{ marginTop: 8, padding: '8px 10px', borderRadius: 10, background: 'var(--fill)', fontWeight: 700 }}>🍽️ {i.text}{i.frequency ? ` · ${i.frequency}` : ''}</div>
+            ))}
           </div>
           {KIND_ORDER.map((k) => {
             const its = sel.items.filter((i) => i.kind === k);
@@ -155,23 +178,47 @@ export function PrescriptionTab({ a }: { a: Admission }) {
 function ItemEditor({ item, onClose, onSave, onDelete }: { item: PrescriptionItem; onClose: () => void; onSave: (it: PrescriptionItem) => void; onDelete: () => void }) {
   const [text, setText] = useState(item.text);
   const [kind, setKind] = useState(item.kind);
+  const structured = !!(item.dose || item.route || item.frequency || item.atbDay);
+  const [dose, setDose] = useState(item.dose ?? '');
+  const [route, setRoute] = useState(item.route ?? '');
+  const [freq, setFreq] = useState(item.frequency ?? '');
+  const [times, setTimes] = useState((item.times ?? []).join(' '));
+  const [cond, setCond] = useState(item.condition ?? '');
   const save = () => {
     const t = upper(text.trim());
     if (!t) return onDelete();
-    const c = t === item.text ? {} : classifyItem(t);
-    onSave({ ...item, ...c, text: t, name: item.category === 'dieta' ? 'DIETA' : itemName(t), kind });
+    const c = t === item.text || structured ? {} : classifyItem(t);
+    const extra = structured ? {
+      dose: upper(dose.trim()) || undefined, route: upper(route.trim()) || undefined, frequency: upper(freq.trim()) || undefined,
+      times: times.trim() ? times.trim().split(/[\s,;]+/).map((h) => (/^\d{1,2}$/.test(h) ? h.padStart(2, '0') + 'h' : h.toLowerCase())) : undefined,
+      condition: upper(cond.trim()) || undefined,
+    } : {};
+    onSave({ ...item, ...c, ...extra, text: t, name: item.category === 'dieta' ? 'DIETA' : itemName(t), kind });
   };
   return (
     <Sheet title="Item da prescrição" onClose={onClose} right={<button className="navbtn bold" onClick={save}>Salvar</button>}>
       <Field label="Tipo"><KindChips value={kind} onChange={setKind} /></Field>
       <Field label="Texto do item"><AutoText value={text} onChange={setText} upper minRows={3} dictation={false} /></Field>
+      {structured && (
+        <>
+          <div className="flex" style={{ gap: 8 }}>
+            <Field label="Quantidade"><input className="input" value={dose} onChange={(e) => setDose(e.target.value)} /></Field>
+            <Field label="Via"><input className="input" value={route} onChange={(e) => setRoute(e.target.value)} /></Field>
+          </div>
+          <div className="flex" style={{ gap: 8 }}>
+            <Field label="Frequência"><input className="input" value={freq} onChange={(e) => setFreq(e.target.value)} /></Field>
+            <Field label="Horários"><input className="input" placeholder="06 14 22" value={times} onChange={(e) => setTimes(e.target.value)} /></Field>
+          </div>
+          {kind === 'sn' && <Field label="Condição (se necessário)"><input className="input" value={cond} onChange={(e) => setCond(e.target.value)} /></Field>}
+        </>
+      )}
       <button className="btn danger block" onClick={onDelete}><Icon name="trash" size={16} /> Remover item</button>
     </Sheet>
   );
 }
 
 // ---------------- Importação ----------------
-interface Draft { date: string; items: (PrescriptionItem & { include: boolean })[]; skipped: string[]; text: string; origin: 'texto' | 'pdf' | 'imagem'; fileName?: string }
+interface Draft { date: string; items: (PrescriptionItem & { include: boolean })[]; skipped: string[]; text: string; origin: 'texto' | 'pdf' | 'imagem'; fileName?: string; mv?: boolean; patientName?: string; bed?: string }
 
 export function ImportPrescription({ admissionId }: { admissionId: string }) {
   const store = useStore();
@@ -188,7 +235,18 @@ export function ImportPrescription({ admissionId }: { admissionId: string }) {
         <NavBar title="Enviar prescrição" />
         <div className="card tight"><b>{store.patientOf(a).name}</b></div>
         <SourcePicker
-          onText={(text, origin, fileName) => { const r = parsePrescription(text); setD({ date: r.date ?? '', items: r.items.map((i) => ({ ...i, include: true })), skipped: r.skipped, text, origin, fileName }); }}
+          onText={(text, origin, fileName, extra) => {
+            // PDF do sistema MV: leitura pelas colunas (quantidade, via, frequência, horários, aprazamento)
+            if (extra?.pdfPages && isMVPrescription(extra.pdfPages)) {
+              const r = parseMVPrescription(extra.pdfPages, text);
+              if (r.items.length) {
+                setD({ date: r.date ?? '', items: r.items.map((i) => ({ ...i, include: true })), skipped: r.skipped, text, origin, fileName, mv: true, patientName: r.patientName, bed: r.bed });
+                return;
+              }
+            }
+            const r = parsePrescription(text);
+            setD({ date: r.date ?? '', items: r.items.map((i) => ({ ...i, include: true })), skipped: r.skipped, text, origin, fileName });
+          }}
           hint="PDF da prescrição exportada do sistema, foto/print ou texto copiado. A leitura é feita no aparelho. Cada item é classificado como horário, se necessário, contínuo ou dieta/cuidados."
         />
       </div>
@@ -218,7 +276,10 @@ export function ImportPrescription({ admissionId }: { admissionId: string }) {
   return (
     <div className="screen with-nav">
       <NavBar title="Conferir prescrição" back="Voltar" onBack={() => setD(null)} right={<button className="navbtn bold" onClick={() => void save()}>Salvar</button>} />
-      <AiNote>Ronda AI separou {d.items.length} item(ns). Confira texto e tipo de cada item com a prescrição original antes de salvar.</AiNote>
+      <AiNote>Ronda AI separou {d.items.length} item(ns){d.mv ? ' lendo as colunas da prescrição do sistema MV (quantidade, via, frequência, horários e aprazamento)' : ''}. Confira com a prescrição original antes de salvar.</AiNote>
+      {d.patientName && !samePerson(d.patientName, store.patientOf(a).name) && (
+        <div className="err-note" style={{ marginBottom: 8 }}><b>Atenção:</b> esta prescrição parece ser de outro paciente ({d.patientName}{d.bed ? ` · leito ${d.bed}` : ''}). Confira antes de salvar em {store.patientOf(a).name}.</div>
+      )}
       <Field label="Data da prescrição" hint={d.date ? undefined : 'Data não encontrada no documento: informe.'}>
         <input type="date" className="input" value={d.date} onChange={(e) => setD({ ...d, date: e.target.value })} />
       </Field>
@@ -233,11 +294,7 @@ export function ImportPrescription({ admissionId }: { admissionId: string }) {
               <div className="grow" style={{ minWidth: 0 }}>
                 <AutoText value={it.text} onChange={(v) => setItem(it.id, { text: v })} upper minRows={1} dictation={false} />
                 <div style={{ marginTop: 6 }}><KindChips value={it.kind} onChange={(k) => setItem(it.id, { kind: k })} /></div>
-                <div className="flex wrap" style={{ gap: 4, marginTop: 6 }}>
-                  {tag && <span className={`tag ${tag.cls}`}>{tag.label}</span>}
-                  {it.kind === 'sn' && it.condition && <span className="tag orange">{it.condition}</span>}
-                  {it.times?.map((t) => <span key={t} className="tag">{t}</span>)}
-                </div>
+                <ItemDetails it={it} tag={tag} />
               </div>
             </div>
           </div>
@@ -269,4 +326,12 @@ export function ImportPrescription({ admissionId }: { admissionId: string }) {
       <button className="btn primary block" onClick={() => void save()}><Icon name="check" size={18} /> Salvar prescrição de {d.date ? fmtBR(d.date) : '—'}</button>
     </div>
   );
+}
+
+/** Mesmo paciente? Compara primeiro e último nome (sem acentos). */
+function samePerson(a: string, b: string): boolean {
+  const t = (x: string) => foldSameLength(x.toUpperCase()).replace(/[^A-Z ]/g, ' ').split(/\s+/).filter((w) => w.length > 2);
+  const A = t(a), B = t(b);
+  if (!A.length || !B.length) return true;
+  return A[0] === B[0] && (A[A.length - 1] === B[B.length - 1] || A.includes(B[B.length - 1]) || B.includes(A[A.length - 1]));
 }

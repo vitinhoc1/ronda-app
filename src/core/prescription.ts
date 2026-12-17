@@ -119,6 +119,20 @@ export function parsePrescription(input: string): ParsedPrescription {
 export type ItemChange = 'novo' | 'alterado' | 'mantido';
 
 const norm = (s: string) => foldSameLength(s.toUpperCase()).replace(/HOR[AÁ]RIOS?:?.*$/, '').replace(/[^A-Z0-9%/,.]/g, '');
+/** Chave de comparação: texto + quantidade, via e frequência (leitura estruturada). */
+const key = (i: PrescriptionItem) => norm(i.text) + '|' + norm([i.dose, i.route, i.frequency].filter(Boolean).join(' '));
+
+/** Linha completa do item: texto + quantidade, via, frequência, horários e condição (quando lidos separadamente). */
+export function itemLine(i: PrescriptionItem): string {
+  if (!i.dose && !i.route && !i.atbDay && !i.diluent) return i.text; // leitura em texto livre: o texto já traz tudo
+  const parts = [i.atbDay ? `(${i.atbDay}) ${i.text}` : i.text];
+  const det = [i.dose, i.route, i.frequency, i.times?.length ? `(${i.times.join(' ')})` : ''].filter(Boolean).join(' ');
+  if (det) parts.push(det);
+  if (i.diluent) parts.push(`+ ${i.diluent}`);
+  if (i.condition) parts.push(i.condition);
+  if (i.obs) parts.push(`OBS: ${i.obs}`);
+  return parts.join(' – ');
+}
 
 /** Compara com a prescrição anterior: itens novos, alterados, mantidos e suspensos. */
 export function comparePrescriptions(current: PrescriptionItem[], previous?: Prescription): { changes: Map<string, ItemChange>; suspended: PrescriptionItem[] } {
@@ -130,7 +144,7 @@ export function comparePrescriptions(current: PrescriptionItem[], previous?: Pre
   for (const c of current) {
     const cands = (prevByName.get(c.name) ?? []).filter((p) => !used.has(p.id));
     if (!cands.length) { changes.set(c.id, 'novo'); continue; }
-    const same = cands.find((p) => norm(p.text) === norm(c.text) && p.kind === c.kind);
+    const same = cands.find((p) => key(p) === key(c) && p.kind === c.kind);
     const match = same ?? cands[0];
     used.add(match.id);
     changes.set(c.id, same ? 'mantido' : 'alterado');
@@ -149,7 +163,7 @@ export function formatPrescription(p: Prescription): string {
     const its = p.items.filter((i) => i.kind === k);
     if (!its.length) continue;
     out.push(`${KIND_LABEL[k].toUpperCase()}:`);
-    for (const i of its) out.push(`- ${i.text}`);
+    for (const i of its) out.push(`- ${itemLine(i)}`);
   }
   return out.join('\n');
 }

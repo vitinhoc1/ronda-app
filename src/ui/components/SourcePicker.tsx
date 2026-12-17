@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react';
 import { Icon } from './Icon';
 import { textFromFiles, type Origin } from '../../services/extract';
+import type { PdfTextItem } from '../../services/pdf';
 
 /** Seleção de origem: câmera, arquivos (PDF/imagens, vários) ou texto colado. */
-export function SourcePicker({ onText, hint, allowText = true }: { onText: (text: string, origin: Origin, fileName?: string) => void; hint?: string; allowText?: boolean }) {
+export function SourcePicker({ onText, hint, allowText = true }: { onText: (text: string, origin: Origin, fileName?: string, extra?: { pdfPages?: PdfTextItem[][] }) => void; hint?: string; allowText?: boolean }) {
   const [mode, setMode] = useState<'menu' | 'text'>('menu');
   const [text, setText] = useState('');
   const [busy, setBusy] = useState('');
@@ -18,7 +19,7 @@ export function SourcePicker({ onText, hint, allowText = true }: { onText: (text
     try {
       const r = await textFromFiles([...list], setBusy);
       if (!r.text.trim()) throw new Error('Nenhum texto reconhecido. Tente uma foto mais nítida, com boa iluminação e enquadrada.');
-      onText(r.text, r.origin, r.names);
+      onText(r.text, r.origin, r.names, { pdfPages: r.pdfPages });
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
