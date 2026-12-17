@@ -5,7 +5,7 @@ import { SourcePicker } from '../components/SourcePicker';
 import { parseAntibiotics, parseProcedures, parseRecord, formatVitals, type ParsedRecord, type SectionKey } from '../../core/prontuario';
 import { parseLabText } from '../../core/labs/parse';
 import { compareWithExisting } from '../../core/labs/merge';
-import { summarizeImaging } from '../../core/imaging';
+import { imagingEntryReport, splitImagingList, summarizeImaging, type ImagingEntry } from '../../core/imaging';
 import { bedLabel, identifyBed } from '../../core/beds';
 import type { ClinicalInfo, Sex } from '../../core/types';
 import { fmtBR, nameKey, todayISO, uid } from '../../core/util';
@@ -32,6 +32,8 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
   const [refDate, setRefDate] = useState('');
   const [ident, setIdent] = useState({ name: '', age: '', sex: '' as Sex, bed: '', atendimento: '', prontuario: '', admitDate: '' });
   const [showRaw, setShowRaw] = useState(false);
+  /** Exames de imagem separados um a um; sem data escrita, seguem a data da evolução de onde vieram. */
+  const [imgs, setImgs] = useState<(ImagingEntry & { include: boolean; fromRef: boolean; dateIn: string })[]>([]);
   const a = admissionId ? store.admissions.get(admissionId) : undefined;
 
   const interpret = (text: string, origin: 'texto' | 'pdf' | 'imagem') => {
@@ -52,7 +54,24 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
     ap.procedures = !!r.merged.procedimentos;
     ap.atb = !!r.merged.atb;
     ap.labs = r.blocks.some((b) => b.sections.labs);
-    ap.imaging = !!r.merged.complementares;
+    // Cada exame da seção EXAMES COMPLEMENTARES vira um laudo, com a data do exame
+    // (escrita junto ao nome) ou a da evolução; repetidos entre evoluções ficam só na primeira.
+    const single0 = r.blocks.length === 1;
+    const seenImg = new Set<string>();
+    const list: (ImagingEntry & { include: boolean; fromRef: boolean; dateIn: string })[] = [];
+    for (const b of r.blocks) {
+      if (!b.sections.complementares) continue;
+      const bDate = b.date ?? (single0 ? r.latest?.date : undefined);
+      for (const e of splitImagingList(b.sections.complementares, bDate)) {
+        const key = `${e.label}|${e.text.replace(/\W/g, '')}`;
+        if (seenImg.has(key)) continue;
+        seenImg.add(key);
+        const dup = a && store.imagingOf(a.id).some((x) => x.fullText.trim() === e.text.trim());
+        list.push({ ...e, include: !dup, fromRef: !e.date && !b.date, dateIn: e.date ?? b.date ?? '' });
+      }
+    }
+    setImgs(list);
+    ap.imaging = list.length > 0;
     ap.conduct = !!r.latest?.sections.condutas;
     ap.exam = !!(r.latest?.sections.exameFisico || r.vitals);
     setApply(ap);
@@ -137,12 +156,19 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
         if (decisions.length) labsN += store.addLabs(admId, decisions.map((d) => d.parsed) as never, rec.origin === 'texto' ? 'texto' : rec.origin, doc.id);
       }
     }
-    if (apply.imaging && rec.merged.complementares) {
-      const s = summarizeImaging(rec.merged.complementares);
-      store.addImaging({ admissionId: admId, kind: s.kind, title: s.title, date: s.date, summary: s.summary, conclusion: s.conclusion, fullText: rec.merged.complementares, sourceDocId: doc.id, reviewed: false });
+    let imgN = 0;
+    if (apply.imaging) {
+      for (const e of imgs) {
+        if (!e.include || !e.text.trim()) continue;
+        const date = (e.fromRef ? refDate : e.dateIn) || undefined;
+        if (store.imagingOf(admId).some((x) => x.fullText.trim() === e.text.trim() && x.date === date)) continue;
+        const s = summarizeImaging(imagingEntryReport(e));
+        store.addImaging({ admissionId: admId, kind: e.kind === 'OUTRO' ? s.kind : e.kind, title: e.label, date, summary: s.summary, conclusion: s.conclusion, fullText: e.text, sourceDocId: doc.id, reviewed: false });
+        imgN++;
+      }
     }
     tap('success');
-    toast(`Prontuário importado${labsN ? ` · ${labsN} exame(s)` : ''}`);
+    toast(`Prontuário importado${labsN ? ` · ${labsN} exame(s)` : ''}${imgN ? ` · ${imgN} imagem(ns)` : ''}`);
     replace({ r: 'patient', id: admId, tab: 'prontuario' });
   };
 
@@ -232,7 +258,23 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
         {rec.merged.atb && check('atb', 'Antibioticoterapia', parseAntibiotics(rec.merged.atb, refDate).map((x) => `${x.drug}${x.start ? ` desde ${fmtBR(x.start)}` : ''}`).join('\n'))}
         {rec.blocks.some((b) => b.sections.labs) && check('labs', 'Exames laboratoriais (organizados por data; sem duplicar)', rec.blocks.filter((b) => b.sections.labs).map((b) => `${b.date ? fmtBR(b.date) : single && refDate ? fmtBR(refDate) : 's/ data'}: ${b.sections.labs!.slice(0, 120)}`).join('\n') + (labNotes.length ? `\n⚠️ ${labNotes.join(' ')}` : ''))}
         {rec.merged.interconsultas && <div className="row"><div className="grow"><div className="small"><b>Interconsultas</b> <span className="muted">(ficam no texto da evolução importada)</span></div><div className="muted small pre">{rec.merged.interconsultas.slice(0, 400)}</div></div></div>}
-        {rec.merged.complementares && check('imaging', 'Exames complementares (resumo para revisão)', rec.merged.complementares.slice(0, 300))}
+        {imgs.length > 0 && check('imaging', `Exames complementares (${imgs.length}) → aba Imagem, um a um com a data`)}
+        {apply.imaging && imgs.map((e, i) => {
+          const set = (patch: Partial<typeof e>) => setImgs(imgs.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+          return (
+            <div key={i} className="row" style={{ alignItems: 'flex-start', paddingLeft: 34 }}>
+              <input type="checkbox" checked={e.include} onChange={(ev) => set({ include: ev.target.checked })} style={{ width: 18, height: 18, marginTop: 2 }} aria-label={`Importar ${e.label}`} />
+              <div className="grow" style={{ minWidth: 0 }}>
+                <div className="flex" style={{ gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <b className="small">{e.label}</b>
+                  <input type="date" className="input" style={{ width: 150, padding: '4px 8px' }} value={e.fromRef ? refDate : e.dateIn} onChange={(ev) => set({ dateIn: ev.target.value, fromRef: false })} aria-label={`Data de ${e.label}`} />
+                  {e.fromRef && <span className="tiny faint">data da evolução</span>}
+                </div>
+                <div className="small muted" style={{ maxHeight: 60, overflow: 'auto' }}>{e.text.slice(0, 220)}{e.text.length > 220 ? '…' : ''}</div>
+              </div>
+            </div>
+          );
+        })}
       </div>
       <button className="btn block" onClick={() => setShowRaw(!showRaw)}>{showRaw ? 'Ocultar' : 'Ver'} texto reconhecido</button>
       {showRaw && <div className="card mono pre small" style={{ marginTop: 8 }}>{rec.text}</div>}

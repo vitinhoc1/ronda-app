@@ -178,3 +178,79 @@ export function formatImagingHeader(title: string, date?: ISODate): string {
   const d = date ? date.split('-').reverse().join('/') : 'DATA NÃO INFORMADA';
   return `${upper(title)} – ${d}:`;
 }
+
+// ---------- Lista de exames dentro da evolução ("# EXAMES COMPLEMENTARES:") ----------
+
+export interface ImagingEntry {
+  /** Nome como escrito ("TC ABD C/C"). */
+  label: string;
+  kind: ImagingKind;
+  /** Data escrita junto ao nome do exame; sem ela, fica a data da evolução. */
+  date?: ISODate;
+  text: string;
+}
+
+/** Nome de exame no início da linha: "RX TORAX:", "TC ABD C/C (16/12):", "16/12 - USG ABDOME:". */
+const IMG_WORD = /\b(RX|RAIO-?X|RADIOGRAFIA|TC|TCMD|TOMOGRAFIA|ANGIO\S*|USG?|ULTRA\S*|ECOGRAFIA|DOPPLER|ECO(CARDIO\S*)?|ECOTT|RM|RNM|RESSONANCIA|COLANGIO\S*|CPRE|EDA|ENDOSCOPIA|COLONOSCOPIA|RETOSSIGMOIDOSCOPIA|CINTILOGRAFIA|PET-?CT|MAMOGRAFIA|ECG|ELETROCARDIOGRAMA|FAST|E-?FAST|ANATOMO\S*|HISTOPATOLOG\S*|BIOPSIA)\b/;
+const SHORT_DATE = /(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?/;
+
+function entryDate(s: string, ref?: ISODate): ISODate | undefined {
+  const m = s.match(SHORT_DATE);
+  if (!m) return undefined;
+  if (m[3]) return parseBRDate(`${m[1]}/${m[2]}/${m[3]}`);
+  const refD = ref ?? new Date().toISOString().slice(0, 10);
+  let y = +refD.slice(0, 4);
+  const iso = (yy: number) => parseBRDate(`${m[1]}/${m[2]}/${yy}`);
+  if ((iso(y) ?? '') > refD) y--; // "28/12" numa evolução de janeiro é do ano anterior
+  return iso(y);
+}
+
+/**
+ * Separa a seção de exames complementares da evolução em um exame por item, cada um com a data
+ * escrita junto ao nome (ou nenhuma, para usar a data da evolução). Itens repetidos são unidos.
+ * Nada é resumido nem reescrito aqui: o texto de cada exame é o do documento.
+ */
+export function splitImagingList(input: string, ref?: ISODate): ImagingEntry[] {
+  const text = stripHtml(input).replace(/\r/g, '')
+    .replace(/#?\s*EXAMES COMPLEMENTARES\s*:?\s*#?/gi, '\n')
+    .replace(/\s+#+\s*$/gm, '');
+  const out: { label: string; date?: ISODate; lines: string[] }[] = [];
+  for (const raw of text.split('\n')) {
+    const line = raw.replace(/^[\s#•*>●▪◦·-]+/, '').trim();
+    if (!line) continue;
+    const f = foldSameLength(line.toUpperCase());
+    // "RX TORAX:" / "TC ABD C/C (16/12/2026):" / "16/12 - RX TORAX:" / "RX TORAX EM 16/12 -"
+    const m = f.match(/^((?:\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\s*[-–:]?\s*)?[^:]{2,50}?)\s*[:–]\s*|^((?:\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\s*[-–]\s*)?[^-:]{2,50}?)\s+-\s+/);
+    const head = m ? (m[1] ?? m[2]) : undefined;
+    if (head && IMG_WORD.test(head) && !/^(CONCLUSAO|IMPRESSAO|REGIAO|ACHADOS|OBS)/.test(head)) {
+      const date = entryDate(head, ref);
+      const label = line.slice(0, head.length)
+        .replace(/\(?\s*(EM\s+)?\d{1,2}\/\d{1,2}(\/\d{2,4})?\s*\)?/gi, ' ')
+        .replace(/^\s*[-–:]\s*|\s*[-–:]\s*$/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      out.push({ label: upper(label), date, lines: [line.slice(m![0].length).trim()] });
+    } else if (out.length) {
+      out[out.length - 1].lines.push(line);
+    } else {
+      out.push({ label: '', lines: [line] });
+    }
+  }
+  const seen = new Set<string>();
+  const result: ImagingEntry[] = [];
+  for (const e of out) {
+    const body = e.lines.join('\n').trim();
+    if (!body && !e.label) continue;
+    const key = `${foldSameLength(e.label.toUpperCase())}|${e.date ?? ''}|${foldSameLength(body.toUpperCase()).replace(/[^A-Z0-9]/g, '')}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const k = detectKind(e.label || body);
+    result.push({ label: e.label || k.title, kind: k.kind, date: e.date, text: body });
+  }
+  return result;
+}
+
+/** Laudo de um item da lista: põe "CONCLUSÃO:" em linha própria para o resumo encontrá-la. */
+export function imagingEntryReport(e: ImagingEntry): string {
+  return e.text.replace(/\s+(CONCLUS[AÃ]O|IMPRESS[AÃ]O(?: DIAGN[OÓ]STICA)?)\s*:/gi, '\n$1:');
+}
