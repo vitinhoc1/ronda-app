@@ -9,7 +9,7 @@ import { foldSameLength } from '../../core/labs/parse';
 import type { Admission, ISODate, Prescription, PrescriptionItem, PrescriptionKind } from '../../core/types';
 import { fmtBR, uid, upper } from '../../core/util';
 
-const KIND_ICON: Record<PrescriptionKind, string> = { horario: 'clock', sn: 'alert', continuo: 'drop', cuidado: 'list' };
+const KIND_ICON: Record<PrescriptionKind, string> = { horario: 'clock', sn: 'alert', acm: 'user', continuo: 'drop', cuidado: 'list' };
 const CHANGE_TAG: Record<ItemChange, { cls: string; label: string } | undefined> = {
   novo: { cls: 'blue', label: 'Novo' },
   alterado: { cls: 'orange', label: 'Alterado' },
@@ -152,7 +152,7 @@ export function PrescriptionTab({ a }: { a: Admission }) {
                   <div className="grow">
                     <b>{fmtBR(p.date)}</b>{p.id === sel?.id && <span className="tag blue" style={{ marginLeft: 6 }}>Aberta</span>}
                     <div className="tiny muted">
-                      {p.items.filter((i) => i.kind === 'horario').length} horário · {p.items.filter((i) => i.kind === 'sn').length} se necessário · {p.items.length} itens
+                      {p.items.filter((i) => i.kind === 'horario').length} horário · {p.items.filter((i) => i.kind === 'sn').length} se necessário{p.items.some((i) => i.kind === 'acm') ? ` · ${p.items.filter((i) => i.kind === 'acm').length} ACM` : ''} · {p.items.length} itens
                       {c && ` · +${c.novo} novo(s), ${c.alterado} alterado(s), −${c.suspenso} suspenso(s)`}
                     </div>
                   </div>

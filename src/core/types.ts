@@ -319,8 +319,8 @@ export interface Settings {
 }
 
 // ---------- Prescrição (importada do sistema do hospital; o Ronda não prescreve) ----------
-/** horario: doses em horários fixos · sn: se necessário/condicional · continuo: infusão contínua · cuidado: dieta, cuidados, controles */
-export type PrescriptionKind = 'horario' | 'sn' | 'continuo' | 'cuidado';
+/** horario: doses em horários fixos · sn: se necessário/condicional · acm: a critério médico · continuo: infusão contínua · cuidado: dieta, cuidados, controles */
+export type PrescriptionKind = 'horario' | 'sn' | 'acm' | 'continuo' | 'cuidado';
 export type PrescriptionCategory = 'medicamento' | 'dieta' | 'hidratacao' | 'cuidado';
 
 export interface PrescriptionItem {

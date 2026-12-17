@@ -195,7 +195,8 @@ function buildItem(start: PdfItem, region: PdfItem[], cols: Cols, section: strin
   const unid = linesOf(top('unid')).map(join).join('').replace(/\s+/g, ''); // "FRASCO/AM" + "POLA"
   const doseStd = join(linesOf(top('dose')).flat());
   const freqRaw = all('freq').join(' ');
-  const sn = /^S$/i.test(all('sn').join('').trim()) || /^S\s*\/\s*N$/i.test(freqRaw.trim());
+  const acm = /\b(ACM|A CRIT[EÉ]RIO M[EÉ]DICO)\b/i.test([freqRaw, ...main, ...obs].join(' '));
+  const sn = !acm && (/^S$/i.test(all('sn').join('').trim()) || /^S\s*\/\s*N$/i.test(freqRaw.trim()));
   const apl = all('apl').join(' ').trim().toUpperCase() || undefined;
   const duration = all('dur').join(' ').trim() || undefined;
   const schedule = mvSchedule(all('datas'));
@@ -213,9 +214,10 @@ function buildItem(start: PdfItem, region: PdfItem[], cols: Cols, section: strin
   const diluent = subs.map((s) => clean(s.join(' '))).filter((s) => !MATERIAL.test(foldSameLength(s.toUpperCase()))).join(' + ') || undefined;
 
   let category = categoryOf(section) ?? 'medicamento';
-  const { frequency, times } = sn && /^S\s*\/\s*N$/i.test(freqRaw.trim()) ? { frequency: undefined, times: undefined } : mvFrequency(freqRaw);
+  const { frequency, times } = acm && /^(ACM|A CRIT[EÉ]RIO M[EÉ]DICO)$/i.test(freqRaw.trim()) ? { frequency: 'ACM', times: undefined } : sn && /^S\s*\/\s*N$/i.test(freqRaw.trim()) ? { frequency: undefined, times: undefined } : mvFrequency(freqRaw);
   let kind: PrescriptionKind;
   if (category === 'dieta' || category === 'cuidado') kind = 'cuidado';
+  else if (acm) kind = 'acm';
   else if (sn) kind = 'sn';
   else if (/CONT[IÍ]NU|ML\s*\/\s*H/i.test(freqRaw + ' ' + desc)) kind = 'continuo';
   else kind = 'horario';

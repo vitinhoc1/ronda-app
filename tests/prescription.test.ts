@@ -78,3 +78,15 @@ describe('prescrição', () => {
     expect(t).toContain('SE NECESSÁRIO:\n- DIPIRONA');
   });
 });
+
+describe('a critério médico (ACM)', () => {
+  it('classifica ACM e "a critério médico" como tipo próprio e mostra no texto copiado', async () => {
+    const { parsePrescription, formatPrescription, classifyItem } = await import('../src/core/prescription');
+    expect(classifyItem('ONDANSETRONA 4MG EV ACM').kind).toBe('acm');
+    expect(classifyItem('FUROSEMIDA 20MG EV A CRITÉRIO MÉDICO').kind).toBe('acm');
+    expect(classifyItem('DIPIRONA 1G EV SE DOR').kind).toBe('sn');
+    const r = parsePrescription('1. DIETA ZERO\n2. CEFAZOLINA 1G EV 8/8H\n3. MORFINA 2MG EV ACM');
+    const t = formatPrescription({ id: 'p', admissionId: 'a', date: '2026-12-17', items: r.items } as never);
+    expect(t).toContain('A CRITÉRIO MÉDICO (ACM):\n- MORFINA 2MG EV ACM');
+  });
+});

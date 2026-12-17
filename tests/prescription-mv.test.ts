@@ -71,3 +71,17 @@ describe('prescrição do sistema MV (leitura pelas colunas do PDF)', () => {
     expect(mvFrequency('4/4H - 4/4H')).toEqual({ frequency: '4/4H', times: undefined });
   });
 });
+
+describe('MV: item a critério médico', () => {
+  it('frequência "ACM" vira tipo ACM, sem horários', () => {
+    // mesma fixture, com o omeprazol prescrito ACM
+    const p2 = pages.map((pg) => pg
+      .filter((i) => !(i.y > 520 && i.y < 545 && (i.x > 355 && i.x < 400 && i.s !== 'JEJUM -' || i.x === 460 && i.s.includes('[18/12] . 06') && i.y > 540)))
+      .map((i) => (i.s === 'JEJUM -' ? { ...i, s: 'ACM' } : i)));
+    const r2 = parseMVPrescription(p2, text);
+    const om = r2.items.find((i) => i.text.includes('OMEPRAZOL'))!;
+    expect(om).toMatchObject({ kind: 'acm', frequency: 'ACM', route: 'VO', dose: '1 CAPSULA' });
+    expect(om.times).toBeUndefined();
+    expect(r2.items.find((i) => i.text.includes('DIPIRONA'))!.kind).toBe('sn');
+  });
+});

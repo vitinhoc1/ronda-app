@@ -15,7 +15,9 @@ export interface ParsedPrescription {
 const HEADER = /^(PRESCRI[CÇ][AÃ]O|PACIENTE|NOME|ATENDIMENTO|PRONTU[AÁ]RIO|REGISTRO|LEITO|QUARTO|SETOR|UNIDADE|CONV[EÊ]NIO|IDADE|NASC|DATA|VALIDADE|IN[IÍ]CIO|M[EÉ]DICO|DR\.?|DRA\.?|CRM|ASSINAT|P[AÁ]GINA|PAG\.|EMISS[AÃ]O|IMPRESS|HOSPITAL|PESO|ALTURA|ALERGIA|DIAGN[OÓ]STICO|CID\b|ENFERM|FARM[AÁ]CIA|APRAZAMENTO|HOR[AÁ]RIOS?\s*$|ITEM\b|DESCRI[CÇ][AÃ]O\b|DOSE\b|VIA\b|FREQ)/;
 const ITEM_START = /^\s*(\d{1,3})\s*[-.)–:]\s+(.+)$/;
 
-const SN = /\b(S\s*\/\s*N\b|SN\b|SE NECESS[AÁ]RIO|SOS\b|A CRIT[EÉ]RIO M[EÉ]DICO|ACM\b|PRN\b|SE\s+[A-Z])/;
+const SN = /\b(S\s*\/\s*N\b|SN\b|SE NECESS[AÁ]RIO|SOS\b|PRN\b|SE\s+[A-Z])/;
+/** A critério médico: o médico decide na hora se/quando administrar. */
+export const ACM = /\b(A CRIT[EÉ]RIO M[EÉ]DICO|ACM)\b/;
 const CONTINUOUS = /\b(CONT[IÍ]NUO|CONTINUAMENTE|EM BIC|BOMBA DE INFUS[AÃ]O|\d+(?:[.,]\d+)?\s*ML\s*\/\s*H(ORA)?)\b/;
 const FREQ = /\b(DE\s+)?(\d{1,2}\s*\/\s*\d{1,2}\s*H(ORAS)?|\d{1,2}\s*X\s*(AO|\/|POR)\s*DIA|A CADA\s+\d{1,2}\s*H(ORAS)?|\d{1,2}\s*\/\s*\d{1,2}\b|DOSE [UÚ]NICA|AGORA|1\s*X\s*\/?\s*DIA|EM JEJUM|PELA MANH[AÃ]|[AÀ] NOITE|AO DEITAR|ANTES DAS REFEI[CÇ][OÕ]ES|NAS REFEI[CÇ][OÕ]ES)\b/;
 const ROUTE = /\b(EV|IV|VO|SC|IM|SNE|SNG|GTT|VR|ID|INALAT[OÓ]RI[AO]|INAL|T[OÓ]PICO|T[OÓ]PICA|SUBLINGUAL|SL|INTRAVENOS[AO]|ORAL|SUBCUT[AÂ]NE[AO]|INTRAMUSCULAR|RETAL|NASAL|OFT[AÁ]LMICO)\b/;
@@ -62,7 +64,8 @@ export function classifyItem(text: string): Omit<PrescriptionItem, 'id' | 'text'
   const route = f.match(ROUTE)?.[1];
   const freqM = f.match(FREQ);
   const frequency = freqM ? t.substr(freqM.index!, freqM[0].length).trim() : undefined;
-  const snM = f.match(SN);
+  const acm = ACM.test(f);
+  const snM = acm ? null : f.match(SN);
   let condition: string | undefined;
   if (snM) {
     const i = snM.index!;
@@ -79,7 +82,8 @@ export function classifyItem(text: string): Omit<PrescriptionItem, 'id' | 'text'
   }
 
   let kind: PrescriptionKind;
-  if (snM) kind = 'sn';
+  if (acm && category !== 'dieta' && category !== 'cuidado') kind = 'acm';
+  else if (snM) kind = 'sn';
   else if (CONTINUOUS.test(f) && (category === 'hidratacao' || category === 'medicamento')) kind = 'continuo';
   else if (category === 'dieta' || category === 'cuidado') kind = 'cuidado';
   else kind = 'horario';
@@ -126,7 +130,8 @@ const key = (i: PrescriptionItem) => norm(i.text) + '|' + norm([i.dose, i.route,
 export function itemLine(i: PrescriptionItem): string {
   if (!i.dose && !i.route && !i.atbDay && !i.diluent) return i.text; // leitura em texto livre: o texto já traz tudo
   const parts = [i.atbDay ? `(${i.atbDay}) ${i.text}` : i.text];
-  const det = [i.dose, i.route, i.frequency, i.times?.length ? `(${i.times.join(' ')})` : ''].filter(Boolean).join(' ');
+  const freq = i.kind === 'acm' && !ACM.test(foldSameLength(upper(i.frequency ?? ''))) ? [i.frequency, 'ACM'].filter(Boolean).join(' ') : i.frequency;
+  const det = [i.dose, i.route, freq, i.times?.length ? `(${i.times.join(' ')})` : ''].filter(Boolean).join(' ');
   if (det) parts.push(det);
   if (i.diluent) parts.push(`+ ${i.diluent}`);
   if (i.condition) parts.push(i.condition);
@@ -153,8 +158,8 @@ export function comparePrescriptions(current: PrescriptionItem[], previous?: Pre
   return { changes, suspended };
 }
 
-export const KIND_LABEL: Record<PrescriptionKind, string> = { horario: 'Horário', sn: 'Se necessário', continuo: 'Contínuo', cuidado: 'Dieta e cuidados' };
-export const KIND_ORDER: PrescriptionKind[] = ['horario', 'continuo', 'sn', 'cuidado'];
+export const KIND_LABEL: Record<PrescriptionKind, string> = { horario: 'Horário', sn: 'Se necessário', acm: 'A critério médico (ACM)', continuo: 'Contínuo', cuidado: 'Dieta e cuidados' };
+export const KIND_ORDER: PrescriptionKind[] = ['horario', 'continuo', 'sn', 'acm', 'cuidado'];
 
 /** Texto da prescrição organizado, para copiar. */
 export function formatPrescription(p: Prescription): string {
