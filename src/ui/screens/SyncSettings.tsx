@@ -5,7 +5,7 @@ import { useApp, useStore } from '../ctx';
 import { CopyBtn, Field, NavBar } from '../components/ui';
 import { Icon } from '../components/Icon';
 import { fmtDateTime } from '../../core/util';
-import { SETUP_SQL, SyncError, SyncEngine, linkDevice, normalizeUrl, parseProjectCode, projectCode, relogin, startSync, validateSyncPassphrase } from '../../data/sync';
+import { ALL_SQL, SyncError, SyncEngine, linkDevice, normalizeUrl, parseProjectCode, projectCode, relogin, startSync, validateSyncPassphrase } from '../../data/sync';
 
 /** Ajustes → Sincronização: liga o celular e o computador à mesma nuvem cifrada (Supabase). */
 export function SyncSettings() {
@@ -208,8 +208,8 @@ function Setup() {
         <li>Abra <b>Project Settings → API</b> (ou o botão <b>Connect</b>) e copie o <b>Project URL</b> e a chave <b>anon public</b> (ou <b>publishable</b>).</li>
         <li>Preencha os campos abaixo e toque em <b>Conectar este aparelho</b>. Depois, no outro aparelho, use o <b>código do projeto</b> que aparecerá aqui.</li>
       </ol>
-      <pre className="mono" style={{ whiteSpace: 'pre-wrap', fontSize: 11, background: 'var(--bg-2)', padding: 10, borderRadius: 10, maxHeight: 220, overflow: 'auto' }}>{SETUP_SQL}</pre>
-      <CopyBtn text={SETUP_SQL} label="Copiar SQL" />
+      <pre className="mono" style={{ whiteSpace: 'pre-wrap', fontSize: 11, background: 'var(--bg-2)', padding: 10, borderRadius: 10, maxHeight: 220, overflow: 'auto' }}>{ALL_SQL()}</pre>
+      <CopyBtn text={ALL_SQL} label="Copiar SQL" />
       <p className="tiny muted">O plano gratuito do Supabase pausa projetos sem uso por 7 dias; com uso diário isso não acontece. Se pausar, reative no painel do Supabase.</p>
     </details>
   );

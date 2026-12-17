@@ -3,7 +3,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { describe, expect, it } from 'vitest';
 import { Vault } from '../src/data/vault';
 import { Store } from '../src/data/store';
-import { SyncEngine, cleanupShared, cloudLogin, endSharedSession, linkDevice, mergeValues, parseProjectCode, projectCode, normalizeUrl, unwrapKeyWithPassword, listTeam, addTeamMember, removeTeamMember, changeAccountPassword, type SavedKey } from '../src/data/sync';
+import { SyncEngine, cleanupShared, cloudLogin, endSharedSession, linkDevice, mergeValues, parseProjectCode, projectCode, normalizeUrl, unwrapKeyWithPassword, listTeam, addTeamMember, removeTeamMember, resetMemberPassword, confirmTeam, teamVersion, changeAccountPassword, type SavedKey } from '../src/data/sync';
 // @ts-expect-error módulo JS de teste
 import { createMockSupabase } from './mock-supabase.mjs';
 
@@ -239,5 +239,49 @@ describe('equipe: usuários criados no app', () => {
     await removeTeamMember(eP, id);
     expect(await listTeam(eP)).toEqual([]);
     await expect(cloudLogin({ url: URL_, anon: ANON, email: 'residente@e.com', password: 'nova-senha-resid', env: 'prod', fetchFn: mock.fetchFn })).rejects.toThrow();
+  });
+
+  it('administração pelo app: confirma e-mail, redefine senha esquecida e apaga a conta sem abrir o Supabase', async () => {
+    (globalThis as { indexedDB: IDBFactory }).indexedDB = new IDBFactory();
+    const mock = createMockSupabase(ANON);
+    const phone = await device();
+    phone.s.createPatientAdmission({ name: 'Paciente Admin Ficticio', age: 50, sex: 'F' }, { bedKey: 'E1|1313' });
+    await phone.s.flush();
+    await linkDevice(phone.v, phone.s, { url: URL_, anon: ANON, email: 'dono2@e.com', password: 'conta-dono', passphrase: 'frase secreta longa', create: true, fetchFn: mock.fetchFn, iterations: ITER });
+    const eP = new SyncEngine(phone.v, phone.s, mock.fetchFn, 0); phone.s.syncEngine = eP;
+    await eP.start();
+    expect(await teamVersion(eP)).toBe(2);
+
+    // projeto exige confirmação de e-mail: o app confirma sozinho
+    mock.setRequireConfirm(true);
+    const r = await addTeamMember(eP, { email: 'r2@e.com', password: 'senha-r2-ok', iterations: ITER });
+    expect(r.confirmed).toBe(true);
+    const login = (pw: string) => cloudLogin({ url: URL_, anon: ANON, email: 'r2@e.com', password: pw, env: 'prod', fetchFn: mock.fetchFn });
+    (globalThis as { indexedDB: IDBFactory }).indexedDB = new IDBFactory(); // computador compartilhado
+    const close = async (v: Vault) => { const s = new Store(v); await s.load(); await endSharedSession(v, s); };
+    await close(await login('senha-r2-ok'));
+
+    // esqueceu a senha: o dono define outra; a antiga deixa de valer
+    const x = (await listTeam(eP))[0];
+    await expect(resetMemberPassword(eP, x, 'curta')).rejects.toThrow(/8 caracteres/);
+    await resetMemberPassword(eP, x, 'senha-nova-r2', ITER);
+    await expect(login('senha-r2-ok')).rejects.toThrow();
+    const v = await login('senha-nova-r2');
+    expect(v.meta.sync!.owner).toBe(eP.meta.userId);
+    await close(v);
+
+    // remover apaga a conta: o mesmo e-mail pode ser criado de novo
+    expect((await removeTeamMember(eP, x.member)).deleted).toBe(true);
+    expect(mock.users.has('r2@e.com')).toBe(false);
+    await addTeamMember(eP, { email: 'r2@e.com', password: 'senha-r2-de-novo', iterations: ITER });
+    expect((await listTeam(eP)).map((m) => m.email)).toEqual(['r2@e.com']);
+
+    // SQL antigo: o app avisa que precisa atualizar e só tira o acesso
+    mock.setTeamVersion(1);
+    expect(await teamVersion(eP)).toBe(1);
+    await expect(confirmTeam(eP)).rejects.toThrow(/atualize o SQL/);
+    expect((await removeTeamMember(eP, (await listTeam(eP))[0].member)).deleted).toBe(false);
+    mock.disableTeam();
+    expect(await teamVersion(eP)).toBe(0);
   });
 });

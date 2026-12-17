@@ -70,7 +70,46 @@ grant execute on function public.ronda_is_member(uuid) to authenticated;
 drop policy if exists ronda_dono on public.ronda_records;
 create policy ronda_dono on public.ronda_records for all to authenticated
   using (owner = auth.uid() or public.ronda_is_member(owner))
-  with check (owner = auth.uid() or public.ronda_is_member(owner));`;
+  with check (owner = auth.uid() or public.ronda_is_member(owner));
+-- administração pelo app (só o dono, só para contas da própria equipe)
+create or replace function public.ronda_team_version() returns int language sql immutable as $$ select 2 $$;
+grant execute on function public.ronda_team_version() to authenticated;
+create or replace function public.ronda_team_confirm() returns int
+  language plpgsql security definer set search_path = ''
+  as $$ declare n int; begin
+    update auth.users set email_confirmed_at = now()
+      where email_confirmed_at is null
+        and id in (select member from public.ronda_members where owner = auth.uid());
+    get diagnostics n = row_count; return n;
+  end $$;
+create or replace function public.ronda_team_set_password(p_member uuid, p_password text) returns void
+  language plpgsql security definer set search_path = ''
+  as $$ begin
+    if length(coalesce(p_password, '')) < 8 then raise exception 'A senha precisa ter ao menos 8 caracteres.'; end if;
+    if not exists (select 1 from public.ronda_members where owner = auth.uid() and member = p_member) then
+      raise exception 'Esta conta não é da sua equipe.'; end if;
+    update auth.users set encrypted_password = extensions.crypt(p_password, extensions.gen_salt('bf')),
+      email_confirmed_at = coalesce(email_confirmed_at, now()), updated_at = now()
+      where id = p_member;
+  end $$;
+create or replace function public.ronda_team_delete(p_member uuid) returns void
+  language plpgsql security definer set search_path = ''
+  as $$ begin
+    if p_member = auth.uid() or not exists (select 1 from public.ronda_members where owner = auth.uid() and member = p_member) then
+      raise exception 'Esta conta não é da sua equipe.'; end if;
+    delete from auth.users where id = p_member;
+  end $$;
+revoke all on function public.ronda_team_confirm() from public, anon;
+revoke all on function public.ronda_team_set_password(uuid, text) from public, anon;
+revoke all on function public.ronda_team_delete(uuid) from public, anon;
+grant execute on function public.ronda_team_confirm() to authenticated;
+grant execute on function public.ronda_team_set_password(uuid, text) to authenticated;
+grant execute on function public.ronda_team_delete(uuid) to authenticated;
+notify pgrst, 'reload schema';`;
+/** Tudo de uma vez (preparação + equipe); pode ser rodado de novo sem apagar nada. */
+export const ALL_SQL = () => SETUP_SQL + '\n\n' + TEAM_SQL;
+/** Versão do SQL de equipe que este app espera (ronda_team_version). */
+export const TEAM_SQL_VERSION = 2;
 
 export class SyncError extends Error {
   constructor(message: string, public kind: 'auth' | 'network' | 'setup' | 'key' | 'saved' | 'server' = 'server') { super(message); }
@@ -185,6 +224,21 @@ export class SupabaseClient {
   }
   async removeMember(token: string, owner: string, member: string): Promise<void> {
     await this.team(await this.call(`/rest/v1/ronda_members?owner=eq.${owner}&member=eq.${member}`, { method: 'DELETE', token }));
+  }
+  /** Chama uma função do banco (rpc). Função ausente → SyncError 'setup'. */
+  async rpc<T = unknown>(token: string, fn: string, args: Record<string, unknown> = {}): Promise<T> {
+    const r = await this.call(`/rest/v1/rpc/${fn}`, { method: 'POST', token, body: JSON.stringify(args) });
+    const t = await r.text().catch(() => '');
+    if (r.ok) { try { return (t ? JSON.parse(t) : undefined) as T; } catch { return undefined as T; } }
+    let msg = t;
+    try { const j = JSON.parse(t) as { message?: string; code?: string }; msg = j.message ?? t; if (j.code === 'PGRST202' || r.status === 404) throw new SyncError('Função do Ronda ausente no banco: atualize o SQL (Ajustes → Sincronização → Usuários).', 'setup'); } catch (e) { if (e instanceof SyncError) throw e; }
+    if (r.status === 401 || /JWT expired/i.test(t)) throw new SyncError('Sessão expirada', 'auth');
+    throw new SyncError(msg.slice(0, 200) || `Erro do servidor (${r.status})`, r.status >= 500 ? 'server' : 'auth');
+  }
+  /** 0: equipe não ativada; 1: SQL antigo (sem administração pelo app); 2+: atual. */
+  async teamVersion(token: string, owner: string): Promise<number> {
+    try { await this.listMembers(token, owner); } catch (e) { if (e instanceof SyncError && e.kind === 'setup') return 0; throw e; }
+    try { return Number(await this.rpc<number>(token, 'ronda_team_version')) || 1; } catch (e) { if (e instanceof SyncError && e.kind === 'setup') return 1; throw e; }
   }
   async deleteRows(token: string, owner: string, space: string, ids: string[]): Promise<void> {
     const list = ids.map((i) => `"${i.replace(/"/g, '')}"`).join(',');
@@ -698,15 +752,43 @@ export async function addTeamMember(engine: SyncEngine, o: { email: string; pass
     await c.addMember(t, engine.owner, { member: acc.userId, email, name: o.name?.trim() || undefined });
     const wrapped = await wrapKeyWithPassword(keyRaw, o.password, m.url, email, m.space as Env, o.iterations);
     await c.upsert(t, engine.owner, m.space, [{ id: acctKeyId(acc.userId), data: JSON.stringify(wrapped) }]);
-    return { confirmed: acc.confirmed };
+    // confirma o e-mail pelo próprio app (SQL de equipe atual); com SQL antigo, segue dependendo do link
+    const confirmed = acc.confirmed || (await c.rpc(t, 'ronda_team_confirm').then(() => true, () => false));
+    return { confirmed };
   });
 }
 
-/** Tira o acesso (a conta continua existindo no Supabase, mas não vê mais os dados). */
-export async function removeTeamMember(engine: SyncEngine, member: string): Promise<void> {
-  await engine.authed(async (c, t) => {
-    await c.removeMember(t, engine.owner, member);
+/** Libera para entrar já (sem esperar o link de confirmação) as contas da equipe criadas antes. */
+export async function confirmTeam(engine: SyncEngine): Promise<number> {
+  return engine.authed(async (c, t) => Number(await c.rpc<number>(t, 'ronda_team_confirm')) || 0);
+}
+
+export async function teamVersion(engine: SyncEngine): Promise<number> {
+  return engine.authed((c, t) => c.teamVersion(t, engine.owner));
+}
+
+/** O dono define uma nova senha para alguém da equipe (esqueceu a senha) e regrava a chave dela. */
+export async function resetMemberPassword(engine: SyncEngine, x: TeamMember, password: string, iterations?: number): Promise<void> {
+  const m = engine.meta;
+  if (m.owner && m.owner !== m.userId) throw new SyncError('Só quem criou a equipe pode redefinir senhas.', 'auth');
+  if (password.length < 8) throw new SyncError('A senha precisa ter ao menos 8 caracteres.', 'auth');
+  await engine.authed(async (c, t, keyRaw) => {
+    await c.rpc(t, 'ronda_team_set_password', { p_member: x.member, p_password: password });
+    const wrapped = await wrapKeyWithPassword(keyRaw, password, m.url, x.email.toLowerCase(), m.space as Env, iterations);
+    await c.upsert(t, engine.owner, m.space, [{ id: acctKeyId(x.member), data: JSON.stringify(wrapped) }]);
+  });
+}
+
+/**
+ * Tira o acesso e apaga a conta (SQL atual: o e-mail fica livre para ser criado de novo).
+ * Com o SQL antigo só tira o acesso; devolve se a conta foi apagada.
+ */
+export async function removeTeamMember(engine: SyncEngine, member: string): Promise<{ deleted: boolean }> {
+  return engine.authed(async (c, t) => {
     await c.deleteRows(t, engine.owner, engine.meta.space, [acctKeyId(member)]);
+    const deleted = await c.rpc(t, 'ronda_team_delete', { p_member: member }).then(() => true, (e) => { if (e instanceof SyncError && e.kind === 'setup') return false; throw e; });
+    if (!deleted) await c.removeMember(t, engine.owner, member);
+    return { deleted };
   });
 }
 

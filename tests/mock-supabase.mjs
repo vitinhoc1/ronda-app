@@ -7,6 +7,8 @@ export function createMockSupabase(anon = 'anon-key-teste') {
   const rows = []; // {owner, space, id, seq, data}
   const members = []; // {owner, member, email, name, created_at}
   let teamEnabled = true;
+  let teamVersion = 2; // 1 = SQL antigo, sem as funções de administração
+  let requireConfirm = false; // projeto que exige confirmar o e-mail
   const canAccess = (me, owner) => owner === me || (teamEnabled && members.some((m) => m.owner === owner && m.member === me));
   let seq = 0;
   let n = 0;
@@ -25,7 +27,8 @@ export function createMockSupabase(anon = 'anon-key-teste') {
     if (url.pathname === '/auth/v1/signup') {
       if (users.has(body.email)) return res(422, { msg: 'User already registered' });
       const id = 'u' + (users.size + 1) + '-0000-0000';
-      users.set(body.email, { id, password: body.password });
+      users.set(body.email, { id, password: body.password, confirmed: !requireConfirm });
+      if (requireConfirm) return res(200, { id, email: body.email, identities: [{}] });
       return res(200, issue(id));
     }
     if (url.pathname === '/auth/v1/user' && method === 'PUT') {
@@ -34,6 +37,29 @@ export function createMockSupabase(anon = 'anon-key-teste') {
       if (!u) return res(401, { msg: 'JWT expired' });
       u.password = body.password;
       return res(200, { id: me });
+    }
+    if (url.pathname.startsWith('/rest/v1/rpc/')) {
+      const fn = url.pathname.slice('/rest/v1/rpc/'.length);
+      const me = tokens.get((headers.Authorization ?? headers.authorization ?? '').replace('Bearer ', ''));
+      if (!me) return res(401, { message: 'JWT expired' });
+      if (!teamEnabled || teamVersion < 2) return res(404, { code: 'PGRST202', message: `Could not find the function public.${fn}` });
+      const mine = (id) => id !== me && members.some((m) => m.owner === me && m.member === id);
+      const byId = (id) => [...users.entries()].find(([, u]) => u.id === id);
+      if (fn === 'ronda_team_version') return res(200, 2);
+      if (fn === 'ronda_team_confirm') { let k = 0; for (const u of users.values()) if (!u.confirmed && mine(u.id)) { u.confirmed = true; k++; } return res(200, k); }
+      if (fn === 'ronda_team_set_password') {
+        if (!body.p_password || body.p_password.length < 8) return res(400, { code: 'P0001', message: 'A senha precisa ter ao menos 8 caracteres.' });
+        if (!mine(body.p_member)) return res(400, { code: 'P0001', message: 'Esta conta não é da sua equipe.' });
+        const u = byId(body.p_member)[1]; u.password = body.p_password; u.confirmed = true; return res(204);
+      }
+      if (fn === 'ronda_team_delete') {
+        if (!mine(body.p_member)) return res(400, { code: 'P0001', message: 'Esta conta não é da sua equipe.' });
+        users.delete(byId(body.p_member)[0]);
+        for (let i = members.length - 1; i >= 0; i--) if (members[i].member === body.p_member || members[i].owner === body.p_member) members.splice(i, 1);
+        for (let i = rows.length - 1; i >= 0; i--) if (rows[i].owner === body.p_member) rows.splice(i, 1);
+        return res(204);
+      }
+      return res(404, { code: 'PGRST202', message: 'not found' });
     }
     if (url.pathname === '/rest/v1/ronda_members') {
       if (!teamEnabled) return res(404, { message: 'relation "public.ronda_members" does not exist' });
@@ -65,6 +91,7 @@ export function createMockSupabase(anon = 'anon-key-teste') {
       if (gt === 'password') {
         const u = users.get(body.email);
         if (!u || u.password !== body.password) return res(400, { error: 'invalid_grant', error_description: 'Invalid login credentials' });
+        if (u.confirmed === false) return res(400, { error_code: 'email_not_confirmed', msg: 'Email not confirmed' });
         return res(200, issue(u.id));
       }
       const uidR = refresh.get(body.refresh_token);
@@ -116,5 +143,5 @@ export function createMockSupabase(anon = 'anon-key-teste') {
     if (r.status === 204) return new Response(null, { status: 204 });
     return new Response(JSON.stringify(r.json), { status: r.status, headers: { 'Content-Type': 'application/json' } });
   };
-  return { handle, fetchFn, rows, users, members, log, expireTokens: () => tokens.clear(), disableTeam: () => { teamEnabled = false; } };
+  return { handle, fetchFn, rows, users, members, log, expireTokens: () => tokens.clear(), disableTeam: () => { teamEnabled = false; }, setTeamVersion: (v) => { teamVersion = v; }, setRequireConfirm: (v) => { requireConfirm = v; } };
 }
