@@ -2,9 +2,17 @@ import { useRef, useState } from 'react';
 import { Icon } from './Icon';
 import { textFromFiles, type Origin } from '../../services/extract';
 import type { PdfTextItem } from '../../services/pdf';
+import type { OcrMode, OcrWord } from '../../services/ocr';
+import type { OcrFix } from '../../core/ocrFix';
+import { activeRules } from '../../core/ocrFix';
+import { useStore } from '../ctx';
+
+/** O que o OCR deixou para a conferência: palavras de confiança baixa e correções automáticas. */
+export interface OcrExtra { lowConf?: OcrWord[]; ocrFixes?: OcrFix[] }
 
 /** Seleção de origem: câmera, arquivos (PDF/imagens, vários) ou texto colado. */
-export function SourcePicker({ onText, hint, allowText = true, tables }: { onText: (text: string, origin: Origin, fileName?: string, extra?: { pdfPages?: PdfTextItem[][]; tables?: string[][][] }) => void; hint?: string; allowText?: boolean; /** Lê imagens com grade (censo) célula por célula. */ tables?: boolean }) {
+export function SourcePicker({ onText, hint, allowText = true, tables, ocr }: { onText: (text: string, origin: Origin, fileName?: string, extra?: { pdfPages?: PdfTextItem[][]; tables?: string[][][] } & OcrExtra) => void; hint?: string; allowText?: boolean; /** Lê imagens com grade (censo) célula por célula. */ tables?: boolean; /** Tipo de documento, para o OCR (tabela, colunas ou texto corrido). */ ocr?: OcrMode }) {
+  const store = useStore();
   const [mode, setMode] = useState<'menu' | 'text'>('menu');
   const [text, setText] = useState('');
   const [busy, setBusy] = useState('');
@@ -17,9 +25,11 @@ export function SourcePicker({ onText, hint, allowText = true, tables }: { onTex
     setErr('');
     setBusy('Preparando…');
     try {
-      const r = await textFromFiles([...list], setBusy, { tables });
+      const s = store.settings;
+      const rules = [...(s.ocrFixes ?? []), ...activeRules(s.ocrPairs)];
+      const r = await textFromFiles([...list], setBusy, { tables, ocr, rules });
       if (!r.text.trim()) throw new Error('Nenhum texto reconhecido. Tente uma foto mais nítida, com boa iluminação e enquadrada.');
-      onText(r.text, r.origin, r.names, { pdfPages: r.pdfPages, tables: r.tables });
+      onText(r.text, r.origin, r.names, { pdfPages: r.pdfPages, tables: r.tables, lowConf: r.lowConf, ocrFixes: r.ocrFixes });
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {

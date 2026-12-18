@@ -10,6 +10,7 @@ import { b64, importDataKey, openJSON, randomBytes, sealJSON, unb64, type Sealed
 import { Vault, WrongPinError, type Env, type Kind, type SyncSecret, type SyncState } from './vault';
 import type { Store } from './store';
 import { uid } from '../core/util';
+import { mergeRecord } from './tombs';
 
 export const SYNC_ITERATIONS = 600_000;
 const META_ID = '__meta';
@@ -282,9 +283,9 @@ export class SupabaseClient {
     }
   }
 
-  async upsert(token: string, owner: string, space: string, rows: { id: string; data: string }[]): Promise<{ id: string; seq: number }[]> {
+  async upsert(token: string, owner: string, space: string, rows: { id: string; data: string }[]): Promise<{ id: string; seq: number; updated_at?: string }[]> {
     const body = JSON.stringify(rows.map((r) => ({ owner, space, id: r.id, data: r.data })));
-    const r = await this.call('/rest/v1/ronda_records?on_conflict=owner,space,id&select=id,seq', {
+    const r = await this.call('/rest/v1/ronda_records?on_conflict=owner,space,id&select=id,seq,updated_at', {
       method: 'POST', token, body, headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
     });
     return (await this.check(r)).json();
@@ -292,7 +293,13 @@ export class SupabaseClient {
 }
 
 // ---------- chave da nuvem ----------
-interface SpaceMeta { v: 1; salt: string; iterations: number; check: Sealed }
+interface SpaceMeta { v: 1; salt: string; iterations: number; check: Sealed; /** Registros cifrados com o id como dados associados; o formato antigo passa a ser recusado. */ aad?: 1 }
+/** Dados associados de um registro na nuvem: amarram o conteúdo ao ambiente e ao id. */
+const cloudAad = (space: string, id: string) => `ronda-cloud|${space}|${id}`;
+/** Diferença de relógio a partir da qual o app avisa. */
+const SKEW_WARN_MS = 2 * 60_000;
+/** Conferência completa da lista de registros da nuvem (pega gravações que terminaram fora de ordem). */
+const RECONCILE_MS = 6 * 3_600_000;
 
 export async function deriveSyncKeyRaw(passphrase: string, salt: Uint8Array, iterations = SYNC_ITERATIONS): Promise<Uint8Array> {
   const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(passphrase.normalize('NFC')), 'PBKDF2', false, ['deriveBits']);
@@ -310,35 +317,14 @@ export function validateSyncPassphrase(p: string): string | null {
 interface Envelope { k: Kind; v: unknown | null; at: string; dev: string }
 
 // ---------- mescla em caso de conflito (os dois aparelhos alteraram o mesmo registro) ----------
-type J = unknown;
-const isObj = (x: J): x is Record<string, J> => !!x && typeof x === 'object' && !Array.isArray(x);
-const isIdList = (x: J): x is { id: string }[] => Array.isArray(x) && x.length > 0 && x.every((i) => isObj(i) && typeof i.id === 'string');
 
 /**
  * Junta duas versões do mesmo registro sem perder informação: listas com itens identificados
- * (evoluções, pendências, procedimentos…) são unidas; nos demais campos vale a versão mais recente.
+ * (evoluções, pendências, procedimentos…) são unidas, exceto os itens excluídos (lápides);
+ * a ordem vem de quem reordenou por último; nos demais campos vale a versão mais recente.
  */
-export function mergeValues(a: J, b: J, aNewer: boolean): J {
-  if ((isIdList(a) || (Array.isArray(a) && !a.length)) && (isIdList(b) || (Array.isArray(b) && !b.length)) && (isIdList(a) || isIdList(b))) {
-    const A = a as { id: string }[];
-    const B = b as { id: string }[];
-    const [first, second] = aNewer ? [A, B] : [B, A];
-    const other = new Map(second.map((i) => [i.id, i]));
-    const out: J[] = first.map((i) => (other.has(i.id) ? mergeValues(i, other.get(i.id), true) : i));
-    const seen = new Set(first.map((i) => i.id));
-    for (const i of second) if (!seen.has(i.id)) out.push(i);
-    return out;
-  }
-  if (isObj(a) && isObj(b)) {
-    const out: Record<string, J> = {};
-    for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
-      if (!(k in a)) out[k] = b[k];
-      else if (!(k in b)) out[k] = a[k];
-      else out[k] = mergeValues(a[k], b[k], aNewer);
-    }
-    return out;
-  }
-  return aNewer ? a : b;
+export function mergeValues(a: unknown, b: unknown, aNewer: boolean): unknown {
+  return mergeRecord(a, b, aNewer);
 }
 
 // ---------- motor ----------
@@ -416,9 +402,19 @@ export class SyncEngine {
     if (!this.secret) return;
     this.key = await importDataKey(unb64(this.secret.key));
     this.state = await this.vault.syncState();
+    await this.loadSpaceMeta();
+    await this.measureClock();
+    if (!this.state.aadPushed) {
+      // uma vez: reenvia tudo cifrado com o id como dado associado (as datas originais são mantidas)
+      // (fila à parte: não conta como alteração local na hora de mesclar com a versão de outro aparelho)
+      const resend: Record<string, string> = {};
+      for (const r of this.store.allRecordIds()) resend[r.id] = r.at;
+      this.state.resend = resend;
+      await this.persist();
+    }
     this.store.onLocalChange = (id) => {
       if (!this.state) return;
-      this.state.pending[id] = new Date().toISOString();
+      this.state.pending[id] = this.now();
       this.persistSoon();
       this.schedule(1500);
     };
@@ -461,6 +457,33 @@ export class SyncEngine {
   }
 
   pendingCount() { return this.state ? Object.keys(this.state.pending).length : 0; }
+  /** Registros da nuvem que não puderam ser lidos. */
+  badCount() { return this.state ? Object.keys(this.state.bad ?? {}).length : 0; }
+
+  /** Hora corrigida pela diferença em relação ao servidor (decide qual versão é a mais recente). */
+  now(): string { return new Date(Date.now() + (this.state?.skewMs ?? 0)).toISOString(); }
+
+  private strict = false;
+  private clockNote?: string;
+  private async loadSpaceMeta() {
+    const rows = await this.withToken((t) => this.client.fetchRows(t, this.meta.space, [META_ID], this.owner)).catch(() => []);
+    if (rows[0]) this.strict = (JSON.parse(rows[0].data) as SpaceMeta).aad === 1;
+  }
+  /** Mede a diferença entre o relógio deste aparelho e o do servidor (linha de controle própria). */
+  async measureClock(): Promise<number | undefined> {
+    const st = this.state!;
+    try {
+      const t0 = Date.now();
+      const res = await this.withToken((t) => this.client.upsert(t, this.owner, this.meta.space, [{ id: `__clock:${this.meta.deviceId}`, data: '{}' }]));
+      const t1 = Date.now();
+      const server = Date.parse(res[0]?.updated_at ?? '');
+      if (!Number.isFinite(server)) return undefined;
+      st.skewMs = Math.round(server - (t0 + t1) / 2);
+      const min = Math.round(Math.abs(st.skewMs) / 60_000);
+      this.clockNote = Math.abs(st.skewMs) >= SKEW_WARN_MS ? `O relógio deste aparelho está ${min} min ${st.skewMs > 0 ? 'atrasado' : 'adiantado'} em relação ao servidor; o app compensa, mas vale acertar a hora.` : undefined;
+      return st.skewMs;
+    } catch { return undefined; }
+  }
 
   /** Chamada autenticada (equipe, troca de senha), com renovação da sessão. */
   async authed<T>(fn: (c: SupabaseClient, token: string, keyRaw: Uint8Array) => Promise<T>): Promise<T> {
@@ -499,7 +522,11 @@ export class SyncEngine {
           if (typeof navigator !== 'undefined' && navigator.onLine === false) { this.setStatus('offline', 'Sem internet: as alterações ficam guardadas e serão enviadas depois.'); break; }
           this.setStatus('syncing');
           await this.cycle();
-          this.setStatus('ok');
+          const bad = this.badCount();
+          if (bad) {
+            const legacy = Object.values(this.state?.bad ?? {}).some((b) => b.legacy);
+            this.setStatus('error', `${bad} registro(s) da nuvem não puderam ser lidos. ${legacy ? 'Atualize o app no outro aparelho (formato antigo) ou ' : ''}Confira se a senha de criptografia foi trocada em outro aparelho (Ajustes → Sincronização → Entrar de novo).`);
+          } else this.setStatus('ok', this.clockNote);
           void this.refreshPerms();
         } catch (e) {
           const err = e instanceof SyncError ? e : new SyncError(String((e as Error)?.message ?? e));
@@ -532,13 +559,71 @@ export class SyncEngine {
     }
   }
 
-  private async seal(env: Envelope): Promise<string> { return JSON.stringify(await sealJSON(this.key!, env)); }
-  private async unseal(data: string): Promise<Envelope> { return openJSON<Envelope>(this.key!, JSON.parse(data) as Sealed); }
+  private async seal(id: string, env: Envelope): Promise<string> { return JSON.stringify(await sealJSON(this.key!, env, cloudAad(this.meta.space, id))); }
+  /** Abre um registro da nuvem; 'legacy' = formato antigo recusado depois da migração. */
+  private async unseal(id: string, data: string): Promise<Envelope | 'legacy'> {
+    const s = JSON.parse(data) as Sealed;
+    if (!s.a && this.strict) return 'legacy';
+    return openJSON<Envelope>(this.key!, s, cloudAad(this.meta.space, id));
+  }
 
   private async cycle() {
+    await this.retryBad();
     await this.pull();
+    if (!this.state!.reconciledAt || Date.now() - Date.parse(this.state!.reconciledAt) > RECONCILE_MS) await this.reconcile();
     await this.push();
+    await this.finishAadMigration();
     await this.persist();
+  }
+
+  /** Tenta de novo os registros que não abriram (ex.: a senha de criptografia foi corrigida). */
+  private async retryBad() {
+    const ids = Object.keys(this.state!.bad ?? {});
+    for (let i = 0; i < ids.length; i += 40) {
+      const chunk = ids.slice(i, i + 40);
+      const rows = await this.withToken((t) => this.client.fetchRows(t, this.meta.space, chunk, this.owner));
+      const found = new Set(rows.map((r) => r.id));
+      for (const id of chunk) if (!found.has(id)) delete this.state!.bad![id]; // apagado na nuvem
+      await this.applyRows(rows);
+    }
+  }
+
+  /**
+   * Conferência completa: compara a lista inteira (id e seq) com o que este aparelho já viu e baixa
+   * o que faltar. Cobre gravações demoradas que terminaram atrás da margem do pull.
+   */
+  async reconcile(): Promise<number> {
+    const st = this.state!;
+    const space = this.meta.space;
+    let after = 0;
+    let fetched = 0;
+    for (let guard = 0; guard < 1000; guard++) {
+      const list = await this.withToken((t) => this.client.listSince(t, space, after, 1000, this.owner));
+      const todo = list.filter((r) => !isSystemRow(r.id) && st.seen[r.id] !== r.seq && st.bad?.[r.id]?.seq !== r.seq);
+      for (let i = 0; i < todo.length; i += 40) {
+        const chunk = todo.slice(i, i + 40);
+        const rows = await this.withToken((t) => this.client.fetchRows(t, space, chunk.map((r) => r.id), this.owner));
+        await this.applyRows(rows);
+        fetched += rows.length;
+      }
+      if (list.length < 1000) break;
+      after = list[list.length - 1].seq;
+    }
+    st.reconciledAt = new Date().toISOString();
+    return fetched;
+  }
+
+  /** Depois de reenviar tudo no formato novo, marca o espaço para recusar o formato antigo. */
+  private async finishAadMigration() {
+    const st = this.state!;
+    if (st.aadPushed || Object.keys(st.pending).length || Object.keys(st.resend ?? {}).length) return;
+    st.aadPushed = true;
+    if (this.strict) return;
+    const rows = await this.withToken((t) => this.client.fetchRows(t, this.meta.space, [META_ID], this.owner)).catch(() => []);
+    if (!rows[0]) return;
+    const meta = JSON.parse(rows[0].data) as SpaceMeta;
+    if (meta.aad === 1) { this.strict = true; return; }
+    await this.withToken((t) => this.client.upsert(t, this.owner, this.meta.space, [{ id: META_ID, data: JSON.stringify({ ...meta, aad: 1 }) }])).then(() => { this.strict = true; }, () => { st.aadPushed = false; });
   }
 
   private async pull() {
@@ -548,7 +633,7 @@ export class SyncEngine {
       // pequena sobreposição: protege contra gravações simultâneas que terminam fora de ordem
       const from = Math.max(0, st.lastSeq - 50);
       const list = await this.withToken((t) => this.client.listSince(t, space, from, 1000, this.owner));
-      const todo = list.filter((r) => !isSystemRow(r.id) && st.seen[r.id] !== r.seq);
+      const todo = list.filter((r) => !isSystemRow(r.id) && st.seen[r.id] !== r.seq && st.bad?.[r.id]?.seq !== r.seq);
       for (let i = 0; i < todo.length; i += 40) {
         const chunk = todo.slice(i, i + 40);
         const rows = await this.withToken((t) => this.client.fetchRows(t, space, chunk.map((r) => r.id), this.owner));
@@ -566,8 +651,11 @@ export class SyncEngine {
     const changes: { id: string; kind: Kind; value: unknown | null }[] = [];
     for (const row of rows) {
       if (isSystemRow(row.id)) continue;
-      let env: Envelope;
-      try { env = await this.unseal(row.data); } catch { st.seen[row.id] = row.seq; continue; } // ilegível: ignora
+      let env: Envelope | 'legacy';
+      // ilegível (senha de criptografia trocada, conteúdo alterado): NÃO marca como visto; fica para nova tentativa e a tela avisa
+      try { env = await this.unseal(row.id, row.data); } catch { (st.bad ??= {})[row.id] = { seq: row.seq }; continue; }
+      if (env === 'legacy') { (st.bad ??= {})[row.id] = { seq: row.seq, legacy: true }; continue; }
+      if (st.bad) delete st.bad[row.id];
       st.seen[row.id] = row.seq;
       if (env.dev === this.meta.deviceId && !st.pending[row.id]) continue; // é o nosso próprio envio
       const localAt = st.pending[row.id];
@@ -584,7 +672,7 @@ export class SyncEngine {
 
   private async push() {
     const st = this.state!;
-    const ids = Object.keys(st.pending);
+    const ids = [...new Set([...Object.keys(st.pending), ...Object.keys(st.resend ?? {})])];
     if (!ids.length) return;
     const dev = this.meta.deviceId;
     let batch: { id: string; data: string; at: string }[] = [];
@@ -595,14 +683,17 @@ export class SyncEngine {
       batch = []; size = 0;
       const res = await this.withToken((t) => this.client.upsert(t, this.owner, this.meta.space, sent.map(({ id, data }) => ({ id, data }))));
       for (const r of res) st.seen[r.id] = r.seq;
-      for (const s of sent) if (st.pending[s.id] === s.at) delete st.pending[s.id];
+      for (const s of sent) {
+        if (st.pending[s.id] === s.at) delete st.pending[s.id];
+        if (st.resend) delete st.resend[s.id];
+      }
       await this.persist();
     };
     for (const id of ids) {
-      const at = st.pending[id];
+      const at = st.pending[id] ?? st.resend?.[id] ?? this.now();
       const rec = this.store.recordOf(id);
       const env: Envelope = rec ? { k: rec.kind, v: rec.value, at, dev } : { k: 'patient', v: null, at, dev };
-      const data = await this.seal(env);
+      const data = await this.seal(id, env);
       batch.push({ id, data, at });
       size += data.length;
       if (batch.length >= 50 || size > 1_500_000) await flush();

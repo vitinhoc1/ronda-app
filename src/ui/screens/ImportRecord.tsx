@@ -9,7 +9,10 @@ import { imagingEntryReport, splitImagingList, summarizeImaging, type ImagingEnt
 import { bedLabel, identifyBed } from '../../core/beds';
 import { censusRows, censusToRecord, parseTSV, type CensusExtras, type CensusRow } from '../../core/census';
 import { similarity } from '../../core/patientList';
-import { ABBREV_CAT_LABEL, applyFixes, glossary, learnFixes, unknownAbbrevs, type AbbrevCat } from '../../core/abbrev';
+import { ABBREV_CAT_LABEL, glossary, learnFixes, unknownAbbrevs, type AbbrevCat } from '../../core/abbrev';
+import { addPairs } from '../../core/ocrFix';
+import { OcrReview } from '../components/OcrReview';
+import type { OcrExtra } from '../components/SourcePicker';
 import { LAB_DEFS } from '../../core/labs/catalog';
 import { Sheet } from '../components/ui';
 import type { ClinicalInfo, Sex } from '../../core/types';
@@ -66,6 +69,13 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
   const [refDate, setRefDate] = useState('');
   const [ident, setIdent] = useState({ name: '', age: '', sex: '' as Sex, bed: '', atendimento: '', prontuario: '', admitDate: '' });
   const [showRaw, setShowRaw] = useState(false);
+  const [ocr, setOcr] = useState<OcrExtra>({});
+  /** Palavras de confiança baixa presentes num campo (para destacar na conferência). */
+  const lowIn = (v?: string) => {
+    if (!v || !ocr.lowConf?.length) return [];
+    const words = new Set(v.toUpperCase().split(/\s+/));
+    return [...new Set(ocr.lowConf.map((w) => w.text).filter((w) => words.has(w.toUpperCase())))].slice(0, 12);
+  };
   /** Exames de imagem separados um a um; sem data escrita, seguem a data da evolução de onde vieram. */
   /** Exames de imagem separados um a um. Sem data escrita no exame: a data é pedida (nunca presumida). */
   const [imgs, setImgs] = useState<ImgRow[]>([]);
@@ -74,11 +84,9 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
   const a = admissionId ? store.admissions.get(admissionId) : undefined;
 
   /** Texto/arquivo recebido: censo (tabela ou planilha colada) ou prontuário comum. */
-  const receive = (text0: string, origin: 'texto' | 'pdf' | 'imagem', extra0?: { tables?: string[][][] }) => {
-    // Correções de leitura aprendidas em importações anteriores (só no que veio de OCR)
-    const fixes = origin === 'imagem' ? store.settings.ocrFixes ?? [] : [];
-    const text = applyFixes(text0, fixes);
-    const extra = extra0?.tables ? { tables: extra0.tables.map((t) => t.map((r) => r.map((c) => applyFixes(c, fixes)))) } : extra0;
+  const receive = (text: string, origin: 'texto' | 'pdf' | 'imagem', extra?: { tables?: string[][][] } & OcrExtra) => {
+    // as correções de leitura (aprendidas, dicionário médico, números) já vêm aplicadas pela extração
+    setOcr({ lowConf: extra?.lowConf, ocrFixes: extra?.ocrFixes });
     const table = extra?.tables?.flat() ?? (origin === 'texto' ? parseTSV(text) : undefined);
     const rows = table ? censusRows(table) : [];
     if (!rows.length) { interpret(text, origin); return; }
@@ -251,11 +259,8 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
     // Aprende as palavras corrigidas à mão (texto lido por OCR) para as próximas leituras
     if (rec.origin === 'imagem') {
       const learned = Object.keys(original).flatMap((k) => (values[k] !== undefined ? learnFixes(original[k], values[k]) : []));
-      if (learned.length) {
-        const cur = store.settings.ocrFixes ?? [];
-        const merged = [...cur.filter((f) => !learned.some((l) => l.from.toUpperCase() === f.from.toUpperCase())), ...learned].slice(-500);
-        store.updateSettings({ ocrFixes: merged });
-      }
+      // guardados (cifrados) como pares "leu X → era Y"; a troca que se repete vira regra automática
+      if (learned.length) store.updateSettings({ ocrPairs: addPairs(store.settings.ocrPairs, learned) });
     }
     tap('success');
     toast(`${rec.census ? 'Censo' : 'Prontuário'} importado${labsN ? ` · ${labsN} exame(s)` : ''}${imgN ? ` · ${imgN} imagem(ns)` : ''}`);
@@ -285,7 +290,7 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
           })}
         </div>
         <button className="btn block" style={{ marginTop: 10 }} onClick={() => { setShowRaw(!showRaw); }}>{showRaw ? 'Ocultar' : 'Ver'} texto reconhecido</button>
-        {showRaw && <div className="card mono pre small" style={{ marginTop: 8 }}>{census.text}</div>}
+        {showRaw && <OcrReview text={census.text} lowConf={ocr.lowConf} fixes={ocr.ocrFixes} />}
       </div>
     );
   }
@@ -295,7 +300,7 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
       <div className="screen with-nav">
         <NavBar title="Importar prontuário" />
         {a && <div className="card tight"><b>{store.patientOf(a).name}</b> <span className="small muted">· {bedLabel(a.bedKey, store.settings.sectors, a.bedRaw)}</span></div>}
-        <SourcePicker tables onText={(t, o, _n, extra) => receive(t, o, extra)} hint="Fotografe a tela do MeV (várias fotos de uma vez), importe PDF ou cole o texto. Também aceita o print do censo (tabela: identificação, caso, antecedentes, exames, dieta/ATB, conduta) ou as linhas copiadas da planilha. O Ronda separa as seções, identifica as datas e mostra o que será alterado antes de salvar." />
+        <SourcePicker tables ocr="colunas" onText={(t, o, _n, extra) => receive(t, o, extra)} hint="Fotografe a tela do MeV (várias fotos de uma vez), importe PDF ou cole o texto. Também aceita o print do censo (tabela: identificação, caso, antecedentes, exames, dieta/ATB, conduta) ou as linhas copiadas da planilha. O Ronda separa as seções, identifica as datas e mostra o que será alterado antes de salvar." />
       </div>
     );
   }
@@ -351,7 +356,8 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
               <input type="checkbox" checked={!!apply[f.key]} onChange={(e) => setApply({ ...apply, [f.key]: e.target.checked })} style={{ width: 20, height: 20, marginTop: 2 }} />
               <div className="grow">
                 <div className="bold small">{f.label} {differs && <span className="tag orange">substituir atual?</span>}</div>
-                <textarea className="textarea small" style={{ minHeight: 50, marginTop: 4 }} value={values[f.key]} onChange={(e) => setValues({ ...values, [f.key]: e.target.value })} />
+                <textarea className={`textarea small ${lowIn(values[f.key]).length ? 'ocr-low-row' : ''}`} style={{ minHeight: 50, marginTop: 4 }} value={values[f.key]} onChange={(e) => setValues({ ...values, [f.key]: e.target.value })} />
+                {!!lowIn(values[f.key]).length && <div className="tiny" style={{ marginTop: 2 }}>Pouca confiança na leitura: {lowIn(values[f.key]).map((w, j) => <mark key={j} className="ocr-low">{w}</mark>).reduce<React.ReactNode[]>((acc, x, j) => (j ? [...acc, ', ', x] : [x]), [])}</div>}
                 {differs && <div className="tiny faint">Atual: {cur}</div>}
               </div>
             </label>
@@ -408,7 +414,7 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
       </div>
       <AbbrevPanel text={rec.text} onTeach={(abbr) => setTeach({ abbr, meaning: '', cat: 'geral' })} />
       <button className="btn block" onClick={() => setShowRaw(!showRaw)}>{showRaw ? 'Ocultar' : 'Ver'} texto reconhecido</button>
-      {showRaw && <div className="card mono pre small" style={{ marginTop: 8 }}>{rec.text}</div>}
+      {showRaw && <OcrReview text={rec.text} lowConf={ocr.lowConf} fixes={ocr.ocrFixes} />}
       <div className="spacer" />
       {teach && (
         <Sheet title={`Ensinar a sigla ${teach.abbr}`} onClose={() => setTeach(null)} right={<button className="navbtn bold" disabled={!teach.meaning.trim()} onClick={() => { store.updateSettings({ medAbbrev: [...(store.settings.medAbbrev ?? []).filter((x) => x.abbr.toUpperCase() !== teach.abbr), { abbr: teach.abbr, meaning: teach.meaning.trim(), cat: teach.cat }] }); toast(`${teach.abbr} = ${teach.meaning.trim()}`); setTeach(null); }}>Salvar</button>}>

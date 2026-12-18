@@ -235,6 +235,7 @@ export function ImportPrescription({ admissionId }: { admissionId: string }) {
         <NavBar title="Enviar prescrição" />
         <div className="card tight"><b>{store.patientOf(a).name}</b></div>
         <SourcePicker
+          ocr="tabela"
           onText={(text, origin, fileName, extra) => {
             // PDF do sistema MV: leitura pelas colunas (quantidade, via, frequência, horários, aprazamento)
             if (extra?.pdfPages && isMVPrescription(extra.pdfPages)) {

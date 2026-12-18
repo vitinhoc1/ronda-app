@@ -355,6 +355,8 @@ export interface Settings {
   abbrevIgnore?: string[];
   /** Correções de leitura aprendidas das edições na conferência ("ANTICAOGULAÇÃO" → "ANTICOAGULAÇÃO"). */
   ocrFixes?: { from: string; to: string }[];
+  /** Correções feitas à mão em textos de OCR ("leu X → era Y") com contagem; as repetidas viram regra. */
+  ocrPairs?: { from: string; to: string; n: number; at: string }[];
 }
 
 // ---------- Prescrição (importada do sistema do hospital; o Ronda não prescreve) ----------

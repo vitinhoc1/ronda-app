@@ -3,6 +3,9 @@ import { useApp, useStore } from '../ctx';
 import { AiNote, NavBar, Empty } from '../components/ui';
 import { SourcePicker } from '../components/SourcePicker';
 import { parseLabText, type ParsedLab } from '../../core/labs/parse';
+import { flagImplausible, hasLowConf } from '../../core/ocrFix';
+import { OcrReview } from '../components/OcrReview';
+import type { OcrExtra } from '../components/SourcePicker';
 import { compareWithExisting, type MergeKind } from '../../core/labs/merge';
 import { collectionKey, collectionsOn, formatLabLine } from '../../core/labs/format';
 import { LAB_BY_CODE } from '../../core/labs/catalog';
@@ -29,12 +32,13 @@ export function ImportLabs({ admissionId, integration }: { admissionId?: string;
   const [warnings, setWarnings] = useState<string[]>([]);
   const [suggest, setSuggest] = useState<string | undefined>();
   const [showRaw, setShowRaw] = useState(false);
+  const [ocr, setOcr] = useState<OcrExtra>({});
 
   const build = (results: ParsedLab[], id: string) => {
     const decisions = compareWithExisting(results, store.labsOf(id));
     setRows(decisions.map((d) => ({
       p: d.parsed,
-      include: d.kind === 'novo' || d.kind === 'atualiza' ? !d.parsed.conflict : false,
+      include: d.kind === 'novo' || d.kind === 'atualiza' ? !d.parsed.conflict && !(d.parsed as { doubt?: string }).doubt : false,
       kind: d.kind,
       existingId: d.kind === 'atualiza' ? d.existing?.id : undefined,
       date: d.parsed.collectedDate ?? '',
@@ -42,8 +46,11 @@ export function ImportLabs({ admissionId, integration }: { admissionId?: string;
     })));
   };
 
-  const fromText = (text: string, origin: 'texto' | 'pdf' | 'imagem', fileName?: string) => {
-    const r = parseLabText(text, { aliases: store.settings.labAliases });
+  const fromText = (text: string, origin: 'texto' | 'pdf' | 'imagem', fileName?: string, x?: OcrExtra) => {
+    setOcr(x ?? {});
+    const r0 = parseLabText(text, { aliases: store.settings.labAliases });
+    // valor fora do possível ("HB 95") fica duvidoso: desmarcado e destacado, nunca aceito sozinho
+    const r = { ...r0, results: flagImplausible(r0.results) };
     setWarnings(r.warnings);
     setSrc({ text: r.cleanText, origin, fileName });
     // Sugestão de paciente pelo texto (nome/atendimento), nunca automática
@@ -53,7 +60,7 @@ export function ImportLabs({ admissionId, integration }: { admissionId?: string;
     setSuggest(cand?.id);
     if (!admId && cand) setAdmId(cand.id);
     if (admId || cand) build(r.results, (admId ?? cand?.id)!);
-    else setRows(r.results.map((p) => ({ p, include: !p.conflict, kind: 'novo', date: p.collectedDate ?? '', display: p.display })));
+    else setRows(r.results.map((p) => ({ p, include: !p.conflict && !p.doubt, kind: 'novo', date: p.collectedDate ?? '', display: p.display })));
   };
 
   // Itens vindos da integração (caixa de entrada)
@@ -110,7 +117,7 @@ export function ImportLabs({ admissionId, integration }: { admissionId?: string;
       <div className="screen with-nav">
         <NavBar title="Importar exames" />
         {a && <div className="card tight"><b>{store.patientOf(a).name}</b> <span className="muted small">· {bedLabel(a.bedKey, store.settings.sectors, a.bedRaw)}</span></div>}
-        <SourcePicker onText={fromText} hint="Cole o texto do sistema do laboratório (HTML aceito), importe o PDF (inclusive com resultados anteriores) ou fotografe a tela. Os resultados serão separados por data e conferidos antes de entrar no prontuário." />
+        <SourcePicker ocr="tabela" onText={(t, o, n, x) => fromText(t, o, n, x)} hint="Cole o texto do sistema do laboratório (HTML aceito), importe o PDF (inclusive com resultados anteriores) ou fotografe a tela. Os resultados serão separados por data e conferidos antes de entrar no prontuário." />
       </div>
     );
   }
@@ -161,7 +168,7 @@ export function ImportLabs({ admissionId, integration }: { admissionId?: string;
               const i = rows.indexOf(rows.find((x) => x.p === r.p)!);
               const def = LAB_BY_CODE.get(r.p.code.replace('_ABS', ''));
               return (
-                <div key={i} className="row" style={{ alignItems: 'flex-start', opacity: r.include ? 1 : 0.55 }}>
+                <div key={i} className={`row ${hasLowConf(r.p.line, ocr.lowConf ?? []) || (r.p as { doubt?: string }).doubt ? 'ocr-low' : ''}`} style={{ alignItems: 'flex-start', opacity: r.include ? 1 : 0.55 }}>
                   <input type="checkbox" checked={rows[i].include} onChange={(e) => update(i, { include: e.target.checked })} aria-label={`Incluir ${r.p.code}`} style={{ marginTop: 10, width: 20, height: 20 }} />
                   <div className="grow">
                     <div className="flex wrap" style={{ gap: 6 }}>
@@ -175,6 +182,8 @@ export function ImportLabs({ admissionId, integration }: { admissionId?: string;
                       {r.p.conflict && <span className="tag red">divergente no laudo</span>}
                       {r.p.flag && <span className="tag">flag {r.p.flag}</span>}
                     </div>
+                    {(r.p as { doubt?: string }).doubt && <div className="small" style={{ color: 'var(--orange)', fontWeight: 600, marginTop: 3 }}>Duvidoso: {(r.p as { doubt?: string }).doubt}</div>}
+                    {hasLowConf(r.p.line, ocr.lowConf ?? []) && <div className="tiny" style={{ marginTop: 2 }}>Leitura com pouca confiança nesta linha — confira o valor.</div>}
                     <div className="tiny faint mono ellipsis" style={{ marginTop: 3 }}>{r.p.line}</div>
                     {!r.p.collectedDate && <input type="date" className="input" style={{ marginTop: 4, padding: '4px 8px' }} value={rows[i].date} onChange={(e) => update(i, { date: e.target.value })} aria-label="Data da coleta" />}
                   </div>
@@ -189,7 +198,8 @@ export function ImportLabs({ admissionId, integration }: { admissionId?: string;
         </div>
       ))}
       <button className="btn block" onClick={() => setShowRaw(!showRaw)}>{showRaw ? 'Ocultar' : 'Ver'} documento original</button>
-      {showRaw && <div className="card mono pre small" style={{ marginTop: 8, maxHeight: 400, overflow: 'auto' }}>{src?.text}</div>}
+      {!!ocr.ocrFixes?.length && !showRaw && <div className="tiny faint" style={{ marginTop: 6 }}>{ocr.ocrFixes.length} correção(ões) automática(s) de leitura — veja no documento original.</div>}
+      {showRaw && <OcrReview text={src?.text ?? ''} lowConf={ocr.lowConf} fixes={ocr.ocrFixes} />}
       <div className="spacer" />
       <button className="btn primary block" disabled={!a || !included.length} onClick={confirm}><Icon name="check" size={18} /> Incorporar {included.length} resultado(s){missingDate ? ` (faltam ${missingDate} data(s))` : ''}</button>
     </div>

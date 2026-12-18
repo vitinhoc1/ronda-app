@@ -11,6 +11,7 @@ import { cycleTask, localDateTime, newTask, timeFromText } from '../core/tasks';
 import type { ParsedLab } from '../core/labs/parse';
 import { todayISO, uid, addDays } from '../core/util';
 import type { Kind, Vault } from './vault';
+import { listIndex, track } from './tombs';
 
 export const DEFAULT_SETTINGS: Settings = {
   sectors: DEFAULT_SECTORS,
@@ -59,6 +60,8 @@ export class Store {
   saving = false;
   lastSavedAt?: string;
   saveError?: string;
+  /** Registros locais recusados na carga (ver Vault.loadAll). */
+  loadIssue?: string;
   /** Resultados trazidos pela integração, aguardando revisão médica (memória). */
   inbox: { id: string; admissionId: string; results: ParsedLab[]; sourceText: string; fetchedAt: string; demo: boolean; provider: string }[] = [];
   integrationStatus?: { at: string; ok: boolean; message: string };
@@ -89,6 +92,7 @@ export class Store {
   async load(): Promise<void> {
     if (!this.vault) return;
     const rows = await this.vault.loadAll();
+    this.loadIssue = this.vault.rejected ? `${this.vault.rejected} registro(s) do cofre não abriram (conteúdo alterado ou corrompido) e foram ignorados.` : undefined;
     for (const r of rows) {
       switch (r.kind) {
         case 'patient': this.patients.set(r.id, r.value as Patient); break;
@@ -101,12 +105,25 @@ export class Store {
         case 'audit': this.audit.push(r.value as AuditEntry); break;
         case 'settings': this.settings = { ...structuredClone(DEFAULT_SETTINGS), ...(r.value as Settings) }; break;
       }
+      this.index(r.id, r.kind, r.kind === 'settings' ? this.settings : r.value);
     }
     this.audit.sort((a, b) => (a.at < b.at ? -1 : 1));
+    if (!this.listIdx.has('settings')) this.index('settings', 'settings', this.settings);
     this.emit();
   }
 
+  /** Listas com id de cada registro, como estavam na última gravação (para as lápides da sincronização). */
+  private listIdx = new Map<string, Map<string, string[]>>();
+  private static TRACKED = new Set<Kind>(['admission', 'patient', 'settings']);
+  private index(id: string, kind: Kind, value: unknown) {
+    if (Store.TRACKED.has(kind)) this.listIdx.set(id, listIndex(value));
+  }
+
   private mark(id: string, kind: Kind) {
+    if (Store.TRACKED.has(kind)) {
+      const v = this.valueOf(id, kind);
+      if (v) this.listIdx.set(id, track(this.listIdx.get(id), v));
+    }
     this.dirty.set(id, kind);
     this.deleted.delete(id);
     this.onLocalChange?.(id);
@@ -116,6 +133,7 @@ export class Store {
   private markDeleted(id: string) {
     this.dirty.delete(id);
     this.deleted.add(id);
+    this.listIdx.delete(id);
     this.onLocalChange?.(id);
     this.schedule();
   }
@@ -206,12 +224,14 @@ export class Store {
         // exclusão: o tipo pode ser desconhecido, então remove de todos
         this.audit = this.audit.filter((a) => a.id !== c.id);
         for (const m of Object.values(maps)) m.delete(c.id);
+        this.listIdx.delete(c.id);
         del.push(c.id);
         continue;
       }
       if (c.kind === 'settings') this.settings = { ...structuredClone(DEFAULT_SETTINGS), ...(c.value as Settings) };
       else if (c.kind === 'audit') { if (!this.audit.some((a) => a.id === c.id)) this.audit.push(c.value as AuditEntry); }
       else maps[c.kind]?.set(c.id, c.value);
+      this.index(c.id, c.kind, c.kind === 'settings' ? this.settings : c.value);
       put.push({ id: c.id, kind: c.kind, value: c.value });
     }
     this.audit.sort((a, b) => (a.at < b.at ? -1 : 1));
@@ -560,7 +580,7 @@ export class Store {
     const next = typeof patch === 'function' ? patch(structuredClone(this.settings)) : { ...this.settings, ...patch };
     // estado da tela (visita em curso, setores recolhidos) e marcas internas não são "configuração"
     // glossário e correções aprendidas: qualquer usuário ensina durante as importações
-    const FREE = new Set(['visitSession', 'collapsedSectors', 'showAvailableBeds', 'theme', 'haptics', 'medAbbrev', 'abbrevIgnore', 'ocrFixes', 'logArchive']);
+    const FREE = new Set(['visitSession', 'collapsedSectors', 'showAvailableBeds', 'theme', 'haptics', 'medAbbrev', 'abbrevIgnore', 'ocrFixes', 'ocrPairs', 'logArchive']);
     const changed = (Object.keys(next) as (keyof Settings)[]).filter((k) => !FREE.has(k) && JSON.stringify(next[k]) !== JSON.stringify(this.settings[k]));
     const onlySyncMark = changed.length === 1 && changed[0] === 'labIntegration'
       && JSON.stringify({ ...next.labIntegration, lastSyncAt: undefined }) === JSON.stringify({ ...this.settings.labIntegration, lastSyncAt: undefined });

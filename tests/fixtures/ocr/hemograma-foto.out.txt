@@ -1,0 +1,9 @@
+HEMOGRAMA COMPLETO   Coleta: 10/12/2026
+HEMOGLOBINA          10,5 g/dL     12,0 a 16,0
+HEMATOCRITO          31,2 %
+LEUCOCITOS           12.400 /mm3
+PLAQUETAS            218.000 /mm3
+CREATININA           1,1 mg/dL
+POTASSIO             4,5 mEq/L
+Paciente estável, líquido claro no dreno.
+Proteina C reativa  18,4 mg/dL

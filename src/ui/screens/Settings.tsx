@@ -7,7 +7,7 @@ import { useApp, useStore } from '../ctx';
 import { Field, NavBar, Sheet, Toggle, downloadText } from '../components/ui';
 import { Icon, Logo } from '../components/Icon';
 import { Vault, WrongPinError } from '../../data/vault';
-import { validatePassword, validatePin, validateUser } from '../../data/crypto';
+import { validatePassword, validatePin, validateUser, validateVaultSecret } from '../../data/crypto';
 import { platformAuthAvailable, registerPasskey } from '../../services/passkey';
 import { setHaptics } from '../../services/haptics';
 import { fmtBR, fmtDateTime, uid } from '../../core/util';
@@ -46,6 +46,7 @@ export function SettingsScreen() {
       <h1 className="large-title">Ajustes</h1>
       {(lockedCfg || !store.can('sectors')) && <div className="card small" style={{ marginBottom: 8 }}><Icon name="lock" size={16} /> Algumas configurações estão bloqueadas para o seu usuário.</div>}
       <p className="subtitle">Ambiente: <b>{env === 'demo' ? 'Demonstração (dados fictícios)' : 'Produção'}</b>{store.lastSavedAt && ` · salvo ${fmtDateTime(store.lastSavedAt).slice(11)}`}{store.saveError && <span style={{ color: 'var(--red)' }}> · erro ao salvar</span>}</p>
+      {store.loadIssue && <div className="err-note">{store.loadIssue}</div>}
       <div className="list">
         <Row icon="bed" label="Setores e leitos" detail={`${s.sectors.length} setores · sequência da visita${store.can('sectors') ? '' : ' · bloqueado'}`} onClick={() => open('sectors', { r: 'sectors' })} />
         <Row icon="flask" label="Integração laboratorial" detail={s.labIntegration.mode === 'off' ? 'Desativada' : s.labIntegration.mode === 'demo' ? 'Demonstração' : 'FHIR'} onClick={() => open('settings', { r: 'labSettings' })} />
@@ -193,11 +194,14 @@ export function SecuritySettings() {
   const fileRef = useRef<HTMLInputElement>(null);
   useEffect(() => { void platformAuthAvailable().then(setBio); }, []);
 
+  const isSenha = store.vault?.meta.pinKind === 'senha';
+  // no ambiente real o novo segredo é sempre senha alfanumérica; na demonstração, PIN numérico ou senha
+  const newIsSenha = env === 'prod' || /\D/.test(newPin);
   const changePin = async () => {
-    const v = validatePin(newPin);
+    const v = newIsSenha ? validateVaultSecret(newPin) : validatePin(newPin);
     if (v) { toast(v); return; }
-    try { await store.vault!.changePin(oldPin, newPin); store.log('PIN alterado'); toast('PIN alterado'); setOld(''); setNew(''); }
-    catch (e) { toast(e instanceof WrongPinError ? 'PIN atual incorreto' : String(e)); }
+    try { await store.vault!.changePin(oldPin, newPin, newIsSenha ? 'senha' : undefined); store.log(newIsSenha ? 'Senha do cofre alterada' : 'PIN alterado'); toast(newIsSenha ? 'Senha do cofre alterada' : 'PIN alterado'); setOld(''); setNew(''); }
+    catch (e) { toast(e instanceof WrongPinError ? (isSenha ? 'Senha atual incorreta' : 'PIN atual incorreto') : String(e)); }
   };
   const enableBio = async () => {
     try {
@@ -242,7 +246,7 @@ export function SecuritySettings() {
     <div className="screen with-nav">
       <NavBar title="Segurança e privacidade" />
       <div className="card small">
-        <b>Proteções ativas:</b> dados cifrados com AES-256-GCM no aparelho; chave protegida pelo PIN e, se ativada, por usuário e senha (PBKDF2, 310 mil iterações); bloqueio automático; registro de auditoria; OCR e IA locais; notificações sem dados do paciente; ambientes de demonstração e produção separados.
+        <b>Proteções ativas:</b> dados cifrados com AES-256-GCM no aparelho; chave protegida pela senha (ou PIN) do cofre e, se ativados, por usuário e senha e por Face ID (PBKDF2, 600 mil iterações nas chaves novas); conteúdo cifrado amarrado ao id de cada registro; bloqueio automático; registro de auditoria; OCR e IA locais; notificações sem dados do paciente; ambientes de demonstração e produção separados.
       </div>
       {store.vault?.meta.shared && <div className="card small" style={{ borderLeft: '3px solid var(--green)' }}><b>Computador compartilhado:</b> este acesso não usa PIN, usuários ou Face ID (essas opções valem no seu celular). Ao bloquear, os dados são enviados e apagados deste computador.</div>}
       <div className="section-title">Bloqueio</div>
@@ -256,18 +260,21 @@ export function SecuritySettings() {
           {hasPk && <button className="btn sm danger" onClick={async () => { await store.vault!.disablePasskey(); setHasPk(false); toast('Desativado'); }}>Desativar</button>}
         </div>
         {!hasPk && bio && (
-          <div className="row"><input className="input" type="password" inputMode="numeric" placeholder="PIN atual" value={pinForBio} onChange={(e) => setPinForBio(e.target.value)} /><button className="btn sm primary" disabled={pinForBio.length < 6} onClick={() => void enableBio()}>Ativar</button></div>
+          <div className="row"><input className="input" type="password" inputMode={isSenha ? undefined : 'numeric'} placeholder={isSenha ? 'Senha do cofre' : 'PIN atual'} value={pinForBio} onChange={(e) => setPinForBio(e.target.value)} /><button className="btn sm primary" disabled={pinForBio.length < 6} onClick={() => void enableBio()}>Ativar</button></div>
         )}
       </div>
       <UsersSettings />
-      <div className="section-title">Alterar PIN</div>
+      {!store.vault?.meta.shared && (<>
+      <div className="section-title">{isSenha ? 'Alterar senha do cofre' : env === 'prod' ? 'Trocar PIN por senha' : 'Alterar PIN'}</div>
       <div className="card">
+        {!isSenha && env === 'prod' && <div className="err-note">PIN numérico é fraco fora do app: se alguém copiar os dados do aparelho (backup, computador compartilhado), um PIN de 6 dígitos é descoberto em minutos. Troque por uma senha com letras e números; para o dia a dia, use o Face ID.</div>}
         <div className="grid2">
-          <input className="input" type="password" inputMode="numeric" placeholder="PIN atual" value={oldPin} onChange={(e) => setOld(e.target.value)} aria-label="PIN atual" />
-          <input className="input" type="password" inputMode="numeric" placeholder="Novo PIN" value={newPin} onChange={(e) => setNew(e.target.value)} aria-label="Novo PIN" />
+          <input className="input" type="password" inputMode={isSenha ? undefined : 'numeric'} placeholder={isSenha ? 'Senha atual' : 'PIN atual'} value={oldPin} onChange={(e) => setOld(e.target.value)} aria-label={isSenha ? 'Senha atual' : 'PIN atual'} />
+          <input className="input" type="password" placeholder={env === 'prod' ? 'Nova senha (letras e números)' : 'Novo PIN ou senha'} value={newPin} onChange={(e) => setNew(e.target.value)} aria-label="Novo segredo" />
         </div>
-        <button className="btn block" style={{ marginTop: 8 }} disabled={!oldPin || !newPin} onClick={() => void changePin()}>Alterar PIN</button>
+        <button className="btn block" style={{ marginTop: 8 }} disabled={!oldPin || !newPin} onClick={() => void changePin()}>{newIsSenha ? 'Salvar senha' : 'Alterar PIN'}</button>
       </div>
+      </>)}
       <div className="section-title">Exportação</div>
       <div className="list">
         <div className="row"><div className="grow">Permitir exportar PDF no ambiente real<div className="small muted">Ative somente se autorizado pela instituição.</div></div>
@@ -277,7 +284,7 @@ export function SecuritySettings() {
       <div className="section-title">Backup seguro</div>
       <div className="list">
         <button className="row" onClick={() => void exportBackup()}><Icon name="download" /><div className="grow">Exportar backup cifrado<div className="small muted">Arquivo protegido pelo PIN; guarde em local seguro.</div></div></button>
-        <div className="row"><Icon name="upload" /><input className="input" type="password" inputMode="numeric" placeholder="PIN do backup" aria-label="PIN do backup" value={backupPin} onChange={(e) => setBackupPin(e.target.value)} /><button className="btn sm" disabled={backupPin.length < 6} onClick={() => fileRef.current?.click()}>Restaurar…</button></div>
+        <div className="row"><Icon name="upload" /><input className="input" type="password" placeholder="PIN ou senha do backup" aria-label="PIN do backup" value={backupPin} onChange={(e) => setBackupPin(e.target.value)} /><button className="btn sm" disabled={backupPin.length < 6} onClick={() => fileRef.current?.click()}>Restaurar…</button></div>
       </div>
       <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={(e) => void importBackup(e.target.files?.[0])} />
       <div className="section-title">Retenção de dados</div>
@@ -433,7 +440,7 @@ function UsersSettings() {
         <Sheet title={`Permissões · ${permOf}`} onClose={() => setPermOf(null)} right={<button className="navbtn bold" disabled={busy || !permPin} onClick={() => void savePerms()}>Salvar</button>}>
           <p className="small muted" style={{ marginTop: 0 }}>Desligue o que este usuário <b>não</b> pode fazer neste aparelho. Quem entra com o PIN pode tudo.</p>
           <PermsEditor value={permDraft} onChange={setPermDraft} />
-          <Field label="PIN do aparelho (para autorizar)"><input className="input" type="password" inputMode="numeric" aria-label="PIN para autorizar permissões" autoComplete="off" value={permPin} onChange={(e) => setPermPin(e.target.value)} /></Field>
+          <Field label="PIN ou senha do cofre (para autorizar)"><input className="input" type="password" aria-label="PIN para autorizar permissões" autoComplete="off" value={permPin} onChange={(e) => setPermPin(e.target.value)} /></Field>
           <button className="btn primary block" disabled={busy || !permPin} onClick={() => void savePerms()}>{busy ? 'Salvando…' : 'Salvar permissões'}</button>
         </Sheet>
       )}
@@ -450,8 +457,8 @@ function UsersSettings() {
               <Field label={form.mode === 'add' ? 'Senha' : 'Nova senha'}><input className="input" type="password" aria-label="Nova senha" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} /></Field>
               <Field label="Confirmar senha"><input className="input" type="password" aria-label="Confirmar senha" autoComplete="new-password" value={conf} onChange={(e) => setConf(e.target.value)} /></Field>
             </div>
-            <Field label={form.mode === 'own' ? 'Senha atual' : 'PIN do aparelho (para autorizar)'}>
-              <input className="input" type="password" inputMode={form.mode === 'own' ? undefined : 'numeric'} aria-label={form.mode === 'own' ? 'Senha atual' : 'PIN para autorizar'} autoComplete={form.mode === 'own' ? 'current-password' : 'off'} value={cur} onChange={(e) => setCur(e.target.value)} />
+            <Field label={form.mode === 'own' ? 'Senha atual' : 'PIN ou senha do cofre (para autorizar)'}>
+              <input className="input" type="password" aria-label={form.mode === 'own' ? 'Senha atual' : 'PIN para autorizar'} autoComplete={form.mode === 'own' ? 'current-password' : 'off'} value={cur} onChange={(e) => setCur(e.target.value)} />
             </Field>
             <div className="tiny faint">Senha com no mínimo 8 caracteres, letras e números.</div>
             <button type="submit" className="btn primary block" disabled={busy || !pw || !conf || !cur || (form.mode === 'add' && !user.trim())}>{busy ? 'Salvando…' : form.mode === 'add' ? 'Adicionar usuário' : 'Salvar senha'}</button>

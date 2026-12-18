@@ -1,6 +1,6 @@
 // Tabela em imagem (print do censo): acha as linhas da grade e reconhece cada célula
 // separadamente, para que as colunas não se misturem. Tudo local (Tesseract no aparelho).
-import { recognizeRegions } from './ocr';
+import { recognizeRegions, type OcrWord } from './ocr';
 
 export interface GridCell { x0: number; y0: number; x1: number; y1: number }
 export type Grid = GridCell[][];
@@ -68,7 +68,7 @@ function inkOf(mask: Uint8Array, w: number, c: GridCell): number {
  * Lê uma imagem como tabela. Devolve as células por linha, ou undefined quando a imagem não tem
  * grade (foto inclinada, texto corrido) — aí usa-se o OCR comum.
  */
-export async function ocrTable(file: Blob, onProgress?: (msg: string) => void): Promise<string[][] | undefined> {
+export async function ocrTable(file: Blob, onProgress?: (msg: string) => void, low?: OcrWord[]): Promise<string[][] | undefined> {
   const bmp = await createImageBitmap(file);
   // Grade detectada numa cópia de até 2400 px; células recortadas da imagem original
   const s = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
@@ -86,7 +86,7 @@ export async function ocrTable(file: Blob, onProgress?: (msg: string) => void): 
   if (!grid.some((r) => r.length >= 3)) return undefined;
   const regions: { row: number; col: number; cell: GridCell }[] = [];
   grid.forEach((r, ri) => r.forEach((cell, ci) => { if (inkOf(mask, w, cell) > 0.003) regions.push({ row: ri, col: ci, cell }); }));
-  const texts = await recognizeRegions(bmp, regions.map((r) => ({ x: r.cell.x0 / s, y: r.cell.y0 / s, w: (r.cell.x1 - r.cell.x0) / s, h: (r.cell.y1 - r.cell.y0) / s })), (d, t) => onProgress?.(`Lendo a tabela: célula ${Math.min(d + 1, t)}/${t}`));
+  const texts = await recognizeRegions(bmp, regions.map((r) => ({ x: r.cell.x0 / s, y: r.cell.y0 / s, w: (r.cell.x1 - r.cell.x0) / s, h: (r.cell.y1 - r.cell.y0) / s })), (d, t) => onProgress?.(`Lendo a tabela: célula ${Math.min(d + 1, t)}/${t}`), low);
   const out = grid.map((r) => r.map(() => ''));
   regions.forEach((r, i) => { out[r.row][r.col] = texts[i].trim(); });
   return out;

@@ -3,7 +3,8 @@
 // derivada do PIN (PBKDF2-SHA256) e, opcionalmente, por uma chave de passkey
 // (WebAuthn PRF / Face ID). O PIN nunca é armazenado.
 
-export const PBKDF2_ITERATIONS = 310_000;
+/** PBKDF2-SHA256: 600 mil iterações (recomendação atual da OWASP) para chaves novas; as antigas guardam o próprio número. */
+export const PBKDF2_ITERATIONS = 600_000;
 
 export function b64(buf: ArrayBuffer | Uint8Array): string {
   const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
@@ -47,25 +48,31 @@ export async function keyFromSecret(secret: Uint8Array, info: string): Promise<C
   );
 }
 
-export interface Sealed { iv: string; ct: string }
+/** Conteúdo cifrado. `a: 1` = cifrado com dados associados (id e tipo do registro), que amarram o conteúdo ao registro. */
+export interface Sealed { iv: string; ct: string; a?: 1 }
 
-export async function seal(key: CryptoKey, data: Uint8Array): Promise<Sealed> {
+const aadBytes = (aad?: string) => (aad === undefined ? undefined : (new TextEncoder().encode(aad) as BufferSource));
+
+export async function seal(key: CryptoKey, data: Uint8Array, aad?: string): Promise<Sealed> {
   const iv = randomBytes(12);
-  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv as BufferSource }, key, data as BufferSource);
-  return { iv: b64(iv), ct: b64(ct) };
+  const ad = aadBytes(aad);
+  const ct = await crypto.subtle.encrypt(ad ? { name: 'AES-GCM', iv: iv as BufferSource, additionalData: ad } : { name: 'AES-GCM', iv: iv as BufferSource }, key, data as BufferSource);
+  return aad === undefined ? { iv: b64(iv), ct: b64(ct) } : { iv: b64(iv), ct: b64(ct), a: 1 };
 }
 
-export async function open(key: CryptoKey, s: Sealed): Promise<Uint8Array> {
-  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(s.iv) as BufferSource }, key, unb64(s.ct) as BufferSource);
+/** Abre o conteúdo. Com `aad`, só abre o que foi cifrado com os mesmos dados associados. */
+export async function open(key: CryptoKey, s: Sealed, aad?: string): Promise<Uint8Array> {
+  const ad = s.a ? aadBytes(aad ?? '') : undefined;
+  const pt = await crypto.subtle.decrypt(ad ? { name: 'AES-GCM', iv: unb64(s.iv) as BufferSource, additionalData: ad } : { name: 'AES-GCM', iv: unb64(s.iv) as BufferSource }, key, unb64(s.ct) as BufferSource);
   return new Uint8Array(pt);
 }
 
-export async function sealJSON(key: CryptoKey, obj: unknown): Promise<Sealed> {
-  return seal(key, new TextEncoder().encode(JSON.stringify(obj)));
+export async function sealJSON(key: CryptoKey, obj: unknown, aad?: string): Promise<Sealed> {
+  return seal(key, new TextEncoder().encode(JSON.stringify(obj)), aad);
 }
 
-export async function openJSON<T>(key: CryptoKey, s: Sealed): Promise<T> {
-  return JSON.parse(new TextDecoder().decode(await open(key, s))) as T;
+export async function openJSON<T>(key: CryptoKey, s: Sealed, aad?: string): Promise<T> {
+  return JSON.parse(new TextDecoder().decode(await open(key, s, aad))) as T;
 }
 
 /** Gera a chave de dados e devolve-a (não extraível) e seus bytes brutos. */
@@ -96,6 +103,14 @@ export function validateUser(u: string): string | null {
   if (n.length < 3) return 'O usuário precisa ter ao menos 3 caracteres.';
   if (n.length > 64) return 'Usuário longo demais.';
   return null;
+}
+
+/**
+ * Segredo do cofre no ambiente real: senha com letras e números. Um PIN de 6 dígitos tem só 1 milhão
+ * de combinações — quem copiar o banco do aparelho testa todas em minutos numa placa de vídeo.
+ */
+export function validateVaultSecret(p: string): string | null {
+  return validatePassword(p);
 }
 
 export function validatePassword(p: string): string | null {

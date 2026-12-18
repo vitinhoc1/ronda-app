@@ -81,7 +81,7 @@ export function ImportList() {
     return (
       <div className="screen with-nav">
         <NavBar title="Importar lista de pacientes" />
-        <SourcePicker onText={(t, o) => interpret(t, o)} hint="Fotografe ou importe capturas da lista de pacientes do MeV. O Ronda identifica nome, leito, setor, idade, atendimento e data de internação, e mostra uma conferência antes de atualizar." />
+        <SourcePicker ocr="tabela" onText={(t, o) => interpret(t, o)} hint="Fotografe ou importe capturas da lista de pacientes do MeV. O Ronda identifica nome, leito, setor, idade, atendimento e data de internação, e mostra uma conferência antes de atualizar." />
       </div>
     );
   }

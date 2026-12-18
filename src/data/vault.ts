@@ -9,12 +9,17 @@ export type Kind = 'patient' | 'admission' | 'lab' | 'imaging' | 'prescription' 
 
 interface Row extends Sealed { id: string; kind: Kind }
 
+/** Dados associados (AES-GCM): amarram o conteúdo cifrado ao id e ao tipo do registro. */
+export const recordAad = (id: string, kind: Kind) => `ronda-rec|${id}|${kind}`;
+
 export interface VaultMeta {
   version: 1;
   env: Env;
   salt: string;
   iterations: number;
   wrappedByPin: Sealed;
+  /** 'senha' = alfanumérica (padrão no ambiente real); ausente = PIN numérico. */
+  pinKind?: 'senha';
   passkey?: { credId: string; prfSalt: string; wrapped: Sealed };
   /** (formato antigo, um único usuário) — migrado para `users`. */
   password?: UserCred;
@@ -27,13 +32,29 @@ export interface VaultMeta {
   createdAt: string;
   failedAttempts: number;
   lockedUntil?: number;
+  /** Todos os registros já estão cifrados com id e tipo como dados associados: os do formato antigo são recusados. */
+  aad?: boolean;
 }
 
 export interface SyncMeta { url: string; anon: string; email: string; userId: string; /** Dono dos dados quando o usuário é membro de uma equipe. */ owner?: string; /** Restrições definidas pelo dono (membros da equipe). */ perms?: Perms; space: string; deviceId: string; sealed: Sealed; linkedAt: string }
 /** Segredos da sincronização (guardados cifrados): token da sessão e chave de criptografia da nuvem. */
 export interface SyncSecret { refreshToken: string; accessToken?: string; expiresAt?: number; key: string }
 /** Estado da sincronização (sem dados clínicos: só identificadores aleatórios e números de sequência). */
-export interface SyncState { lastSeq: number; seen: Record<string, number>; pending: Record<string, string> }
+export interface SyncState {
+  lastSeq: number;
+  seen: Record<string, number>;
+  pending: Record<string, string>;
+  /** Registros da nuvem que não abriram (seq; legacy = formato antigo recusado). São tentados de novo a cada ciclo. */
+  bad?: Record<string, { seq: number; legacy?: boolean }>;
+  /** Diferença entre o relógio do servidor e o deste aparelho (ms), medida ao conectar. */
+  skewMs?: number;
+  /** Última conferência completa da lista de registros da nuvem. */
+  reconciledAt?: string;
+  /** Todos os registros deste aparelho já foram reenviados no formato com dados associados. */
+  aadPushed?: boolean;
+  /** Reenvio único (migração), separado das alterações locais: id → data original. */
+  resend?: Record<string, string>;
+}
 
 export interface UserCred { user: string; name?: string; salt: string; iterations: number; wrapped: Sealed; createdAt?: string; /** Restrições (definidas com o PIN). */ perms?: Perms }
 
@@ -116,14 +137,14 @@ export class Vault {
     try { return await getMeta(db); } finally { db.close(); }
   }
 
-  static async create(env: Env, pin: string, iterations = PBKDF2_ITERATIONS): Promise<Vault> {
+  static async create(env: Env, pin: string, iterations = PBKDF2_ITERATIONS, kind?: 'senha'): Promise<Vault> {
     const db = await openDB(env);
     if (await getMeta(db)) { db.close(); throw new Error('Já existe um cofre neste ambiente.'); }
     const salt = randomBytes(16);
     const kek = await deriveKeyFromPin(pin, salt, iterations);
     const { key, raw } = await newDataKey();
     const meta: VaultMeta = {
-      version: 1, env, salt: b64(salt), iterations, wrappedByPin: await seal(kek, raw),
+      version: 1, env, salt: b64(salt), iterations, wrappedByPin: await seal(kek, raw), pinKind: kind,
       createdAt: new Date().toISOString(), failedAttempts: 0,
     };
     raw.fill(0);
@@ -308,12 +329,12 @@ export class Vault {
   }
 
   /** Requer o PIN atual para reembrulhar a chave (não guardamos a chave bruta). */
-  async changePin(oldPin: string, newPin: string): Promise<void> {
+  async changePin(oldPin: string, newPin: string, kind?: 'senha'): Promise<void> {
     const kekOld = await deriveKeyFromPin(oldPin, unb64(this.meta.salt), this.meta.iterations);
     const raw = await open(kekOld, this.meta.wrappedByPin).catch(() => { throw new WrongPinError(); });
     const salt = randomBytes(16);
     const kek = await deriveKeyFromPin(newPin, salt, PBKDF2_ITERATIONS);
-    this.meta = { ...this.meta, salt: b64(salt), iterations: PBKDF2_ITERATIONS, wrappedByPin: await seal(kek, raw) };
+    this.meta = { ...this.meta, salt: b64(salt), iterations: PBKDF2_ITERATIONS, wrappedByPin: await seal(kek, raw), pinKind: kind };
     raw.fill(0);
     await setMeta(this.db, this.meta);
   }
@@ -366,7 +387,7 @@ export class Vault {
 
   async putMany(items: { id: string; kind: Kind; value: unknown }[]): Promise<void> {
     if (!items.length) return;
-    const rows: Row[] = await Promise.all(items.map(async (it) => ({ id: it.id, kind: it.kind, ...(await sealJSON(this.key, it.value)) })));
+    const rows: Row[] = await Promise.all(items.map(async (it) => ({ id: it.id, kind: it.kind, ...(await sealJSON(this.key, it.value, recordAad(it.id, it.kind))) })));
     const tx = this.db.transaction('records', 'readwrite');
     const s = tx.objectStore('records');
     for (const r of rows) s.put(r);
@@ -384,8 +405,27 @@ export class Vault {
   async loadAll(): Promise<{ id: string; kind: Kind; value: unknown }[]> {
     const tx = this.db.transaction('records', 'readonly');
     const rows = (await req(tx.objectStore('records').getAll())) as Row[];
-    return Promise.all(rows.map(async (r) => ({ id: r.id, kind: r.kind, value: await openJSON(this.key, r) })));
+    const out: { id: string; kind: Kind; value: unknown }[] = [];
+    const legacy: { id: string; kind: Kind; value: unknown }[] = [];
+    this.rejected = 0;
+    for (const r of rows) {
+      if (!r.a && this.meta.aad) { this.rejected++; continue; } // formato antigo depois da migração: não confiável
+      try {
+        const value = await openJSON(this.key, r, recordAad(r.id, r.kind));
+        out.push({ id: r.id, kind: r.kind, value });
+        if (!r.a) legacy.push({ id: r.id, kind: r.kind, value });
+      } catch { this.rejected++; }
+    }
+    // migração: recifra com id e tipo como dados associados e passa a recusar o formato antigo
+    if (!this.meta.aad && !this.rejected) {
+      await this.putMany(legacy);
+      this.meta = { ...this.meta, aad: true };
+      await setMeta(this.db, this.meta);
+    }
+    return out;
   }
+  /** Registros que não abriram na última carga (conteúdo trocado ou corrompido). */
+  rejected = 0;
 
   /** Lê registros brutos (cifrados), para conferência de que nada fica em claro. */
   async rawRows(): Promise<Row[]> {

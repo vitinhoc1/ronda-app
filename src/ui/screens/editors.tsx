@@ -73,7 +73,7 @@ export function ProcedureEditor({ a, proc, onClose, initialTab = 'dados' }: { a:
       <div className="section-title" id="desc-cir"><Icon name="doc" size={15} /> Descrição cirúrgica</div>
       {importing ? (
         <div>
-          <SourcePicker hint="Foto, PDF ou texto da descrição cirúrgica. Leitura local, no próprio aparelho." onText={(text, origin, fileName) => {
+          <SourcePicker ocr="texto" hint="Foto, PDF ou texto da descrição cirúrgica. Leitura local, no próprio aparelho." onText={(text, origin, fileName) => {
             const clean = text.replace(/\r/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
             const prev = p.surgicalDescription?.trim();
             set('surgicalDescription', prev ? `${prev}\n\n${clean}` : clean);

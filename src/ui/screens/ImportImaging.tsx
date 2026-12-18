@@ -56,7 +56,7 @@ export function ImportImaging({ admissionId }: { admissionId: string }) {
       <div className="screen with-nav">
         <NavBar title="Importar laudo" />
         <div className="card tight"><b>{store.patientOf(a).name}</b></div>
-        <SourcePicker onText={(text, origin, fileName) => load(text, origin, fileName)} hint="PDF do laudo, foto ou texto: tomografia, ultrassonografia, radiografia, ressonância, colangiorressonância, endoscopia ou anatomopatológico. Cabeçalho e rodapé de cada página são ignorados; um PDF com mais de um exame vira um laudo para cada. O resumo usa apenas frases do próprio laudo." />
+        <SourcePicker ocr="texto" onText={(text, origin, fileName) => load(text, origin, fileName)} hint="PDF do laudo, foto ou texto: tomografia, ultrassonografia, radiografia, ressonância, colangiorressonância, endoscopia ou anatomopatológico. Cabeçalho e rodapé de cada página são ignorados; um PDF com mais de um exame vira um laudo para cada. O resumo usa apenas frases do próprio laudo." />
       </div>
     );
   }

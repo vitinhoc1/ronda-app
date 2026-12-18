@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Vault, WrongPinError, usersOf, type Env } from '../data/vault';
-import { validatePin } from '../data/crypto';
+import { validatePin, validateVaultSecret } from '../data/crypto';
 import { Logo, Icon } from './components/Icon';
 import { platformAuthAvailable, unlockSecret } from '../services/passkey';
 import { tap } from '../services/haptics';
@@ -23,6 +23,10 @@ export function LockScreen({ onUnlocked, note }: { onUnlocked: (v: Vault, isNew:
   const [usePw, setUsePw] = useState(() => localStorage.getItem('ronda.login') === 'senha');
   const [user, setUser] = useState('');
   const [pw, setPw] = useState('');
+  /** Tipo do segredo do cofre existente ('senha' alfanumérica ou PIN numérico). */
+  const [kind, setKind] = useState<'pin' | 'senha'>('pin');
+  const [sec, setSec] = useState('');
+  const [sec2, setSec2] = useState('');
 
   const [sharedPending, setSharedPending] = useState(0);
 
@@ -35,6 +39,7 @@ export function LockScreen({ onUnlocked, note }: { onUnlocked: (v: Vault, isNew:
       if (localStorage.getItem('ronda.device') === 'shared' && !(await Vault.readMeta(env))) { setMode('cloud'); return; }
       const meta = await Vault.readMeta(env);
       setHasPasskey(!!meta?.passkey);
+      setKind(meta?.pinKind === 'senha' ? 'senha' : 'pin');
       setHasPassword(usersOf(meta).length > 0);
       setBioAvail(await platformAuthAvailable());
       const known = localStorage.getItem('ronda.env');
@@ -92,7 +97,7 @@ export function LockScreen({ onUnlocked, note }: { onUnlocked: (v: Vault, isNew:
 
   // No computador: digitar o PIN pelo teclado (números, Backspace, Enter)
   useEffect(() => {
-    if ((mode !== 'setup' && mode !== 'confirm' && mode !== 'unlock') || pwMode) return;
+    if ((mode !== 'setup' && mode !== 'confirm' && mode !== 'unlock') || pwMode || secretMode) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey || e.altKey) return;
       if (/^[0-9]$/.test(e.key)) { e.preventDefault(); press(e.key); }
@@ -127,6 +132,28 @@ export function LockScreen({ onUnlocked, note }: { onUnlocked: (v: Vault, isNew:
   };
   const switchMode = (senha: boolean) => { setUsePw(senha); setErr(''); setPin(''); setPw(''); localStorage.setItem('ronda.login', senha ? 'senha' : 'pin'); };
   const pwMode = mode === 'unlock' && hasPassword && usePw;
+  // ambiente real: o cofre novo usa senha com letras e números (PIN de 6 dígitos cai em minutos se o banco for copiado)
+  const secretMode = !pwMode && ((mode === 'unlock' && kind === 'senha') || ((mode === 'setup' || mode === 'confirm') && env === 'prod'));
+  const submitSecret = async () => {
+    if (busy) return;
+    if (mode !== 'unlock') {
+      const v = validateVaultSecret(sec);
+      if (v) return fail(v);
+      if (sec !== sec2) return fail('As senhas não conferem.');
+    }
+    setBusy(true);
+    try {
+      if (mode === 'unlock') onUnlocked(await Vault.unlockWithPin(env, sec), false);
+      else {
+        const v = await Vault.create(env, sec, undefined, 'senha');
+        localStorage.setItem('ronda.env', env);
+        onUnlocked(v, true);
+      }
+    } catch (e) {
+      if (e instanceof WrongPinError) fail(e.remainingMs > 0 ? `Senha incorreta. Aguarde ${Math.ceil(e.remainingMs / 1000)} s.` : 'Senha incorreta.');
+      else fail(String(e));
+    } finally { setSec(''); setSec2(''); setBusy(false); }
+  };
 
   if (mode === 'loading') return <div className="lock"><Logo size={84} /></div>;
 
@@ -174,7 +201,17 @@ export function LockScreen({ onUnlocked, note }: { onUnlocked: (v: Vault, isNew:
           <button role="tab" aria-selected={usePw} className={usePw ? 'on' : ''} onClick={() => switchMode(true)}>Usuário e senha</button>
         </div>
       )}
-      {pwMode ? (
+      {secretMode ? (
+        <form className="lock-form" onSubmit={(e) => { e.preventDefault(); void submitSecret(); }}>
+          <p style={{ margin: 0 }}>{mode === 'unlock' ? 'Digite a senha do cofre' : 'Crie a senha do cofre'}</p>
+          <input className={`input ${shake ? 'shake' : ''}`} aria-label="Senha do cofre" placeholder="Senha (letras e números, 8+)" type="password" autoComplete={mode === 'unlock' ? 'current-password' : 'new-password'} value={sec} onChange={(e) => { setSec(e.target.value); setErr(''); }} autoFocus />
+          {mode !== 'unlock' && <input className="input" aria-label="Confirmar senha do cofre" placeholder="Confirme a senha" type="password" autoComplete="new-password" value={sec2} onChange={(e) => { setSec2(e.target.value); setErr(''); }} />}
+          <div style={{ minHeight: 20, color: '#ffb3b3', fontSize: 13, fontWeight: 600 }}>{busy ? 'Verificando…' : err}</div>
+          <button type="submit" className="btn primary block" disabled={!sec || busy}>{mode === 'unlock' ? 'Entrar' : 'Criar cofre'}</button>
+          {mode === 'unlock' && hasPasskey && bioAvail && <button type="button" className="btn block" onClick={() => void bio()}><Icon name="face" size={20} /> Face ID</button>}
+          {mode !== 'unlock' && <p className="tiny" style={{ margin: 0 }}>No uso real o cofre pede senha com letras e números: um PIN de 6 dígitos pode ser descoberto em minutos se alguém copiar os dados do aparelho. Para o dia a dia, ative o Face ID em Ajustes → Segurança.</p>}
+        </form>
+      ) : pwMode ? (
         <form className="lock-form" onSubmit={(e) => { e.preventDefault(); void loginPw(); }}>
           <input className={`input ${shake ? 'shake' : ''}`} aria-label="Usuário" placeholder="Usuário" autoComplete="username" autoCapitalize="off" autoCorrect="off" spellCheck={false} value={user} onChange={(e) => { setUser(e.target.value); setErr(''); }} autoFocus />
           <input className="input" aria-label="Senha" placeholder="Senha" type="password" autoComplete="current-password" value={pw} onChange={(e) => { setPw(e.target.value); setErr(''); }} />
@@ -210,6 +247,7 @@ export function LockScreen({ onUnlocked, note }: { onUnlocked: (v: Vault, isNew:
       <button className="btn primary" style={{ minWidth: 220, marginTop: 6 }} disabled={pin.length < 6 || busy} onClick={() => void submit(pin)}>
         {mode === 'unlock' ? 'Entrar' : 'Continuar'}
       </button>
+      {mode === 'unlock' && env === 'prod' && <p className="tiny" style={{ maxWidth: 320 }}>PIN numérico é fraco se alguém copiar os dados do aparelho. Troque por uma senha com letras e números em Ajustes → Segurança.</p>}
       </>)}
       <div className="flex" style={{ marginTop: 8, gap: 16 }}>
         <button className="navbtn" style={{ color: '#9cc4ff' }} onClick={() => { setPin(''); setErr(''); setEnv(env === 'demo' ? 'prod' : 'demo'); }}>

@@ -11,6 +11,7 @@ export function createMockSupabase(anon = 'anon-key-teste') {
   let requireConfirm = false; // projeto que exige confirmar o e-mail
   const canAccess = (me, owner) => owner === me || (teamEnabled && members.some((m) => m.owner === owner && m.member === me));
   let seq = 0;
+  let clockOffset = 0; // relógio do servidor em relação ao do teste (ms)
   let n = 0;
   const log = [];
   const issue = (userId) => {
@@ -129,8 +130,8 @@ export function createMockSupabase(anon = 'anon-key-teste') {
           if (!canAccess(owner, b.owner)) return res(403, { message: 'new row violates row-level security policy' });
           let r = rows.find((x) => x.owner === b.owner && x.space === b.space && x.id === b.id);
           if (!r) { r = { owner: b.owner, space: b.space, id: b.id }; rows.push(r); }
-          r.data = b.data; r.seq = ++seq;
-          out.push({ id: r.id, seq: r.seq });
+          r.data = b.data; r.seq = ++seq; r.updated_at = new Date(Date.now() + clockOffset).toISOString();
+          out.push({ id: r.id, seq: r.seq, updated_at: r.updated_at });
         }
         return res(201, out);
       }
@@ -151,5 +152,5 @@ export function createMockSupabase(anon = 'anon-key-teste') {
     if (r.status === 204) return new Response(null, { status: 204 });
     return new Response(JSON.stringify(r.json), { status: r.status, headers: { 'Content-Type': 'application/json' } });
   };
-  return { handle, fetchFn, rows, users, members, log, expireTokens: () => tokens.clear(), disableTeam: () => { teamEnabled = false; }, setTeamVersion: (v) => { teamVersion = v; }, setRequireConfirm: (v) => { requireConfirm = v; } };
+  return { handle, fetchFn, rows, users, members, log, expireTokens: () => tokens.clear(), disableTeam: () => { teamEnabled = false; }, setTeamVersion: (v) => { teamVersion = v; }, setRequireConfirm: (v) => { requireConfirm = v; }, setClockOffset: (ms) => { clockOffset = ms; }, bumpSeq: (n) => { seq += n; } };
 }
