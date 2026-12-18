@@ -1,7 +1,7 @@
 // Geração de textos (evolução, prontuário, passagem de plantão) a partir dos
 // dados confirmados. Só usa o que está registrado; campos vazios ficam vazios.
 
-import { txLine } from './transfusion';
+import { txHandoffLine, txLine } from './transfusion';
 import { formatOutput, outputOn } from './outputs';
 import type { Admission, ImagingReport, ISODate, LabResult, Patient, Prescription, Sector, Settings, VitalSigns } from './types';
 import { statusIcons } from './status';
@@ -219,6 +219,7 @@ export function buildHandoff(items: Ctx[], ref: ISODate): string {
       deviceDayList(c, ref).length ? `DISPOSITIVOS: ${deviceDayList(c, ref).join('; ')}` : '',
       lastEvo?.sections?.evolucao ? `ESTADO (${fmtBR(lastEvo.date)}): ${upper(lastEvo.sections.evolucao).slice(0, 280)}` : '',
       altered.length ? `LABS ALTERADOS (${fmtBR(cur.date)}): ${altered.join(' | ')}` : '',
+      txHandoffLine(a.transfusions, c.labs, ref),
       lastCd ? `CONDUTA (${fmtBR(lastCd.date)}): ${upper(lastCd.text).slice(0, 280)}` : '',
       openTasks(a.tasks).length ? `PENDÊNCIAS: ${openTasks(a.tasks).map((t) => upper(t.text) + (t.state === 'requested' ? ' (SOLICITADO)' : '')).join('; ')}` : '',
     ];
@@ -276,6 +277,7 @@ export function buildHandoffShare(items: Ctx[], ref: ISODate): string {
       deviceDayList(c, ref).length ? `DISP: ${deviceDayList(c, ref).join('; ')}` : '',
       altered.length ? `LABS (${fmtBR(cur.date).slice(0, 5)}): ${altered.join(' | ')}` : '',
       deltas.length ? `⚠️ VARIAÇÃO: ${deltas.join('; ')}` : '',
+      txHandoffLine(a.transfusions, c.labs, ref),
       lastCd ? `CD: ${cut(clean(lastCd.text), 240)}` : '',
       tasks.length ? `PENDÊNCIAS: ${tasks.map((t) => clean(t.text) + (t.dueAt ? ` (ATÉ ${t.dueAt.slice(11, 16)})` : '') + (t.state === 'requested' ? ' (SOLICITADO)' : '')).join('; ')}` : '',
     ];

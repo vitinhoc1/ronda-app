@@ -79,3 +79,32 @@ export function txLine(list: Transfusion[] | undefined, from?: ISODate, to?: ISO
   const days = [...new Set(xs.map((t) => t.date))];
   return `HEMOTRANSFUSÕES: ${days.map((d) => `${d.slice(8, 10)}/${d.slice(5, 7)} ${txDayLabel(xs.filter((t) => t.date === d))}`).join('; ')}`;
 }
+
+/**
+ * Linha da passagem de plantão: transfusões dos últimos `days` dias (até a data de referência),
+ * somadas por dia e componente, com o exame principal de controle medido antes → depois
+ * ("🩸 TRANSFUSÃO: 17/12 2 CH (HB 6,8 → 8,9); 17/12 1 CP (PLAQ 18000 → aguarda coleta)").
+ */
+export function txHandoffLine(list: Transfusion[] | undefined, labs: LabResult[], ref: ISODate, days = 3): string {
+  const d0 = new Date(`${ref}T12:00:00`);
+  d0.setDate(d0.getDate() - (days - 1));
+  const from = `${d0.getFullYear()}-${String(d0.getMonth() + 1).padStart(2, '0')}-${String(d0.getDate()).padStart(2, '0')}`;
+  const xs = (list ?? []).filter((t) => t.date >= from && t.date <= ref);
+  if (!xs.length) return '';
+  const groups = new Map<string, Transfusion[]>();
+  for (const t of [...xs].sort((a, b) => (tOf(a.date, a.time) < tOf(b.date, b.time) ? -1 : 1))) {
+    const k = `${t.date}|${t.component}`;
+    groups.set(k, [...(groups.get(k) ?? []), t]);
+  }
+  const parts = [...groups.values()].map((g) => {
+    const first = g[0];
+    const last = g[g.length - 1];
+    const code = HEMO[first.component].codes[0];
+    // antes da primeira bolsa do dia → primeira coleta depois da última
+    const before = txResponse(first, labs, list).find((r) => r.code === code)?.before;
+    const after = txResponse(last, labs, list).find((r) => r.code === code)?.after;
+    const resp = before || after ? ` (${code} ${before ? before.display : 'sem coleta antes'} → ${after ? after.display : 'aguarda coleta'})` : '';
+    return `${first.date.slice(8, 10)}/${first.date.slice(5, 7)} ${txDayLabel(g)}${resp}`;
+  });
+  return `🩸 TRANSFUSÃO: ${parts.join('; ')}`;
+}

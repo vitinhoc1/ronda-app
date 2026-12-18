@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildHandoffShare, deidentify, initials } from '../src/core/evolution';
+import { buildHandoff, buildHandoffShare, deidentify, initials } from '../src/core/evolution';
+import type { LabResult } from '../src/core/types';
 import type { Admission, Patient } from '../src/core/types';
 
 const p: Patient = { id: 'p', name: 'Maria Fictícia de Souza', age: 48, prontuario: '9988776', createdAt: '' } as Patient;
@@ -22,5 +23,21 @@ describe('passagem de plantão para WhatsApp', () => {
     expect(t).toContain('HD: ABDOME AGUDO EM *** *** ***');
     expect(t).not.toMatch(/MARIA|SOUZA|FICT|1234567|9988776/i);
     expect(t).toContain('PENDÊNCIAS: TC ÀS 14H, COBRAR LAUDO (ATÉ 14:00)');
+  });
+
+  it('transfusões dos últimos 3 dias, somadas por dia, com o exame de controle antes → depois', () => {
+    const lab = (code: string, date: string, value: number, time?: string) => ({ id: code + date, admissionId: 'a', code, name: code, value, display: String(value).replace('.', ','), collectedDate: date, collectedTime: time }) as LabResult;
+    const labs = [lab('HB', '2026-12-15', 6.8, '06:00'), lab('HB', '2026-12-16', 8.9, '06:00'), lab('PLAQ', '2026-12-15', 18000, '06:00')];
+    const tx = [
+      { id: '1', date: '2026-12-15', time: '09:00', component: 'CH', units: 1, at: '' },
+      { id: '2', date: '2026-12-15', time: '15:00', component: 'CH', units: 1, at: '' },
+      { id: '3', date: '2026-12-15', component: 'CP', units: 1, at: '' },
+      { id: '4', date: '2026-12-10', component: 'CH', units: 3, at: '' }, // fora da janela
+    ];
+    const ctx = { patient: p, admission: { ...a, transfusions: tx } as Admission, labs, imaging: [], sectors: [], dihAs: 1 as const, prescriptions: [] };
+    const line = '🩸 TRANSFUSÃO: 15/12 2 CH (HB 6,8 → 8,9); 15/12 1 CP (PLAQ 18000 → aguarda coleta)';
+    expect(buildHandoffShare([ctx], '2026-12-16')).toContain(line);
+    expect(buildHandoff([ctx], '2026-12-16')).toContain(line);
+    expect(buildHandoff([ctx], '2026-12-19')).not.toContain('TRANSFUSÃO');
   });
 });
