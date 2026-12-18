@@ -2,7 +2,7 @@
 // dados confirmados. Só usa o que está registrado; campos vazios ficam vazios.
 
 import { formatOutput, outputOn } from './outputs';
-import type { Admission, ImagingReport, ISODate, LabResult, Patient, Prescription, Sector, VitalSigns } from './types';
+import type { Admission, ImagingReport, ISODate, LabResult, Patient, Prescription, Sector, Settings, VitalSigns } from './types';
 import { statusIcons } from './status';
 import { bedLabel } from './beds';
 import { formatLabLine, formatSelectedDates, currentLabs, lineItems, abnormality } from './labs/format';
@@ -10,6 +10,7 @@ import { formatImagingHeader } from './imaging';
 import { formatVitals } from './prontuario';
 import { latestVitalBatch, vitalsBlock } from './vitals';
 import { openTasks } from './tasks';
+import { deviceDayInfo, devicesToReview } from './devices';
 import { deltaAlerts } from './labs/delta';
 import { foldSameLength } from './labs/parse';
 import { addDays, ageFrom, daysBetween, dihDay, fmtBR, poDay, poLabel, upper } from './util';
@@ -35,6 +36,17 @@ export interface Ctx {
   dihAs: 0 | 1;
   /** Para os símbolos de status (💊 etc.). */
   prescriptions?: Prescription[];
+  /** Dias para reavaliar a retirada de cada tipo de dispositivo (Ajustes). */
+  deviceReview?: Settings['deviceReview'];
+}
+
+/** "SVD D5 (REAVALIAR)" de cada dispositivo em uso (para a passagem de plantão). */
+function deviceDayList(c: Ctx, ref: ISODate): string[] {
+  const review = new Set(devicesToReview(c.admission, ref, c.deviceReview).map((x) => x.d.id));
+  return c.admission.devices.filter((d) => !d.removedAt).map((d) => {
+    const i = deviceDayInfo(d, ref, c.deviceReview);
+    return `${upper([d.kind, d.site].filter(Boolean).join(' '))}${i.label ? ` ${i.label}` : ''}${review.has(d.id) ? ' (REAVALIAR RETIRADA)' : ''}`;
+  });
 }
 
 export function ageText(p: Patient, ref: ISODate): string {
@@ -72,7 +84,8 @@ export function deviceLines(a: Admission, ref?: ISODate): string[] {
     .map((d) => {
       const r = ref ? outputOn(a, d.id, ref) : undefined;
       const deb = r && formatOutput(r) ? ` – DÉBITO ${fmtBR(ref)}: ${formatOutput(r)}` : '';
-      return `- ${upper([d.kind, d.site].filter(Boolean).join(' '))}${d.insertedAt ? ` (${fmtBR(d.insertedAt)})` : ''}${d.notes ? ` – ${upper(d.notes)}` : ''}${deb}`;
+      const day = ref ? deviceDayInfo(d, ref).label : '';
+      return `- ${upper([d.kind, d.site].filter(Boolean).join(' '))}${d.insertedAt ? ` (${fmtBR(d.insertedAt)}${day ? ` – ${day}` : ''})` : ''}${d.notes ? ` – ${upper(d.notes)}` : ''}${deb}`;
     });
 }
 
@@ -202,6 +215,7 @@ export function buildHandoff(items: Ctx[], ref: ISODate): string {
       `${statusIcons(a, ref, c.prescriptions) ? statusIcons(a, ref, c.prescriptions) + ' ' : ''}${upper(bedLabel(a.bedKey, c.sectors, a.bedRaw))} – ${upper(p.name)}${ageText(p, ref) ? `, ${ageText(p, ref)}` : ''}`,
       a.clinical.diagnosisMain ? `HD: ${upper(a.clinical.diagnosisMain)}` : '',
       lastProc ? `PROCEDIMENTO: ${upper(lastProc.name)}${lastProc.date ? ` (${fmtBR(lastProc.date)})` : ''}${po !== undefined ? ` – ${poLabel(po)}` : ''}` : '',
+      deviceDayList(c, ref).length ? `DISPOSITIVOS: ${deviceDayList(c, ref).join('; ')}` : '',
       lastEvo?.sections?.evolucao ? `ESTADO (${fmtBR(lastEvo.date)}): ${upper(lastEvo.sections.evolucao).slice(0, 280)}` : '',
       altered.length ? `LABS ALTERADOS (${fmtBR(cur.date)}): ${altered.join(' | ')}` : '',
       lastCd ? `CONDUTA (${fmtBR(lastCd.date)}): ${upper(lastCd.text).slice(0, 280)}` : '',
@@ -258,6 +272,7 @@ export function buildHandoffShare(items: Ctx[], ref: ISODate): string {
       `*${bed}* – ${initials(p.name)}${ageText(p, ref) ? `, ${ageText(p, ref)}` : ''}`,
       a.clinical.diagnosisMain ? `HD: ${cut(clean(a.clinical.diagnosisMain), 200)}` : '',
       lastProc ? `PO: ${cut(clean(lastProc.name), 120)}${po !== undefined ? ` – ${poLabel(po)}` : ''}` : '',
+      deviceDayList(c, ref).length ? `DISP: ${deviceDayList(c, ref).join('; ')}` : '',
       altered.length ? `LABS (${fmtBR(cur.date).slice(0, 5)}): ${altered.join(' | ')}` : '',
       deltas.length ? `⚠️ VARIAÇÃO: ${deltas.join('; ')}` : '',
       lastCd ? `CD: ${cut(clean(lastCd.text), 240)}` : '',

@@ -13,6 +13,7 @@ import { ProcedureEditor, VitalsExamEditor } from './editors';
 import { LinkField } from './ImportImaging';
 import { rangeFor } from '../../services/labIntegration';
 import { fetchForAdmission } from '../useLabPolling';
+import { WoundPhotos } from '../components/WoundPhotos';
 import { LAB_BY_CODE } from '../../core/labs/catalog';
 
 // ---------------- Evolução ----------------
@@ -299,6 +300,7 @@ export function SurgeryTab({ a }: { a: Admission }) {
           </div>
         </button>
       )) : <div className="card"><Empty>Nenhum registro diário.</Empty></div>}
+      <WoundPhotos a={a} />
       {editing && <PostOpEditor a={a} day={editing} onClose={() => setEditing(null)} />}
     </div>
   );

@@ -76,6 +76,8 @@ export interface Procedure {
   status: ProcedureStatus;
   /** Exibir na evolução atual. */
   showInEvolution: boolean;
+  /** Logbook: função de cada usuário no procedimento (cada um marca a sua). */
+  log?: { user: string; role: import('./logbook').SurgRole; preceptor?: string; at: ISODateTime }[];
   history: { at: ISODateTime; summary: string }[];
 }
 
@@ -282,6 +284,22 @@ export interface ImagingReport {
   reviewed: boolean;
 }
 
+/** Foto de ferida (cifrada como o resto; sincronizada com a equipe). */
+export interface WoundPhoto {
+  id: string;
+  admissionId: string;
+  /** Local da ferida ("FO mediana", "coto MSD"): agrupa a linha do tempo. */
+  site: string;
+  date: ISODate;
+  takenAt: ISODateTime;
+  /** JPEG reduzido (data URL), sem metadados (EXIF/GPS) — recodificado no aparelho. */
+  image: string;
+  w: number;
+  h: number;
+  note?: string;
+  by?: string;
+}
+
 export interface SourceDocument {
   id: string;
   admissionId?: string;
@@ -327,6 +345,10 @@ export interface Settings {
   labIntegration: LabIntegrationSettings;
   collapsedSectors: string[];
   visitSession?: { date: ISODate; startedAt: ISODateTime; currentAdmissionId?: string; paused?: boolean };
+  /** Dias para lembrar de reavaliar a retirada de cada tipo de dispositivo (0 = sem aviso). */
+  deviceReview?: Partial<Record<import('./devices').DeviceType, number>>;
+  /** Logbook de internações já excluídas (retenção): sem identificação do paciente. */
+  logArchive?: { user: string; date: ISODate; time?: string; procedure: string; role: import('./logbook').SurgRole; preceptor?: string; age?: number; sex?: string }[];
   /** Abreviações médicas ensinadas pela equipe (somam-se ao glossário embutido). */
   medAbbrev?: { abbr: string; meaning: string; cat: import('./abbrev').AbbrevCat }[];
   /** Siglas marcadas como "ignorar" na conferência das importações. */

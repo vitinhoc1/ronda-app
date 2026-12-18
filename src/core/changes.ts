@@ -7,6 +7,7 @@ import { deltaAlerts, type DeltaAlert } from './labs/delta';
 import { comparePrescriptions } from './prescription';
 import { CATEGORY_LABEL, deviceLabel, fluidOn, outputCategory } from './outputs';
 import { fmtBR, upper } from './util';
+import { devicesToReview, type DeviceType } from './devices';
 
 export interface ChangesSince {
   /** Data da última visita antes da atual (undefined = nenhuma registrada). */
@@ -20,6 +21,8 @@ export interface ChangesSince {
   rxDates?: { prev?: ISODate; cur: ISODate };
   outputs: string[];
   imaging: string[];
+  /** Dispositivos em uso que passaram do tempo para reavaliar a retirada. */
+  devices: string[];
   empty: boolean;
 }
 
@@ -56,7 +59,7 @@ export function outputsOutOfRange(a: Admission, since?: ISODate): string[] {
   return out;
 }
 
-export function changesSince(a: Admission, labs: LabResult[], imaging: ImagingReport[], prescriptions: Prescription[], visitDate: ISODate): ChangesSince {
+export function changesSince(a: Admission, labs: LabResult[], imaging: ImagingReport[], prescriptions: Prescription[], visitDate: ISODate, deviceReview?: Partial<Record<DeviceType, number>>): ChangesSince {
   const since = [...a.visitedDates].filter((d) => d < visitDate).sort().pop();
   const isNew = (r: LabResult) => !since || r.collectedDate > since || r.importedAt.slice(0, 10) > since;
   const fresh = since ? labs.filter(isNew) : [];
@@ -86,8 +89,8 @@ export function changesSince(a: Admission, labs: LabResult[], imaging: ImagingRe
   const outputs = since ? outputsOutOfRange(a, since) : [];
   const imgs = since ? imaging.filter((i) => (i.date && i.date > since)).map((i) => `${i.date ? `${fmtBR(i.date).slice(0, 5)} ` : ''}${i.title}${i.conclusion ? `: ${i.conclusion}` : ''}`) : [];
   const uniq = (l: string[]) => [...new Set(l)];
-  const res: ChangesSince = { since, labs: labLines, critical, deltas, rxNew: uniq(rxNew), rxChanged: uniq(rxChanged), rxSuspended: uniq(rxSuspended), rxDates, outputs, imaging: imgs, empty: false };
-  res.empty = !labLines.length && !critical.length && !deltas.length && !rxNew.length && !rxChanged.length && !rxSuspended.length && !outputs.length && !imgs.length;
+  const res: ChangesSince = { since, labs: labLines, critical, deltas, rxNew: uniq(rxNew), rxChanged: uniq(rxChanged), rxSuspended: uniq(rxSuspended), rxDates, outputs, imaging: imgs, devices: devicesToReview(a, visitDate, deviceReview).map((x) => x.text), empty: false };
+  res.empty = !labLines.length && !critical.length && !deltas.length && !rxNew.length && !rxChanged.length && !rxSuspended.length && !outputs.length && !imgs.length && !res.devices.length;
   return res;
 }
 
@@ -102,5 +105,6 @@ export function changesText(c: ChangesSince): string {
   if (c.rxSuspended.length) l.push(`PRESCRIÇÃO – SUSPENSOS: ${c.rxSuspended.join(', ')}`);
   if (c.outputs.length) l.push(`DÉBITOS FORA DO PADRÃO: ${c.outputs.join('; ')}`);
   if (c.imaging.length) l.push(`IMAGEM: ${c.imaging.join('; ')}`);
+  if (c.devices.length) l.push(`DISPOSITIVOS – REAVALIAR RETIRADA: ${c.devices.join('; ')}`);
   return l.join('\n');
 }

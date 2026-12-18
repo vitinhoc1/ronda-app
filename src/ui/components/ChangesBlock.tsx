@@ -11,7 +11,7 @@ export function ChangesBlock({ a }: { a: Admission }) {
   const store = useStore();
   const { visitDate } = useApp();
   const [open, setOpen] = useState(true);
-  const c = changesSince(a, store.labsOf(a.id), store.imagingOf(a.id), store.prescriptionsOf(a.id), visitDate);
+  const c = changesSince(a, store.labsOf(a.id), store.imagingOf(a.id), store.prescriptionsOf(a.id), visitDate, store.settings.deviceReview);
   if (c.empty) return c.since ? <div className="tiny faint" style={{ margin: '4px 2px 8px' }}><Icon name="check" size={12} /> Nada novo desde a última visita ({fmtBR(c.since)}).</div> : null;
   const row = (label: string, items: string[], cls = '') => items.length > 0 && (
     <div className={`small ${cls}`} style={{ marginTop: 4 }}><b>{label}:</b> {items.join(' · ')}</div>
@@ -32,6 +32,7 @@ export function ChangesBlock({ a }: { a: Admission }) {
           {row('Prescrição – suspensos', c.rxSuspended)}
           {c.outputs.length > 0 && <div className="small" style={{ marginTop: 4, color: 'var(--orange, #d97706)' }}><b>Débitos fora do padrão:</b> {c.outputs.join(' · ')}</div>}
           {row('Imagem', c.imaging)}
+          {c.devices.length > 0 && <div className="small" style={{ marginTop: 4, color: 'var(--orange, #d97706)' }}><b>Reavaliar retirada:</b> {c.devices.join(' · ')}</div>}
           <div style={{ marginTop: 6 }}><CopyBtn text={changesText(c)} label="Copiar" /></div>
         </>
       )}

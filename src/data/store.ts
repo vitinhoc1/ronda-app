@@ -4,7 +4,7 @@
 import { can as canP, mergePerms, type PermKey, type Perms } from '../core/perms';
 import type {
   Prescription,
-  Admission, AdmissionStatus, AuditEntry, ImagingReport, ISODate, LabResult, Patient, Settings, SourceDocument, Task,
+  Admission, AdmissionStatus, AuditEntry, ImagingReport, ISODate, LabResult, Patient, Settings, SourceDocument, Task, WoundPhoto,
 } from '../core/types';
 import { DEFAULT_SECTORS, identifyBed, sortAdmissions } from '../core/beds';
 import { cycleTask, localDateTime, newTask, timeFromText } from '../core/tasks';
@@ -52,6 +52,7 @@ export class Store {
   imaging = new Map<string, ImagingReport>();
   prescriptions = new Map<string, Prescription>();
   docs = new Map<string, SourceDocument>();
+  photos = new Map<string, WoundPhoto>();
   audit: AuditEntry[] = [];
   settings: Settings = structuredClone(DEFAULT_SETTINGS);
   version = 0;
@@ -96,6 +97,7 @@ export class Store {
         case 'imaging': this.imaging.set(r.id, r.value as ImagingReport); break;
         case 'prescription': this.prescriptions.set(r.id, r.value as Prescription); break;
         case 'doc': this.docs.set(r.id, r.value as SourceDocument); break;
+        case 'photo': this.photos.set(r.id, r.value as WoundPhoto); break;
         case 'audit': this.audit.push(r.value as AuditEntry); break;
         case 'settings': this.settings = { ...structuredClone(DEFAULT_SETTINGS), ...(r.value as Settings) }; break;
       }
@@ -158,6 +160,7 @@ export class Store {
       case 'imaging': return this.imaging.get(id);
       case 'prescription': return this.prescriptions.get(id);
       case 'doc': return this.docs.get(id);
+      case 'photo': return this.photos.get(id);
       case 'audit': return this.audit.find((a) => a.id === id);
       case 'settings': return this.settings;
     }
@@ -173,6 +176,7 @@ export class Store {
     if (this.imaging.has(id)) return 'imaging';
     if (this.prescriptions.has(id)) return 'prescription';
     if (this.docs.has(id)) return 'doc';
+    if (this.photos.has(id)) return 'photo';
     if (this.audit.some((a) => a.id === id)) return 'audit';
     return undefined;
   }
@@ -186,7 +190,7 @@ export class Store {
   allRecordIds(): { id: string; at: string }[] {
     const out: { id: string; at: string }[] = [];
     const at = (v: { updatedAt?: string; importedAt?: string; createdAt?: string; at?: string }) => v.updatedAt ?? v.importedAt ?? v.at ?? v.createdAt ?? '1970-01-01T00:00:00.000Z';
-    for (const m of [this.patients, this.admissions, this.labs, this.imaging, this.prescriptions, this.docs] as Map<string, object>[]) for (const [id, v] of m) out.push({ id, at: at(v) });
+    for (const m of [this.patients, this.admissions, this.labs, this.imaging, this.prescriptions, this.docs, this.photos] as Map<string, object>[]) for (const [id, v] of m) out.push({ id, at: at(v) });
     for (const a of this.audit) out.push({ id: a.id, at: a.at });
     out.push({ id: 'settings', at: '1970-01-01T00:00:00.000Z' });
     return out;
@@ -197,7 +201,7 @@ export class Store {
     const put: { id: string; kind: Kind; value: unknown }[] = [];
     const del: string[] = [];
     for (const c of changes) {
-      const maps: Partial<Record<Kind, Map<string, unknown>>> = { patient: this.patients, admission: this.admissions, lab: this.labs, imaging: this.imaging, prescription: this.prescriptions, doc: this.docs };
+      const maps: Partial<Record<Kind, Map<string, unknown>>> = { patient: this.patients, admission: this.admissions, lab: this.labs, imaging: this.imaging, prescription: this.prescriptions, doc: this.docs, photo: this.photos };
       if (c.value === null) {
         // exclusão: o tipo pode ser desconhecido, então remove de todos
         this.audit = this.audit.filter((a) => a.id !== c.id);
@@ -216,6 +220,11 @@ export class Store {
   }
 
   // ---------- auditoria ----------
+  /** Quem está usando o app (usuário local ou e-mail da conta), para o logbook. */
+  me(): string {
+    return this.vault?.currentUser || this.sync?.email || 'eu';
+  }
+
   log(action: string, detail?: string, admissionId?: string) {
     const e: AuditEntry = { id: uid('l_'), at: new Date().toISOString(), action, detail, admissionId, user: this.vault?.currentUser };
     this.audit.push(e);
@@ -239,6 +248,32 @@ export class Store {
   }
   imagingOf(admissionId: string): ImagingReport[] {
     return [...this.imaging.values()].filter((l) => l.admissionId === admissionId).sort((a, b) => ((a.date ?? '') < (b.date ?? '') ? 1 : -1));
+  }
+  photosOf(admissionId: string): WoundPhoto[] {
+    return [...this.photos.values()].filter((p) => p.admissionId === admissionId).sort((a, b) => (a.takenAt < b.takenAt ? -1 : 1));
+  }
+  addPhoto(p: Omit<WoundPhoto, 'id' | 'takenAt' | 'by'>): WoundPhoto {
+    const full: WoundPhoto = { ...p, id: uid('ph_'), takenAt: new Date().toISOString(), by: this.me() };
+    this.photos.set(full.id, full);
+    this.mark(full.id, 'photo');
+    this.log('Foto de ferida adicionada', `${p.site} · ${p.date}`, p.admissionId);
+    this.emit();
+    return full;
+  }
+  updatePhoto(id: string, patch: Partial<Pick<WoundPhoto, 'site' | 'date' | 'note'>>) {
+    const p = this.photos.get(id);
+    if (!p) return;
+    this.photos.set(id, { ...p, ...patch });
+    this.mark(id, 'photo');
+    this.emit();
+  }
+  deletePhoto(id: string) {
+    const p = this.photos.get(id);
+    if (!p || !this.guard('deleteRecords')) return;
+    this.photos.delete(id);
+    this.markDeleted(id);
+    this.log('Foto de ferida excluída', `${p.site} · ${p.date}`, p.admissionId);
+    this.emit();
   }
   docsOf(admissionId: string): SourceDocument[] {
     return [...this.docs.values()].filter((d) => d.admissionId === admissionId);
@@ -338,10 +373,15 @@ export class Store {
   purgeAdmission(id: string) {
     const a = this.admissions.get(id);
     if (!a) return;
+    // Logbook: o registro sem identificação continua (data, procedimento, função, idade, sexo)
+    const pt = this.patients.get(a.patientId);
+    const keep = a.procedures.flatMap((p) => (p.status === 'realizado' && p.date ? (p.log ?? []).map((l) => ({ user: l.user, date: p.date!, time: p.time, procedure: p.name.toUpperCase(), role: l.role, preceptor: l.preceptor, age: pt?.age, sex: pt?.sex || undefined })) : []));
+    if (keep.length) this.updateSettings({ logArchive: [...(this.settings.logArchive ?? []), ...keep] });
     for (const l of this.labsOf(id)) { this.labs.delete(l.id); this.markDeleted(l.id); }
     for (const i of this.imagingOf(id)) { this.imaging.delete(i.id); this.markDeleted(i.id); }
     for (const p of this.prescriptionsOf(id)) { this.prescriptions.delete(p.id); this.markDeleted(p.id); }
     for (const d of this.docsOf(id)) { this.docs.delete(d.id); this.markDeleted(d.id); }
+    for (const f of this.photosOf(id)) { this.photos.delete(f.id); this.markDeleted(f.id); }
     this.admissions.delete(id);
     this.markDeleted(id);
     if (!this.admissionsOfPatient(a.patientId).length) { this.patients.delete(a.patientId); this.markDeleted(a.patientId); }
@@ -520,7 +560,7 @@ export class Store {
     const next = typeof patch === 'function' ? patch(structuredClone(this.settings)) : { ...this.settings, ...patch };
     // estado da tela (visita em curso, setores recolhidos) e marcas internas não são "configuração"
     // glossário e correções aprendidas: qualquer usuário ensina durante as importações
-    const FREE = new Set(['visitSession', 'collapsedSectors', 'showAvailableBeds', 'theme', 'haptics', 'medAbbrev', 'abbrevIgnore', 'ocrFixes']);
+    const FREE = new Set(['visitSession', 'collapsedSectors', 'showAvailableBeds', 'theme', 'haptics', 'medAbbrev', 'abbrevIgnore', 'ocrFixes', 'logArchive']);
     const changed = (Object.keys(next) as (keyof Settings)[]).filter((k) => !FREE.has(k) && JSON.stringify(next[k]) !== JSON.stringify(this.settings[k]));
     const onlySyncMark = changed.length === 1 && changed[0] === 'labIntegration'
       && JSON.stringify({ ...next.labIntegration, lastSyncAt: undefined }) === JSON.stringify({ ...this.settings.labIntegration, lastSyncAt: undefined });

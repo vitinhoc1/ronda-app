@@ -1,3 +1,4 @@
+import { SURG_ROLE_LABEL, myLog, setMyRole, type SurgRole } from '../../core/logbook';
 // Folhas de edição de itens clínicos (procedimentos, ATB, dispositivos,
 // sinais vitais/exame físico, condutas e seções do prontuário).
 import { useState } from 'react';
@@ -19,6 +20,7 @@ export function ProcedureEditor({ a, proc, onClose, initialTab = 'dados' }: { a:
   const [pendingDoc, setPendingDoc] = useState<{ text: string; origin: Origin; fileName?: string } | null>(null);
   const [p, setP] = useState<Procedure>(proc ?? { id: uid('pr_'), name: '', status: 'realizado', showInEvolution: true, history: [], date: visitDate });
   const set = (k: keyof Procedure, v: unknown) => setP({ ...p, [k]: v });
+  const me = store.me();
   const save = () => {
     if (!p.name.trim()) { toast('Informe o nome do procedimento'); return; }
     if (p.status === 'realizado' && !p.date) { toast('Informe a data da cirurgia para calcular o pós-operatório'); return; }
@@ -58,6 +60,15 @@ export function ProcedureEditor({ a, proc, onClose, initialTab = 'dados' }: { a:
         <Field label="Horário"><input type="time" className="input" value={p.time ?? ''} onChange={(e) => set('time', e.target.value || undefined)} /></Field>
       </div>
       <Field label="Equipe (opcional)"><input className="input" value={p.team ?? ''} onChange={(e) => set('team', e.target.value)} /></Field>
+      <Field label="Minha participação (logbook)" hint={p.status === 'realizado' ? 'Cada usuário marca a própria função; entra no Logbook cirúrgico (Ajustes ou Histórico).' : 'Entra no logbook quando o procedimento estiver como realizado.'}>
+        <div className="flex wrap">
+          <button className={`chip ${!myLog(p, me) ? 'on' : ''}`} onClick={() => setP(setMyRole(p, me, undefined))}>Não participei</button>
+          {(Object.keys(SURG_ROLE_LABEL) as SurgRole[]).map((r) => (
+            <button key={r} className={`chip ${myLog(p, me)?.role === r ? 'on' : ''}`} onClick={() => setP(setMyRole(p, me, r, myLog(p, me)?.preceptor))}>{SURG_ROLE_LABEL[r]}</button>
+          ))}
+        </div>
+        {myLog(p, me) && <input className="input" style={{ marginTop: 6 }} placeholder="Preceptor (opcional)" aria-label="Preceptor" value={myLog(p, me)?.preceptor ?? ''} onChange={(e) => setP(setMyRole(p, me, myLog(p, me)!.role, e.target.value))} />}
+      </Field>
 
       <div className="section-title" id="desc-cir"><Icon name="doc" size={15} /> Descrição cirúrgica</div>
       {importing ? (

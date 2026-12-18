@@ -20,6 +20,7 @@ export function HistoryScreen() {
     <div className="screen">
       <h1 className="large-title">Histórico</h1>
       <p className="subtitle">Internações encerradas (alta, transferência, óbito, saída) e registros anteriores.</p>
+      <button className="row card tight" style={{ width: '100%', marginBottom: 8 }} onClick={() => push({ r: 'logbook' })}><Icon name="scalpel" /><div className="grow" style={{ textAlign: 'left' }}><b>Logbook cirúrgico</b><div className="small muted">Seus procedimentos por função, exportável</div></div><Icon name="chevR" size={16} /></button>
       <div className="search"><Icon name="search" size={18} /><input type="search" placeholder="Nome, atendimento ou diagnóstico" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Buscar no histórico" /></div>
       <div className="list">
         {archived.map((a) => (

@@ -1,6 +1,7 @@
+import { deviceDayInfo } from '../../core/devices';
 // Aba Prontuário: estrutura completa, cronológica, com edição por seção.
 import { useState } from 'react';
-import type { Admission } from '../../core/types';
+import type { Admission, Device } from '../../core/types';
 import { useApp, useStore } from '../ctx';
 import { Collapsible, CopyBtn, Empty, printText } from '../components/ui';
 import { Icon } from '../components/Icon';
@@ -98,7 +99,7 @@ export function RecordTab({ a, onSearch }: { a: Admission; onSearch: () => void 
         <Collapsible id="r-dev" title="DISPOSITIVOS" right={<EditBtn e={{ k: 'dev' }} label="Novo" />}>
           {a.devices.length ? a.devices.map((d) => (
             <button key={d.id} className="row tappable" style={{ padding: '6px 0' }} onClick={() => setEd({ k: 'dev', id: d.id })}>
-              <div className="grow">{deviceLines({ ...a, devices: [{ ...d, removedAt: undefined }] })[0]?.replace(/^- /, '')}{d.removedAt && <span className="tag"> retirado {fmtBR(d.removedAt)}</span>}</div>
+              <div className="grow">{deviceLines({ ...a, devices: [{ ...d, removedAt: undefined }] })[0]?.replace(/^- /, '')}{d.removedAt && <span className="tag"> retirado {fmtBR(d.removedAt)}</span>}<DeviceDayTags d={d} /></div>
             </button>
           )) : <Empty>Nenhum dispositivo</Empty>}
         </Collapsible>
@@ -165,4 +166,13 @@ function addDaysSafe(d: string, n: number) {
 /** No ambiente real, exportação depende de autorização institucional registrada em Ajustes. */
 function confirmExportAllowed(): boolean {
   return localStorage.getItem('ronda.exportAllowed') === '1';
+}
+
+/** "D5" e, passado o tempo configurado, "reavaliar retirada". */
+function DeviceDayTags({ d }: { d: Device }) {
+  const store = useStore();
+  const { visitDate } = useApp();
+  const i = deviceDayInfo(d, visitDate, store.settings.deviceReview);
+  if (!i.label) return null;
+  return <> <span className="tag blue">{i.label}</span>{i.review && <span className="tag orange" title={`Aviso a partir de D${i.limit} (Ajustes → Texto e exames)`}>reavaliar retirada</span>}</>;
 }

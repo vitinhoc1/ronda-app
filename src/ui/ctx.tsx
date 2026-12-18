@@ -25,6 +25,7 @@ export type Route =
   | { r: 'settings' }
   | { r: 'sectors' }
   | { r: 'audit' }
+  | { r: 'logbook' }
   | { r: 'labSettings' }
   | { r: 'security' }
   | { r: 'sync' }

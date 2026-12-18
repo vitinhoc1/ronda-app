@@ -1,3 +1,4 @@
+import { DEFAULT_DEVICE_REVIEW, DEVICE_TYPE_LABEL, type DeviceType } from '../../core/devices';
 import { ABBREV_CAT_LABEL, BUILTIN_ABBREV, glossary, type AbbrevCat } from '../../core/abbrev';
 import { PermsEditor, permsSummary } from '../components/PermsEditor';
 import { cleanPerms, type Perms } from '../../core/perms';
@@ -51,7 +52,7 @@ export function SettingsScreen() {
         <Row icon="cloud" label="Sincronização (celular e computador)" detail={syncDetail(store.sync, !!store.vault?.meta.sync)} onClick={() => push({ r: 'sync' })} />
         <Row icon="user" label="Usuários e senhas (equipe)" detail={store.vault?.meta.sync ? 'Criar usuários que entram com e-mail e senha' : 'Ligue a sincronização primeiro'} onClick={() => push({ r: 'sync' })} />
         <Row icon="lock" label="Segurança e privacidade" detail={`Bloqueio em ${s.autoLockMin} min · backup · retenção`} onClick={() => open('settings', { r: 'security' })} />
-        <Row icon="edit" label="Texto, abreviações e exames" detail="Maiúsculas, abreviações, apelidos de exames" onClick={() => open('settings', { r: 'textSettings' })} />
+        <Row icon="edit" label="Texto, abreviações e exames" detail="Abreviações, siglas, exames, dias dos dispositivos" onClick={() => open('settings', { r: 'textSettings' })} />
         <Row icon="history" label="Registro de auditoria" onClick={() => push({ r: 'audit' })} />
       </div>
       <div className="section-title">Preferências</div>
@@ -319,6 +320,16 @@ export function TextSettings() {
       <Field label="Apelidos de exames (nome no laudo = código)" hint={`Ex.: “HEMOGLOBINA (HB) = HB”, “PROCALCITONINA = PCT”. Códigos conhecidos: ${LAB_DEFS.slice(0, 40).map((d) => d.code).join(', ')}…`}>
         <textarea className="textarea mono" rows={6} value={aliases} onChange={(e) => setAliases(e.target.value)} />
       </Field>
+      <div className="section-title">Dispositivos: reavaliar retirada a partir do dia</div>
+      <p className="tiny muted" style={{ margin: '0 4px 6px' }}>Instalação = D0. Passado o dia, o dispositivo ganha a etiqueta "reavaliar retirada" (prontuário, lista da visita, "o que mudou" e passagem de plantão). É só um lembrete; 0 desliga.</p>
+      <div className="list">
+        {(Object.keys(DEFAULT_DEVICE_REVIEW) as DeviceType[]).filter((t) => t !== 'outro').map((t) => (
+          <div key={t} className="row">
+            <div className="grow">{DEVICE_TYPE_LABEL[t]}</div>
+            <input className="input" type="number" min={0} max={365} inputMode="numeric" style={{ width: 80 }} aria-label={`Dias ${DEVICE_TYPE_LABEL[t]}`} value={s.deviceReview?.[t] ?? DEFAULT_DEVICE_REVIEW[t]} onChange={(e) => store.updateSettings({ deviceReview: { ...s.deviceReview, [t]: Math.max(0, Math.min(365, +e.target.value || 0)) } })} />
+          </div>
+        ))}
+      </div>
       <div className="section-title">Glossário de siglas (leitura das importações)</div>
       <p className="tiny muted" style={{ margin: '0 4px 6px' }}>{BUILTIN_ABBREV.length} siglas de cirurgia geral já embutidas. As ensinadas pela equipe (na conferência das importações ou aqui) somam-se a elas; tipo <b>atb</b> e <b>imagem</b> passam a ser reconhecidos como antibiótico e exame de imagem.</p>
       <Field label="Consultar"><input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="ex.: SVD, ENOXA, CPRE" /></Field>

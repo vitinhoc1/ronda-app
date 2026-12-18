@@ -1,4 +1,5 @@
 import { deltaAlerts } from '../../core/labs/delta';
+import { devicesToReview } from '../../core/devices';
 import { useMemo, useState } from 'react';
 import { StatusIcons } from '../components/Status';
 import { useApp, useStore } from '../ctx';
@@ -261,6 +262,7 @@ function PatientRow({ a, conflict, crit, abn, delta }: { a: Admission; conflict:
         <div className="flex wrap" style={{ gap: 4, marginTop: 3 }}>
           {conflict && <span className="tag red">Conflito de leito</span>}
           {recentMove && <span className="tag purple">Transferido</span>}
+          {devicesToReview(a, visitDate, store.settings.deviceReview).map((x) => <span key={x.d.id} className="tag orange" title="Reavaliar retirada">{(x.info.type === 'outro' ? x.d.kind : x.d.kind.split(/\s+/)[0]).toUpperCase()} {x.info.label}</span>)}
           {delta.length > 0 && <span className="tag red" title={delta.join('\n')}>Δ {delta.map((d) => d.split(' ')[0]).join(', ')}</span>}
           {crit > 0 && <span className="tag red">{crit} crítico{crit > 1 ? 's' : ''}</span>}
           {!crit && abn > 0 && <span className="tag orange">{abn} alterado{abn > 1 ? 's' : ''}</span>}

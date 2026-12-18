@@ -27,6 +27,7 @@ import { ExamsScreen } from './screens/Exams';
 import { HistoryScreen, ArchivedAdmission, AuditScreen } from './screens/History';
 import { SettingsScreen, SectorsSettings, LabSettings, SecuritySettings, TextSettings } from './screens/Settings';
 import { SyncSettings } from './screens/SyncSettings';
+import { LogbookScreen } from './screens/Logbook';
 import { Sheet } from './components/ui';
 import { ReminderBanner, useReminders } from './components/Reminders';
 import { useLabPolling } from './useLabPolling';
@@ -251,6 +252,7 @@ function renderRoute(r: Route) {
     case 'history': return <HistoryScreen />;
     case 'archived': return <ArchivedAdmission id={r.id} />;
     case 'audit': return <AuditScreen />;
+    case 'logbook': return <LogbookScreen />;
     case 'settings': return <SettingsScreen />;
     case 'sectors': return <SectorsSettings />;
     case 'labSettings': return <LabSettings />;
