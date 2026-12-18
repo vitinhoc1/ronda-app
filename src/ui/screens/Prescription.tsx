@@ -6,7 +6,7 @@ import { SourcePicker } from '../components/SourcePicker';
 import { comparePrescriptions, formatPrescription, itemName, mergePrescriptionItems, KIND_LABEL, KIND_ORDER, parsePrescription, type ItemChange, classifyItem } from '../../core/prescription';
 import { isMVPrescription, isMVPrescriptionText, parseMVPrescription, parseMVPrescriptionText } from '../../core/prescriptionMV';
 import { foldSameLength } from '../../core/labs/parse';
-import { prescriptionAntibiotics, syncAntibiotics, type AtbSync } from '../../core/antibiotics';
+import { atbStatus, prescriptionAntibiotics, syncAntibiotics, wrongPrescriptionAntibiotics, type AtbSync } from '../../core/antibiotics';
 import type { Admission, ISODate, Prescription, PrescriptionItem, PrescriptionKind } from '../../core/types';
 import { fmtBR, uid, upper } from '../../core/util';
 
@@ -48,10 +48,10 @@ function ItemDetails({ it, tag }: { it: PrescriptionItem; tag?: { cls: string; l
   const main = [it.dose, it.route, it.frequency].filter(Boolean).join(' · ');
   return (
     <>
-      {(main || it.atbDay || tag) && (
+      {(main || it.atbDay || tag || atbStatus(it) === 'sim') && (
         <div className="flex wrap" style={{ gap: 4, marginTop: 4 }}>
           {tag && <span className={`tag ${tag.cls}`}>{tag.label}</span>}
-          {it.atbDay && <span className="tag green">ATB {it.atbDay}</span>}
+          {atbStatus(it) === 'sim' ? <span className="tag green">ATB{it.atbDay ? ` ${it.atbDay}` : ''}</span> : it.atbDay ? <span className="tag" title="Dia de uso marcado na prescrição">{it.atbDay}</span> : null}
           {main && <span className="tag blue" style={{ fontWeight: 700 }}>{main}</span>}
           {it.times?.map((t) => <span key={t} className="tag">{t}</span>)}
         </div>
@@ -93,6 +93,20 @@ export function PrescriptionTab({ a }: { a: Admission }) {
       <button className="btn primary block" onClick={() => push({ r: 'importPrescription', id: a.id })} style={{ marginBottom: 10 }}>
         <Icon name="upload" size={18} /> Enviar prescrição (PDF, foto ou texto)
       </button>
+      {(() => {
+        const wrong = wrongPrescriptionAntibiotics(a, list.flatMap((p) => p.items));
+        return wrong.length > 0 && (
+          <div className="card" style={{ border: '1.5px solid var(--orange)' }} aria-label="Antibioticoterapia por engano">
+            <h3 style={{ color: 'var(--orange)' }}><Icon name="alert" size={15} /> Entraram na antibioticoterapia por engano?</h3>
+            <div className="small">Versões anteriores contavam como antibiótico qualquer item com dia de uso (D6/9). Estes não têm nome de antibiótico:</div>
+            <ul className="small" style={{ margin: '6px 0', paddingLeft: 18 }}>{wrong.map((x) => <li key={x.id}>{x.drug}</li>)}</ul>
+            <div className="flex" style={{ gap: 6 }}>
+              <button className="btn sm primary" onClick={() => { const ids = new Set(wrong.map((x) => x.id)); store.updateAdmission(a.id, (adm) => { adm.antibiotics = adm.antibiotics.filter((x) => !ids.has(x.id)); }, `Removidos da antibioticoterapia: ${wrong.map((x) => x.drug).join(', ')}`); toast(`${wrong.length} removido(s) da antibioticoterapia`); }}>Remover da antibioticoterapia</button>
+              <button className="btn sm" onClick={() => { const ids = new Set(wrong.map((x) => x.id)); store.updateAdmission(a.id, (adm) => { adm.antibiotics = adm.antibiotics.map((x) => (ids.has(x.id) ? { ...x, notes: `${x.notes} · confirmado` } : x)); }); }}>São antibióticos, manter</button>
+            </div>
+          </div>
+        );
+      })()}
       <div className="flex wrap" style={{ gap: 6, marginBottom: 10 }}>
         {sel && <button className="btn sm" onClick={() => push({ r: 'importPrescription', id: a.id, mergeInto: sel.id })}><Icon name="plus" size={15} /> Juntar outra prescrição à de {fmtBR(sel.date).slice(0, 5)}</button>}
         <button className="btn sm" onClick={() => setAdding(true)}><Icon name="edit" size={15} /> Adicionar item manual{sel ? '' : ` (${fmtBR(visitDate).slice(0, 5)})`}</button>
@@ -191,7 +205,15 @@ export function PrescriptionTab({ a }: { a: Admission }) {
         <ItemEditor
           item={editing}
           onClose={() => setEditing(null)}
-          onSave={(it) => { store.updatePrescription(sel.id, { items: sel.items.map((x) => (x.id === it.id ? it : x)) }); setEditing(null); }}
+          onSave={(it) => {
+            store.updatePrescription(sel.id, { items: sel.items.map((x) => (x.id === it.id ? it : x)) });
+            if (it.atb === true && editing.atb !== true) {
+              let added = 0;
+              store.updateAdmission(a.id, (adm) => { added = syncAntibiotics(adm, [it], sel.date, () => uid('ab_')).added.length; });
+              if (added) toast('Antibiótico na antibioticoterapia');
+            }
+            setEditing(null);
+          }}
           onDelete={() => { store.updatePrescription(sel.id, { items: sel.items.filter((x) => x.id !== editing.id) }); setEditing(null); }}
         />
       )}
@@ -220,6 +242,7 @@ function ItemEditor({ item, isNew, onClose, onSave, onDelete }: { item: Prescrip
   const [freq, setFreq] = useState(item.frequency ?? '');
   const [times, setTimes] = useState((item.times ?? []).join(' '));
   const [cond, setCond] = useState(item.condition ?? '');
+  const [atb, setAtb] = useState<boolean | undefined>(item.atb);
   const once = kind !== 'continuo' && kind !== 'sn' && ONCE.test(foldSameLength(upper(freq.trim())));
   const save = () => {
     const t = upper(text.trim());
@@ -230,7 +253,7 @@ function ItemEditor({ item, isNew, onClose, onSave, onDelete }: { item: Prescrip
       const tms = kind !== 'continuo' && kind !== 'sn' && times.trim() ? parseTimes(times) : undefined;
       const k = kindTouched ? kind : upper(freq.trim()) === 'CONTÍNUO' ? 'continuo' : base.kind;
       return onSave({
-        ...item, ...base, text: t, name: base.category === 'dieta' ? 'DIETA' : itemName(t), kind: k, manual: true,
+        ...item, ...base, text: t, name: base.category === 'dieta' ? 'DIETA' : itemName(t), kind: k, manual: true, ...(atb !== undefined ? { atb } : {}),
         dose: upper(dose.trim()) || undefined, route: upper(route.trim()) || base.route, frequency: upper(freq.trim()) || base.frequency,
         times: k === 'continuo' || k === 'sn' ? undefined : tms ?? base.times, condition: upper(cond.trim()) || base.condition,
       });
@@ -248,7 +271,7 @@ function ItemEditor({ item, isNew, onClose, onSave, onDelete }: { item: Prescrip
       ...(freqEdited ? { frequency: upper(freq.trim()) || undefined } : {}),
       ...(timesEdited || kind === 'continuo' ? { times: parsedTimes } : {}),
     };
-    onSave({ ...item, ...c, ...extra, text: t, name: item.category === 'dieta' ? 'DIETA' : itemName(t), kind });
+    onSave({ ...item, ...c, ...extra, text: t, name: item.category === 'dieta' ? 'DIETA' : itemName(t), kind, atb });
   };
   return (
     <Sheet title={isNew ? 'Novo item (manual)' : 'Item da prescrição'} onClose={onClose} right={<button className="navbtn bold" onClick={save}>Salvar</button>}>
@@ -284,6 +307,12 @@ function ItemEditor({ item, isNew, onClose, onSave, onDelete }: { item: Prescrip
         </Field>
       )}
       {kind !== 'continuo' && kind !== 'sn' && <Field label={once ? 'Outro horário' : 'Horários'}><input className="input" placeholder={once ? '09' : '06 14 22'} value={times} onChange={(e) => setTimes(e.target.value)} /></Field>}
+      <Field label="Antibiótico?" hint={atb === undefined ? (atbStatus({ ...item, text: upper(text), atb: undefined }) === 'sim' ? 'Reconhecido pelo nome como antibiótico.' : 'Pelo nome não é antibiótico.') : undefined}>
+        <div className="chips">
+          <button type="button" className={`chip ${atb === true ? 'on' : ''}`} onClick={() => setAtb(atb === true ? undefined : true)}>Sim</button>
+          <button type="button" className={`chip ${atb === false ? 'on' : ''}`} onClick={() => setAtb(atb === false ? undefined : false)}>Não</button>
+        </div>
+      </Field>
       {!isNew && <button className="btn danger block" onClick={onDelete}><Icon name="trash" size={16} /> Remover item</button>}
     </Sheet>
   );
@@ -402,6 +431,25 @@ export function ImportPrescription({ admissionId, mergeInto }: { admissionId: st
       <NavBar title="Conferir prescrição" back="Voltar" onBack={() => setD(null)} right={<button className="navbtn bold" onClick={() => void save()}>Salvar</button>} />
       {mergeNote}
       <AiNote>Ronda AI separou {d.items.length} item(ns){d.mv ? ' lendo as colunas da prescrição do sistema MV (quantidade, via, frequência, horários e aprazamento)' : ''}. Confira com a prescrição original antes de salvar.</AiNote>
+      {(() => {
+        // dia de uso marcado e nome que não é de antibiótico: perguntar (continua na lista depois de respondido)
+        const doubt = d.items.filter((i) => i.include && atbStatus({ ...i, atb: undefined }) === 'duvida');
+        return doubt.length > 0 && (
+          <div className="card tight small" style={{ border: '1.5px solid var(--orange)' }} aria-label="É antibiótico?">
+            <b>Medicamentos com dia de uso marcado: algum é antibiótico?</b>
+            <div className="tiny faint" style={{ marginBottom: 6 }}>O dia de uso (D6/9) aparece em qualquer medicamento. Só os marcados "Sim" entram na antibioticoterapia.</div>
+            {doubt.map((i) => (
+              <div key={i.id} className="flex" style={{ gap: 6, alignItems: 'center', padding: '4px 0', borderTop: '0.5px solid var(--sep)' }}>
+                <div className="grow" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{i.text} <span className="tag">{i.atbDay}</span></div>
+                <div className="chips" style={{ flexShrink: 0, overflow: 'visible' }}>
+                  <button className={`chip ${i.atb === true ? 'on' : ''}`} onClick={() => setItem(i.id, { atb: true })}>Sim</button>
+                  <button className={`chip ${i.atb === false ? 'on' : ''}`} onClick={() => setItem(i.id, { atb: false })}>Não</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        );
+      })()}
       {(() => {
         const ab = d.date ? prescriptionAntibiotics(d.items.filter((i) => i.include), d.date) : [];
         return ab.length > 0 && (

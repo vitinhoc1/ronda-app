@@ -415,8 +415,10 @@ export interface PrescriptionItem {
   duration?: string;
   /** Aprazamento (ex.: "18/12: 06h 14h"). */
   schedule?: string[];
-  /** Dia de antibiótico (ex.: "D2/7"). */
+  /** Dia de uso marcado na prescrição (ex.: "D2/7"): o MV marca em qualquer medicamento, não só antibiótico. */
   atbDay?: string;
+  /** É antibiótico? true = marcado "(ATB)" ou confirmado pelo usuário; false = usuário disse que não; ausente = pelo nome. */
+  atb?: boolean;
   /** Diluente / solução acompanhante (ex.: "ÁGUA DESTILADA 10ML"). */
   diluent?: string;
   /** Observação do item (ex.: escala de insulina). */

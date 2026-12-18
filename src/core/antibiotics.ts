@@ -22,12 +22,38 @@ export function drugKey(text: string): string {
   return w.slice(0, 6);
 }
 
-/** Item é antibiótico: marcado pela prescrição (dia "D3/5") ou nome conhecido, sem ser de uso local. */
-export function isAntibioticItem(i: PrescriptionItem): boolean {
-  if (i.category !== 'medicamento' && i.category !== 'hidratacao') return false;
+export type AtbStatus = 'sim' | 'nao' | 'duvida';
+
+/**
+ * É antibiótico? Pelo NOME (lista de antimicrobianos) ou pela marca "(ATB)" do MV / confirmação do usuário.
+ * O dia de uso ("D6/9") sozinho não basta: o MV marca dias em qualquer medicamento (bisoprolol, mirtazapina…).
+ * Com dia de uso e nome desconhecido: 'duvida' (o app pergunta).
+ */
+export function atbStatus(i: PrescriptionItem): AtbStatus {
+  if (i.atb === true) return 'sim';
+  if (i.atb === false) return 'nao';
+  if (i.category !== 'medicamento' && i.category !== 'hidratacao') return 'nao';
   const f = foldSameLength(upper(`${i.text} ${i.route ?? ''}`));
-  if (LOCAL.test(f)) return false;
-  return !!i.atbDay || ATB_NAMES.test(foldSameLength(upper(i.text)));
+  if (LOCAL.test(f)) return 'nao';
+  if (ATB_NAMES.test(foldSameLength(upper(i.text)))) return 'sim';
+  return i.atbDay ? 'duvida' : 'nao';
+}
+
+export function isAntibioticItem(i: PrescriptionItem): boolean {
+  return atbStatus(i) === 'sim';
+}
+
+/**
+ * Antibioticoterapia que veio da prescrição por engano (versões anteriores contavam qualquer item com dia de uso):
+ * nota "Da prescrição de…", nome que não é antimicrobiano e nenhum item da prescrição confirmado como antibiótico.
+ */
+export function wrongPrescriptionAntibiotics(adm: Admission, items: PrescriptionItem[]): Antibiotic[] {
+  return adm.antibiotics.filter((x) => {
+    if (!x.notes?.startsWith('Da prescrição de') || x.notes.includes('confirmado')) return false;
+    if (ATB_NAMES.test(foldSameLength(upper(x.drug)))) return false;
+    const k = drugKey(x.drug);
+    return !items.some((i) => i.atb === true && drugKey(i.text) === k);
+  });
 }
 
 /** Nome para a antibioticoterapia: o texto do item sem a via solta no fim ("NITROFURANTOINA 100MG - VO" → "NITROFURANTOINA 100MG"), com a frequência. */

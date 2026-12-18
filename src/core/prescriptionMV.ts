@@ -257,6 +257,7 @@ function assembleItem({ section, main, obs, subs, qtd, unid, doseStd, freqRaw, s
     duration,
     schedule,
     atbDay: atb,
+    ...(/\(ATB\)/i.test(desc) ? { atb: true } : {}),
     diluent,
     obs: !sn && !obsRedundant ? obsText.slice(0, 200) : undefined,
     section: section || undefined,
