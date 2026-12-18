@@ -6,7 +6,7 @@ import { Sheet } from '../components/ui';
 import { Icon } from '../components/Icon';
 
 const AREA_TAB: Record<SearchHit['area'], PatientTab> = {
-  Exames: 'labs', Imagem: 'imagem', Evolução: 'evolucao', Procedimento: 'evolucao', Diagnóstico: 'prontuario', Antecedentes: 'prontuario',
+  Exames: 'labs', Imagem: 'imagem', Evolução: 'evolucao', Procedimento: 'cirurgia', Diagnóstico: 'prontuario', Antecedentes: 'prontuario',
   Conduta: 'prontuario', ATB: 'prontuario', Pendência: 'pendencias', Documento: 'historico', Dispositivo: 'prontuario',
 };
 

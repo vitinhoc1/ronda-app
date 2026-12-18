@@ -199,7 +199,7 @@ function Overview({ a, onTab }: { a: Admission; onTab: (t: PatientTab) => void }
         </button>
       )}
       <div className="grid2" style={{ gap: 10 }}>
-        <button className="card" style={{ textAlign: 'left', border: 0, margin: 0 }} onClick={() => onTab('evolucao')}>
+        <button className="card" style={{ textAlign: 'left', border: 0, margin: 0 }} onClick={() => onTab('cirurgia')}>
           <h3><Icon name="scalpel" size={15} /> Cirurgia</h3>
           <div className="small pre">{procs.length ? procs.join('\n').replace(/^- /gm, '') : <Empty>Nenhum procedimento</Empty>}</div>
         </button>

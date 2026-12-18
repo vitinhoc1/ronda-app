@@ -20,42 +20,16 @@ import { LAB_BY_CODE } from '../../core/labs/catalog';
 
 // ---------------- Evolução ----------------
 export function EvolutionTab({ a }: { a: Admission }) {
-  const store = useStore();
-  const { push, visitDate } = useApp();
-  const [proc, setProc] = useState<string | null | undefined>(undefined);
-  const [procTab, setProcTab] = useState<'dados' | 'descricao'>('dados');
+  const { push } = useApp();
   const [vitals, setVitals] = useState(false);
   const evos = [...a.evolutions].sort((x, y) => (x.at < y.at ? 1 : -1));
-  const procs = [...a.procedures].sort((x, y) => ((x.date ?? '') < (y.date ?? '') ? -1 : 1));
   return (
     <div>
       <div className="flex wrap" style={{ gap: 6, marginBottom: 10 }}>
         <button className="btn primary" onClick={() => push({ r: 'evolution', id: a.id })}><Icon name="edit" size={18} /> Nova evolução</button>
         <button className="btn" onClick={() => setVitals(true)}><Icon name="pulse" size={18} /> SSVV / exame físico</button>
       </div>
-
-      <div className="section-title"><Icon name="scalpel" size={15} /> Procedimentos cirúrgicos <button className="btn sm" style={{ marginLeft: 'auto' }} onClick={() => { setProcTab('dados'); setProc(null); }}><Icon name="plus" size={14} /> Adicionar</button></div>
-      <div className="list">
-        {procs.length ? procs.map((p) => {
-          const po = p.status === 'realizado' ? poDay(p.date, visitDate) : undefined;
-          return (
-            <div key={p.id} className="row">
-              <Toggle label="Exibir na evolução" checked={p.showInEvolution} onChange={(v) => store.updateAdmission(a.id, (adm) => { adm.procedures = adm.procedures.map((x) => (x.id === p.id ? { ...x, showInEvolution: v } : x)); })} />
-              <div className="grow" style={{ minWidth: 0 }}>
-                <button style={{ border: 0, background: 'none', textAlign: 'left', padding: 0, width: '100%', color: 'inherit' }} onClick={() => { setProcTab('dados'); setProc(p.id); }}>
-                  <div className="bold">{upper(p.name)}</div>
-                  <div className="small muted">{p.date ? fmtBR(p.date) : 'Sem data'}{p.time ? ` ${p.time}` : ''} · {p.status === 'realizado' ? poLabel(po) || 'data futura' : p.status}{p.team ? ` · ${p.team}` : ''}</div>
-                </button>
-                <button className="btn sm" style={{ marginTop: 6 }} onClick={() => { setProcTab('descricao'); setProc(p.id); }} aria-label={`Descrição cirúrgica de ${p.name}`}>
-                  <Icon name="doc" size={14} /> {p.surgicalDescription?.trim() ? 'Ver descrição cirúrgica' : 'Adicionar descrição cirúrgica'}
-                </button>
-              </div>
-              <Icon name="chevR" size={16} className="chev" />
-            </div>
-          );
-        }) : <div className="row"><Empty>Nenhum procedimento. Registre na admissão ou durante a internação.</Empty></div>}
-      </div>
-      <p className="tiny faint">Os marcados aparecem na evolução com o PO calculado (dia da cirurgia = D0 PO).</p>
+      <div className="tiny faint" style={{ marginBottom: 6 }}><Icon name="scalpel" size={12} /> Procedimentos cirúrgicos (cadastro, descrição cirúrgica, PO na evolução): aba <b>Cirúrgico</b>.</div>
 
       <div className="section-title">Evoluções</div>
       <div className="list">
@@ -69,7 +43,6 @@ export function EvolutionTab({ a }: { a: Admission }) {
           </button>
         )) : <div className="row"><Empty>Nenhuma evolução registrada.</Empty></div>}
       </div>
-      {proc !== undefined && <ProcedureEditor a={a} proc={proc ? a.procedures.find((x) => x.id === proc) : undefined} initialTab={proc ? procTab : 'dados'} onClose={() => setProc(undefined)} />}
       {vitals && <VitalsExamEditor a={a} onClose={() => setVitals(false)} />}
     </div>
   );
@@ -312,6 +285,43 @@ function PdfAttach({ r }: { r: ImagingReport }) {
 }
 
 // ---------------- Acompanhamento cirúrgico ----------------
+/** Procedimentos cirúrgicos (lista, cadastro, descrição cirúrgica e "Exibir na evolução"): aba Cirúrgico. */
+function ProceduresSection({ a }: { a: Admission }) {
+  const store = useStore();
+  const { visitDate } = useApp();
+  const [proc, setProc] = useState<string | null | undefined>(undefined);
+  const [procTab, setProcTab] = useState<'dados' | 'descricao'>('dados');
+  const procs = [...a.procedures].sort((x, y) => ((x.date ?? '') < (y.date ?? '') ? -1 : 1));
+  return (
+    <>
+      <div className="section-title"><Icon name="scalpel" size={15} /> Procedimentos cirúrgicos <button className="btn sm" style={{ marginLeft: 'auto' }} onClick={() => { setProcTab('dados'); setProc(null); }}><Icon name="plus" size={14} /> Adicionar</button></div>
+      <div className="list">
+        {procs.length ? procs.map((p) => {
+          const po = p.status === 'realizado' ? poDay(p.date, visitDate) : undefined;
+          return (
+            <div key={p.id} className="row">
+              <Toggle label="Exibir na evolução" checked={p.showInEvolution} onChange={(v) => store.updateAdmission(a.id, (adm) => { adm.procedures = adm.procedures.map((x) => (x.id === p.id ? { ...x, showInEvolution: v } : x)); })} />
+              <div className="grow" style={{ minWidth: 0 }}>
+                <button style={{ border: 0, background: 'none', textAlign: 'left', padding: 0, width: '100%', color: 'inherit' }} onClick={() => { setProcTab('dados'); setProc(p.id); }}>
+                  <div className="bold">{upper(p.name)}</div>
+                  <div className="small muted">{p.date ? fmtBR(p.date) : 'Sem data'}{p.time ? ` ${p.time}` : ''} · {p.status === 'realizado' ? poLabel(po) || 'data futura' : p.status}{p.team ? ` · ${p.team}` : ''}</div>
+                </button>
+                <button className="btn sm" style={{ marginTop: 6 }} onClick={() => { setProcTab('descricao'); setProc(p.id); }} aria-label={`Descrição cirúrgica de ${p.name}`}>
+                  <Icon name="doc" size={14} /> {p.surgicalDescription?.trim() ? 'Ver descrição cirúrgica' : 'Adicionar descrição cirúrgica'}
+                </button>
+              </div>
+              <Icon name="chevR" size={16} className="chev" />
+            </div>
+          );
+        }) : <div className="row"><Empty>Nenhum procedimento. Toque em Adicionar ou importe do prontuário.</Empty></div>}
+      </div>
+      <p className="tiny faint">Os marcados aparecem na evolução com o PO calculado (dia da cirurgia = D0 PO).</p>
+
+      {proc !== undefined && <ProcedureEditor a={a} proc={proc ? a.procedures.find((x) => x.id === proc) : undefined} initialTab={proc ? procTab : 'dados'} onClose={() => setProc(undefined)} />}
+    </>
+  );
+}
+
 export function SurgeryTab({ a }: { a: Admission }) {
   const store = useStore();
   const { visitDate } = useApp();
@@ -326,13 +336,15 @@ export function SurgeryTab({ a }: { a: Admission }) {
     <div>
       <div className="card">
         <h3><Icon name="scalpel" size={15} /> Cirurgia</h3>
-        {last ? <div><b>{upper(last.name)}</b> · {fmtBR(last.date)} {last.time ?? ''} · <span className="tag purple">{poLabel(poDay(last.date, visitDate))}</span>{last.team && <div className="small muted">Equipe: {last.team}</div>}{last.complications && <div className="small muted">Intercorrências: {last.complications}</div>}</div> : <Empty>Nenhuma cirurgia realizada registrada (cadastre em Evolução → Procedimentos).</Empty>}
+        {last ? <div><b>{upper(last.name)}</b> · {fmtBR(last.date)} {last.time ?? ''} · <span className="tag purple">{poLabel(poDay(last.date, visitDate))}</span>{last.team && <div className="small muted">Equipe: {last.team}</div>}{last.complications && <div className="small muted">Intercorrências: {last.complications}</div>}</div> : <Empty>Nenhuma cirurgia realizada registrada (cadastre em Procedimentos cirúrgicos, abaixo).</Empty>}
         {a.expectedDischarge && <div className="small" style={{ marginTop: 6 }}>Previsão de alta: <b>{fmtBR(a.expectedDischarge)}</b></div>}
         <div className="flex" style={{ marginTop: 8 }}>
           <label className="small muted">Previsão de alta</label>
           <input type="date" className="input" style={{ maxWidth: 180 }} value={a.expectedDischarge ?? ''} onChange={(e) => store.updateAdmission(a.id, (adm) => { adm.expectedDischarge = e.target.value || undefined; })} />
         </div>
       </div>
+      <ProceduresSection a={a} />
+
       <button className="btn primary block" onClick={() => setEditing(today ?? { id: uid('po_'), date: visitDate, drenos: [] })} style={{ marginBottom: 10 }}>
         <Icon name="edit" size={18} /> {today ? 'Editar registro de hoje' : 'Registrar dia de hoje'}
       </button>
