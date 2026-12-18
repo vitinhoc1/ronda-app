@@ -7,7 +7,7 @@ import type {
   Admission, AdmissionStatus, AuditEntry, ImagingReport, ISODate, LabResult, Patient, Settings, SourceDocument, Task,
 } from '../core/types';
 import { DEFAULT_SECTORS, identifyBed, sortAdmissions } from '../core/beds';
-import { cycleTask, newTask } from '../core/tasks';
+import { cycleTask, localDateTime, newTask, timeFromText } from '../core/tasks';
 import type { ParsedLab } from '../core/labs/parse';
 import { todayISO, uid, addDays } from '../core/util';
 import type { Kind, Vault } from './vault';
@@ -369,12 +369,30 @@ export class Store {
   addTask(admId: string, text: string, priority: Task['priority'] = 'normal'): Task | undefined {
     if (!text.trim()) return;
     const t = newTask(text, priority);
+    // "TC às 14h, cobrar laudo" → lembrete hoje às 14:00 (se o horário já passou, não dispara agora)
+    const hh = timeFromText(text);
+    if (hh) {
+      const now = localDateTime();
+      t.dueAt = `${now.slice(0, 10)}T${hh}:00`;
+      if (t.dueAt <= now) t.remindedAt = now;
+    }
     this.updateAdmission(admId, (a) => { a.tasks.push(t); });
     this.log('Pendência criada', text, admId);
     return t;
   }
   updateTask(admId: string, taskId: string, patch: Partial<Task>) {
-    this.updateAdmission(admId, (a) => { a.tasks = a.tasks.map((t) => (t.id === taskId ? { ...t, ...patch } : t)); });
+    this.updateAdmission(admId, (a) => {
+      a.tasks = a.tasks.map((t) => {
+        if (t.id !== taskId) return t;
+        const n = { ...t, ...patch };
+        // texto editado com horário novo ("às 15h") numa pendência ainda sem lembrete
+        if (patch.text !== undefined && !('dueAt' in patch) && !t.dueAt) {
+          const hh = timeFromText(patch.text);
+          if (hh) { const now = localDateTime(); n.dueAt = `${now.slice(0, 10)}T${hh}:00`; if (n.dueAt <= now) n.remindedAt = now; }
+        }
+        return n;
+      });
+    });
   }
   cycleTask(admId: string, taskId: string) {
     let label = '';
@@ -501,7 +519,8 @@ export class Store {
   updateSettings(patch: Partial<Settings> | ((s: Settings) => Settings)) {
     const next = typeof patch === 'function' ? patch(structuredClone(this.settings)) : { ...this.settings, ...patch };
     // estado da tela (visita em curso, setores recolhidos) e marcas internas não são "configuração"
-    const FREE = new Set(['visitSession', 'collapsedSectors', 'showAvailableBeds', 'theme', 'haptics']);
+    // glossário e correções aprendidas: qualquer usuário ensina durante as importações
+    const FREE = new Set(['visitSession', 'collapsedSectors', 'showAvailableBeds', 'theme', 'haptics', 'medAbbrev', 'abbrevIgnore', 'ocrFixes']);
     const changed = (Object.keys(next) as (keyof Settings)[]).filter((k) => !FREE.has(k) && JSON.stringify(next[k]) !== JSON.stringify(this.settings[k]));
     const onlySyncMark = changed.length === 1 && changed[0] === 'labIntegration'
       && JSON.stringify({ ...next.labIntegration, lastSyncAt: undefined }) === JSON.stringify({ ...this.settings.labIntegration, lastSyncAt: undefined });

@@ -5,6 +5,7 @@ import { outputDevices, outputOn } from '../../core/outputs';
 import { useState } from 'react';
 import type { Admission, AdmissionStatus } from '../../core/types';
 import { OUTCOME_LABEL } from '../../core/types';
+import { ChangesBlock } from '../components/ChangesBlock';
 import { useApp, useStore, type PatientTab } from '../ctx';
 import { NavBar, Segmented, Sheet, Empty, Field } from '../components/ui';
 import { Icon } from '../components/Icon';
@@ -80,6 +81,7 @@ export function PatientScreen({ id, initialTab }: { id: string; initialTab?: Pat
         </>}
       />
       <PatientHeader a={a} />
+      {a.status === 'active' && <ChangesBlock a={a} />}
       <Segmented<PatientTab>
         value={tab}
         onChange={changeTab}

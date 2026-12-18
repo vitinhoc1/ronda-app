@@ -9,6 +9,9 @@ import { imagingEntryReport, splitImagingList, summarizeImaging, type ImagingEnt
 import { bedLabel, identifyBed } from '../../core/beds';
 import { censusRows, censusToRecord, parseTSV, type CensusExtras, type CensusRow } from '../../core/census';
 import { similarity } from '../../core/patientList';
+import { ABBREV_CAT_LABEL, applyFixes, glossary, learnFixes, unknownAbbrevs, type AbbrevCat } from '../../core/abbrev';
+import { LAB_DEFS } from '../../core/labs/catalog';
+import { Sheet } from '../components/ui';
 import type { ClinicalInfo, Sex } from '../../core/types';
 import { addDays, fmtBR, nameKey, todayISO, uid } from '../../core/util';
 import { Icon } from '../components/Icon';
@@ -57,6 +60,9 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
   const [census, setCensus] = useState<{ rows: CensusRow[]; done: number[]; cur?: number; text: string; origin: 'texto' | 'pdf' | 'imagem' } | null>(null);
   const [apply, setApply] = useState<Record<string, boolean>>({});
   const [values, setValues] = useState<Record<string, string>>({});
+  /** Valores como foram lidos (para aprender as correções feitas na conferência). */
+  const [original, setOriginal] = useState<Record<string, string>>({});
+  const [teach, setTeach] = useState<{ abbr: string; meaning: string; cat: AbbrevCat } | null>(null);
   const [refDate, setRefDate] = useState('');
   const [ident, setIdent] = useState({ name: '', age: '', sex: '' as Sex, bed: '', atendimento: '', prontuario: '', admitDate: '' });
   const [showRaw, setShowRaw] = useState(false);
@@ -68,7 +74,11 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
   const a = admissionId ? store.admissions.get(admissionId) : undefined;
 
   /** Texto/arquivo recebido: censo (tabela ou planilha colada) ou prontuário comum. */
-  const receive = (text: string, origin: 'texto' | 'pdf' | 'imagem', extra?: { tables?: string[][][] }) => {
+  const receive = (text0: string, origin: 'texto' | 'pdf' | 'imagem', extra0?: { tables?: string[][][] }) => {
+    // Correções de leitura aprendidas em importações anteriores (só no que veio de OCR)
+    const fixes = origin === 'imagem' ? store.settings.ocrFixes ?? [] : [];
+    const text = applyFixes(text0, fixes);
+    const extra = extra0?.tables ? { tables: extra0.tables.map((t) => t.map((r) => r.map((c) => applyFixes(c, fixes)))) } : extra0;
     const table = extra?.tables?.flat() ?? (origin === 'texto' ? parseTSV(text) : undefined);
     const rows = table ? censusRows(table) : [];
     if (!rows.length) { interpret(text, origin); return; }
@@ -78,7 +88,7 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
     setCensus({ rows, done: [], text, origin });
   };
   const pickRow = (rows: CensusRow[], i: number, text: string, origin: 'texto' | 'pdf' | 'imagem') => {
-    const r = censusToRecord(rows[i]);
+    const r = censusToRecord(rows[i], undefined, { abbrev: store.settings.medAbbrev });
     setCensus((c) => (c ? { ...c, cur: i } : c));
     interpret(r.latest?.raw ?? text, origin, r);
   };
@@ -138,6 +148,7 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
     ap.exam = !!(r.latest?.sections.exameFisico || r.vitals);
     setApply(ap);
     setValues(vals);
+    setOriginal(vals);
     setRefDate(r.latest?.date ?? '');
     setIdent({
       name: r.identification.name ?? '', age: r.identification.age?.toString() ?? '', sex: (r.identification.sex ?? '') as Sex,
@@ -235,6 +246,15 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
         const s = summarizeImaging(imagingEntryReport(e));
         store.addImaging({ admissionId: admId, kind: e.kind === 'OUTRO' ? s.kind : e.kind, title: e.label, date, summary: s.summary, conclusion: s.conclusion, fullText: e.text, sourceDocId: doc.id, reviewed: false });
         imgN++;
+      }
+    }
+    // Aprende as palavras corrigidas à mão (texto lido por OCR) para as próximas leituras
+    if (rec.origin === 'imagem') {
+      const learned = Object.keys(original).flatMap((k) => (values[k] !== undefined ? learnFixes(original[k], values[k]) : []));
+      if (learned.length) {
+        const cur = store.settings.ocrFixes ?? [];
+        const merged = [...cur.filter((f) => !learned.some((l) => l.from.toUpperCase() === f.from.toUpperCase())), ...learned].slice(-500);
+        store.updateSettings({ ocrFixes: merged });
       }
     }
     tap('success');
@@ -386,10 +406,52 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
           );
         })}
       </div>
+      <AbbrevPanel text={rec.text} onTeach={(abbr) => setTeach({ abbr, meaning: '', cat: 'geral' })} />
       <button className="btn block" onClick={() => setShowRaw(!showRaw)}>{showRaw ? 'Ocultar' : 'Ver'} texto reconhecido</button>
       {showRaw && <div className="card mono pre small" style={{ marginTop: 8 }}>{rec.text}</div>}
       <div className="spacer" />
+      {teach && (
+        <Sheet title={`Ensinar a sigla ${teach.abbr}`} onClose={() => setTeach(null)} right={<button className="navbtn bold" disabled={!teach.meaning.trim()} onClick={() => { store.updateSettings({ medAbbrev: [...(store.settings.medAbbrev ?? []).filter((x) => x.abbr.toUpperCase() !== teach.abbr), { abbr: teach.abbr, meaning: teach.meaning.trim(), cat: teach.cat }] }); toast(`${teach.abbr} = ${teach.meaning.trim()}`); setTeach(null); }}>Salvar</button>}>
+          <Field label="Significado"><input className="input" autoFocus value={teach.meaning} onChange={(e) => setTeach({ ...teach, meaning: e.target.value })} placeholder="ex.: hidroclorotiazida" /></Field>
+          <Field label="Tipo" hint="Antibiótico e exame de imagem passam a ser reconhecidos na leitura (aba ATB / aba Imagem).">
+            <select className="select" value={teach.cat} onChange={(e) => setTeach({ ...teach, cat: e.target.value as AbbrevCat })}>
+              {(Object.keys(ABBREV_CAT_LABEL) as AbbrevCat[]).map((c) => <option key={c} value={c}>{ABBREV_CAT_LABEL[c]}</option>)}
+            </select>
+          </Field>
+          <button className="btn block" onClick={() => { store.updateSettings({ abbrevIgnore: [...new Set([...(store.settings.abbrevIgnore ?? []), teach.abbr])] }); setTeach(null); }}>Não é sigla: ignorar sempre</button>
+        </Sheet>
+      )}
       <button className="btn primary block" onClick={() => void confirm()}><Icon name="check" size={18} /> Confirmar importação</button>
+    </div>
+  );
+}
+
+/** Siglas do documento: as conhecidas com o significado e as desconhecidas para ensinar. */
+function AbbrevPanel({ text, onTeach }: { text: string; onTeach: (abbr: string) => void }) {
+  const store = useStore();
+  const [open, setOpen] = useState(false);
+  const custom = store.settings.medAbbrev ?? [];
+  const g = glossary(custom);
+  const isLab = (w: string) => LAB_DEFS.some((d) => d.code === w || d.patterns.some((re) => re.test(w)));
+  const unknown = unknownAbbrevs(text, custom, store.settings.abbrevIgnore ?? []).filter((w) => !isLab(w));
+  const tokens = [...new Set(text.toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^A-Z0-9]+/))];
+  const known = tokens.map((t) => g.get(t)).filter((x): x is NonNullable<typeof x> => !!x);
+  if (!unknown.length && !known.length) return null;
+  return (
+    <div className="card" style={{ marginTop: 8 }}>
+      {unknown.length > 0 && (
+        <>
+          <div className="bold small">Siglas que o Ronda ainda não conhece</div>
+          <div className="tiny muted" style={{ margin: '2px 0 6px' }}>Toque para ensinar o significado; vale para as próximas leituras de toda a equipe.</div>
+          <div className="chips" style={{ flexWrap: 'wrap' }}>{unknown.map((w) => <button key={w} className="chip" onClick={() => onTeach(w)}>{w}</button>)}</div>
+        </>
+      )}
+      {known.length > 0 && (
+        <>
+          <button className="row small" style={{ padding: '6px 0', width: '100%' }} onClick={() => setOpen(!open)}><div className="grow" style={{ textAlign: 'left' }}><b>Siglas reconhecidas ({known.length})</b></div><Icon name={open ? 'chevD' : 'chevR'} size={14} /></button>
+          {open && <div className="small">{known.map((k) => <div key={k.abbr}><b>{k.abbr}</b> – {k.meaning}{k.custom ? <span className="tag" style={{ marginLeft: 4 }}>equipe</span> : null}</div>)}</div>}
+        </>
+      )}
     </div>
   );
 }

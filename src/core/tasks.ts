@@ -73,3 +73,28 @@ export function suggestTasksFromConduct(text: string): string[] {
     .filter((s) => s.length >= 4 && verbs.test(s))
     .map((s) => s.replace(/\.$/, ''));
 }
+
+/**
+ * Horário escrito na pendência: "TC às 14h", "até 16:30", "14h30", "as 9h". Hora solta ("TC 14h")
+ * só com minutos ou dois-pontos; intervalos de dose ("6/6H"), durações ("em 6h", "por 24h") são ignorados.
+ */
+export function timeFromText(text: string): string | undefined {
+  const t = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+  const fmt = (h: number, m: number) => (h <= 23 && m <= 59 ? `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}` : undefined);
+  const withWord = t.match(/(?:^|[^A-Z])(?:AS|ATE|A PARTIR DAS|HORARIO|HORA|PARA AS)\s+(\d{1,2})\s*(?:(?:H|:)\s*(\d{2})?\b|HS\b|HRS?\b)/);
+  if (withWord) return fmt(+withWord[1], withWord[2] ? +withWord[2] : 0);
+  const bare = t.match(/(?:^|[\s,(])(\d{1,2})(?::(\d{2})|H(\d{2}))\b/);
+  if (bare) return fmt(+bare[1], +(bare[2] ?? bare[3]));
+  return undefined;
+}
+
+/** Data-hora local "AAAA-MM-DDTHH:MM:00" (sem fuso), como o relógio do aparelho. */
+export function localDateTime(d: Date = new Date()): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:00`;
+}
+
+/** Pendências abertas cujo horário chegou e ainda não foram lembradas. */
+export function dueReminders(tasks: Task[], now: string = localDateTime()): Task[] {
+  return openTasks(tasks).filter((t) => t.dueAt && t.dueAt <= now && (!t.remindedAt || t.remindedAt < t.dueAt));
+}

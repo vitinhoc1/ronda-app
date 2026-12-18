@@ -28,6 +28,7 @@ import { HistoryScreen, ArchivedAdmission, AuditScreen } from './screens/History
 import { SettingsScreen, SectorsSettings, LabSettings, SecuritySettings, TextSettings } from './screens/Settings';
 import { SyncSettings } from './screens/SyncSettings';
 import { Sheet } from './components/ui';
+import { ReminderBanner, useReminders } from './components/Reminders';
 import { useLabPolling } from './useLabPolling';
 
 const ROOT: Record<TabId, Route> = {
@@ -182,6 +183,7 @@ function Shell({ store, env, onLock }: { store: Store; env: 'demo' | 'prod'; onL
   }), [store, env, visitDate, route, tab, toast, onLock]);
 
   useLabPolling(store, env, toast);
+  const [reminders, setReminders] = useReminders(store);
 
   const active = store.activeAdmissions();
   const openTaskCount = active.reduce((n, a) => { const c = taskCounts(a.tasks); return n + c.pending + c.requested; }, 0);
@@ -209,6 +211,7 @@ function Shell({ store, env, onLock }: { store: Store; env: 'demo' | 'prod'; onL
           ))}
         </nav>
       </div>
+      <ReminderBanner items={reminders} onClose={setReminders} onOpen={(it) => { setTabState('visita'); setStacks((st) => ({ ...st, visita: [ROOT.visita, { r: 'patient', id: it.admId, tab: 'pendencias' }] })); }} />
       {toastMsg && (
         <div className="toast" role="status" key={toastMsg.id}>
           <span>{toastMsg.text}</span>

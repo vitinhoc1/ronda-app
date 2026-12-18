@@ -1,3 +1,4 @@
+import { ABBREV_CAT_LABEL, BUILTIN_ABBREV, glossary, type AbbrevCat } from '../../core/abbrev';
 import { PermsEditor, permsSummary } from '../components/PermsEditor';
 import { cleanPerms, type Perms } from '../../core/perms';
 import { useEffect, useRef, useState } from 'react';
@@ -299,11 +300,16 @@ export function TextSettings() {
   const s = store.settings;
   const [abbr, setAbbr] = useState(s.abbreviations.map((a) => `${a.from} = ${a.to}`).join('\n'));
   const [aliases, setAliases] = useState(s.labAliases.map((a) => `${a.pattern} = ${a.code}`).join('\n'));
+  const [med, setMed] = useState((s.medAbbrev ?? []).map((a) => `${a.abbr} = ${a.meaning} [${a.cat}]`).join('\n'));
+  const [fixes, setFixes] = useState((s.ocrFixes ?? []).map((f) => `${f.from} = ${f.to}`).join('\n'));
+  const [q, setQ] = useState('');
   const { toast } = useApp();
+  const parseMed = (t: string) => t.split('\n').map((l) => l.match(/^\s*([^=]+?)\s*=\s*(.+?)\s*(?:\[(\w+)\])?\s*$/)).filter((m): m is RegExpMatchArray => !!m).map((m) => ({ abbr: m[1].toUpperCase(), meaning: m[2], cat: ((m[3] && m[3] in ABBREV_CAT_LABEL) ? m[3] : 'geral') as AbbrevCat }));
+  const found = q.trim() ? [...glossary(parseMed(med)).values()].filter((a) => `${a.abbr} ${a.meaning}`.toUpperCase().includes(q.trim().toUpperCase())).slice(0, 30) : [];
   const parse = (t: string) => t.split('\n').map((l) => l.split('=')).filter((p) => p.length === 2 && p[0].trim() && p[1].trim()).map(([a, b]) => [a.trim(), b.trim()] as const);
   return (
     <div className="screen with-nav">
-      <NavBar title="Texto e exames" right={<button className="navbtn bold" onClick={() => { store.updateSettings({ abbreviations: parse(abbr).map(([from, to]) => ({ from, to })), labAliases: parse(aliases).map(([pattern, code]) => ({ pattern, code: code.toUpperCase() })) }); toast('Salvo'); }}>Salvar</button>} />
+      <NavBar title="Texto e exames" right={<button className="navbtn bold" onClick={() => { store.updateSettings({ abbreviations: parse(abbr).map(([from, to]) => ({ from, to })), labAliases: parse(aliases).map(([pattern, code]) => ({ pattern, code: code.toUpperCase() })), medAbbrev: parseMed(med), ocrFixes: parse(fixes).map(([from, to]) => ({ from, to })) }); toast('Salvo'); }}>Salvar</button>} />
       <div className="list">
         <div className="row"><div className="grow">Evolução em letras maiúsculas</div><Toggle label="Maiúsculas" checked={s.uppercaseEvolution} onChange={(v) => store.updateSettings({ uppercaseEvolution: v })} /></div>
       </div>
@@ -312,6 +318,16 @@ export function TextSettings() {
       </Field>
       <Field label="Apelidos de exames (nome no laudo = código)" hint={`Ex.: “HEMOGLOBINA (HB) = HB”, “PROCALCITONINA = PCT”. Códigos conhecidos: ${LAB_DEFS.slice(0, 40).map((d) => d.code).join(', ')}…`}>
         <textarea className="textarea mono" rows={6} value={aliases} onChange={(e) => setAliases(e.target.value)} />
+      </Field>
+      <div className="section-title">Glossário de siglas (leitura das importações)</div>
+      <p className="tiny muted" style={{ margin: '0 4px 6px' }}>{BUILTIN_ABBREV.length} siglas de cirurgia geral já embutidas. As ensinadas pela equipe (na conferência das importações ou aqui) somam-se a elas; tipo <b>atb</b> e <b>imagem</b> passam a ser reconhecidos como antibiótico e exame de imagem.</p>
+      <Field label="Consultar"><input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="ex.: SVD, ENOXA, CPRE" /></Field>
+      {found.length > 0 && <div className="card small">{found.map((a) => <div key={a.abbr}><b>{a.abbr}</b> – {a.meaning} <span className="muted">· {ABBREV_CAT_LABEL[a.cat]}{a.custom ? ' · equipe' : ''}</span></div>)}</div>}
+      <Field label="Siglas da equipe (SIGLA = significado [tipo])" hint={`Tipos: ${Object.keys(ABBREV_CAT_LABEL).join(', ')}. Ex.: “HCTZ = hidroclorotiazida [med]”.`}>
+        <textarea className="textarea mono" rows={6} value={med} onChange={(e) => setMed(e.target.value)} />
+      </Field>
+      <Field label="Correções de leitura aprendidas (lido = correto)" hint="O Ronda aprende quando você corrige uma palavra lida da foto na conferência e aplica nas próximas fotos. Apague a linha para esquecer.">
+        <textarea className="textarea mono" rows={5} value={fixes} onChange={(e) => setFixes(e.target.value)} />
       </Field>
     </div>
   );

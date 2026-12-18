@@ -1,3 +1,4 @@
+import { deltaAlerts } from '../../core/labs/delta';
 import { useMemo, useState } from 'react';
 import { StatusIcons } from '../components/Status';
 import { useApp, useStore } from '../ctx';
@@ -22,7 +23,7 @@ export function VisitHome() {
   const conflicts = bedConflicts(active);
 
   const info = useMemo(() => {
-    const m = new Map<string, { crit: number; newLabs: number; abn: number }>();
+    const m = new Map<string, { crit: number; newLabs: number; abn: number; delta: string[] }>();
     for (const a of active) {
       const labs = store.labsOf(a.id);
       // novos = colhidos na data da visita, ou recebidos hoje com coleta do dia anterior (não conta histórico antigo importado)
@@ -32,6 +33,8 @@ export function VisitHome() {
         crit: today.filter((l) => abnormality(l) === 'critical').length,
         newLabs: today.length,
         abn: today.filter((l) => abnormality(l)).length,
+        // variação brusca na coleta mais recente (de ontem para cá)
+        delta: deltaAlerts(labs).filter((d) => d.cur.collectedDate >= yesterday).map((d) => d.text),
       });
     }
     return m;
@@ -62,7 +65,7 @@ export function VisitHome() {
     const c = taskCounts(a.tasks);
     switch (filter) {
       case 'pend': return c.pending + c.requested > 0;
-      case 'crit': return (info.get(a.id)?.crit ?? 0) > 0;
+      case 'crit': return (info.get(a.id)?.crit ?? 0) > 0 || (info.get(a.id)?.delta.length ?? 0) > 0;
       case 'alta': return !!a.expectedDischarge && a.expectedDischarge <= visitDate;
       case 'cir': return !!a.awaitingSurgery || a.procedures.some((p) => p.status === 'programado');
       case 'naovis': return !a.visitedDates.includes(visitDate);
@@ -155,7 +158,7 @@ export function VisitHome() {
         {q && <button className="navbtn" style={{ minWidth: 0, padding: 2 }} onClick={() => setQ('')} aria-label="Limpar"><Icon name="close" size={16} /></button>}
       </div>
       <div className="chips" style={{ marginBottom: 4 }}>
-        {([['todos', 'Todos'], ['pend', 'Com pendências'], ['naovis', 'Não visitados'], ['crit', 'Críticos'], ['alta', 'Alta prevista'], ['cir', 'Aguardando cirurgia']] as [Filter, string][]).map(([v, l]) => (
+        {([['todos', 'Todos'], ['pend', 'Com pendências'], ['naovis', 'Não visitados'], ['crit', 'Críticos / variação'], ['alta', 'Alta prevista'], ['cir', 'Aguardando cirurgia']] as [Filter, string][]).map(([v, l]) => (
           <button key={v} className={`chip ${filter === v ? 'on' : ''}`} onClick={() => { tap(); setFilter(v); }}>{l}</button>
         ))}
         <button className={`chip ${s.showAvailableBeds ? 'on' : ''}`} onClick={() => store.updateSettings({ showAvailableBeds: !s.showAvailableBeds })}>
@@ -193,7 +196,7 @@ export function VisitHome() {
             </button>
             {!collapsed && (
               <div className="list">
-                {rows.map((row) => ('a' in row ? <PatientRow key={row.a.id} a={row.a} conflict={!!row.a.bedKey && conflicts.has(row.a.bedKey)} crit={info.get(row.a.id)?.crit ?? 0} abn={info.get(row.a.id)?.abn ?? 0} /> : (
+                {rows.map((row) => ('a' in row ? <PatientRow key={row.a.id} a={row.a} conflict={!!row.a.bedKey && conflicts.has(row.a.bedKey)} crit={info.get(row.a.id)?.crit ?? 0} abn={info.get(row.a.id)?.abn ?? 0} delta={info.get(row.a.id)?.delta ?? []} /> : (
                   <button key={row.free} className="row" onClick={() => push({ r: 'patientForm' })} aria-label={`Leito ${row.free} livre`}>
                     <div className="bedpill free">{bedShort(row.free)}</div>
                     <div className="grow faint small">Livre</div>
@@ -210,7 +213,7 @@ export function VisitHome() {
         <section>
           <div className="sector-head" style={{ color: 'var(--orange)' }}><Icon name="alert" size={16} /> Classificação manual de leito</div>
           <div className="list">
-            {bySector.get('__manual__')!.map((a) => <PatientRow key={a.id} a={a} conflict={false} crit={info.get(a.id)?.crit ?? 0} abn={info.get(a.id)?.abn ?? 0} />)}
+            {bySector.get('__manual__')!.map((a) => <PatientRow key={a.id} a={a} conflict={false} crit={info.get(a.id)?.crit ?? 0} abn={info.get(a.id)?.abn ?? 0} delta={info.get(a.id)?.delta ?? []} />)}
           </div>
         </section>
       )}
@@ -235,7 +238,7 @@ export function bedShort(bed: string): string {
   return bed.replace(/^Maca\s*/i, 'M');
 }
 
-function PatientRow({ a, conflict, crit, abn }: { a: Admission; conflict: boolean; crit: number; abn: number }) {
+function PatientRow({ a, conflict, crit, abn, delta }: { a: Admission; conflict: boolean; crit: number; abn: number; delta: string[] }) {
   const store = useStore();
   const { push, visitDate } = useApp();
   const p = store.patientOf(a);
@@ -258,6 +261,7 @@ function PatientRow({ a, conflict, crit, abn }: { a: Admission; conflict: boolea
         <div className="flex wrap" style={{ gap: 4, marginTop: 3 }}>
           {conflict && <span className="tag red">Conflito de leito</span>}
           {recentMove && <span className="tag purple">Transferido</span>}
+          {delta.length > 0 && <span className="tag red" title={delta.join('\n')}>Δ {delta.map((d) => d.split(' ')[0]).join(', ')}</span>}
           {crit > 0 && <span className="tag red">{crit} crítico{crit > 1 ? 's' : ''}</span>}
           {!crit && abn > 0 && <span className="tag orange">{abn} alterado{abn > 1 ? 's' : ''}</span>}
           {a.expectedDischarge && a.expectedDischarge <= visitDate && <span className="tag green">Alta prevista</span>}

@@ -10,7 +10,9 @@ import { formatImagingHeader } from './imaging';
 import { formatVitals } from './prontuario';
 import { latestVitalBatch, vitalsBlock } from './vitals';
 import { openTasks } from './tasks';
-import { ageFrom, daysBetween, dihDay, fmtBR, poDay, poLabel, upper } from './util';
+import { deltaAlerts } from './labs/delta';
+import { foldSameLength } from './labs/parse';
+import { addDays, ageFrom, daysBetween, dihDay, fmtBR, poDay, poLabel, upper } from './util';
 
 export interface EvolutionDraftInput {
   date: ISODate;
@@ -208,6 +210,62 @@ export function buildHandoff(items: Ctx[], ref: ISODate): string {
     return lines.filter(Boolean).join('\n');
   });
   return [`PASSAGEM DE PLANTÃO – CIRURGIA GERAL – ${fmtBR(ref)}`, ...blocks].join('\n\n');
+}
+
+/** Iniciais do nome ("ANA PAULA DA SILVA" → "A.P.S."), sem partículas. */
+export function initials(name: string): string {
+  return name.trim().split(/\s+/).filter((w) => !/^(D[AEO]S?|E)$/i.test(w)).map((w) => `${w[0].toUpperCase()}.`).join('');
+}
+
+/** Remove do texto livre o que identifica o paciente: palavras do nome, números de atendimento/prontuário e outros números longos. */
+export function deidentify(text: string, p: Patient, a: Admission): string {
+  const F = (x: string) => foldSameLength(x.toUpperCase());
+  let out = text;
+  const words = p.name.split(/\s+/).filter((w) => w.length >= 3 && !/^(D[AEO]S?)$/i.test(w));
+  for (const w of words) {
+    const re = new RegExp(`(^|[^A-Z0-9])(${F(w).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})(?![A-Z0-9])`, 'g');
+    const f = F(out);
+    let m: RegExpExecArray | null;
+    let acc = out;
+    while ((m = re.exec(f))) { const i = m.index + m[1].length; acc = acc.slice(0, i) + '\u0000'.repeat(m[2].length) + acc.slice(i + m[2].length); }
+    out = acc;
+  }
+  out = out.replace(/\u0000+/g, '***');
+  for (const n of [a.atendimento, p.prontuario].filter(Boolean) as string[]) out = out.split(n).join('***');
+  return out.replace(/\b\d{6,}\b/g, '***');
+}
+
+/**
+ * Passagem de plantão para o grupo da equipe (WhatsApp): sem nome, atendimento, prontuário ou
+ * data de nascimento — leito, iniciais e idade. Formatação do WhatsApp (*negrito*).
+ */
+export function buildHandoffShare(items: Ctx[], ref: ISODate): string {
+  const cut = (t: string, n: number) => (t.length > n ? `${t.slice(0, n).replace(/\s+\S*$/, '')}…` : t);
+  const blocks = items.map((c) => {
+    const a = c.admission;
+    const p = c.patient;
+    const clean = (t: string) => deidentify(upper(t).replace(/\s*\n\s*/g, ' '), p, a);
+    const procs = a.procedures.filter((x) => x.status === 'realizado');
+    const lastProc = procs.sort((x, y) => ((x.date ?? '') < (y.date ?? '') ? 1 : -1))[0];
+    const po = lastProc ? poDay(lastProc.date, ref) : undefined;
+    const cur = currentLabs(c.labs, ref);
+    const altered = lineItems(cur.results).filter((i) => abnormality(i.r)).map((i) => i.text);
+    const deltas = deltaAlerts(c.labs).filter((d) => d.cur.collectedDate >= addDays(ref, -1)).map((d) => d.text);
+    const lastCd = lastConduct(a);
+    const bed = upper(bedLabel(a.bedKey, c.sectors, a.bedRaw));
+    const tasks = openTasks(a.tasks);
+    const lines = [
+      `*${bed}* – ${initials(p.name)}${ageText(p, ref) ? `, ${ageText(p, ref)}` : ''}`,
+      a.clinical.diagnosisMain ? `HD: ${cut(clean(a.clinical.diagnosisMain), 200)}` : '',
+      lastProc ? `PO: ${cut(clean(lastProc.name), 120)}${po !== undefined ? ` – ${poLabel(po)}` : ''}` : '',
+      altered.length ? `LABS (${fmtBR(cur.date).slice(0, 5)}): ${altered.join(' | ')}` : '',
+      deltas.length ? `⚠️ VARIAÇÃO: ${deltas.join('; ')}` : '',
+      lastCd ? `CD: ${cut(clean(lastCd.text), 240)}` : '',
+      tasks.length ? `PENDÊNCIAS: ${tasks.map((t) => clean(t.text) + (t.dueAt ? ` (ATÉ ${t.dueAt.slice(11, 16)})` : '') + (t.state === 'requested' ? ' (SOLICITADO)' : '')).join('; ')}` : '',
+    ];
+    return lines.filter(Boolean).join('\n');
+  });
+  return [`*PASSAGEM DE PLANTÃO – ${fmtBR(ref)}*`, '_Sem identificação completa: leito, iniciais e idade._', ...blocks].join('\n\n');
 }
 
 // ---------- Texto: maiúsculas, abreviações, correções ----------

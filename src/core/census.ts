@@ -6,6 +6,7 @@ import { foldSameLength } from './labs/parse';
 import { parseLabText } from './labs/parse';
 import { splitSections, type ParsedRecord, type SectionKey } from './prontuario';
 import { parseBRDate, todayISO } from './util';
+import { abbrevsOf, type Abbrev } from './abbrev';
 
 export type CensusRole = 'ident' | 'caso' | 'antecedentes' | 'exames' | 'prescricao' | 'conduta';
 
@@ -202,7 +203,14 @@ const ATB_NAMES = /\b(VANCO\w*|MERO\w*|MEROPENEM|IMIPENEM|ERTAPENEM|CEFTRIAX\w*|
 export interface CensusAtb { drug: string; day?: number; planned?: number; text: string }
 
 /** Coluna DIETA | ANALGESIA | ATB | CONTROLES: antibióticos ("VANCO D10/10") separados do resumo da prescrição. */
-export function parseCensusPrescription(text: string | undefined): { atb: CensusAtb[]; summary: string } {
+/** Primeira palavra é sigla de uma categoria do glossário (embutido + ensinado pela equipe)? */
+function startsWithAbbrev(f: string, keys: string[]): boolean {
+  const w = f.match(/^[A-Z0-9]+/)?.[0];
+  return !!w && keys.includes(w);
+}
+
+export function parseCensusPrescription(text: string | undefined, abbrev: Abbrev[] = []): { atb: CensusAtb[]; summary: string } {
+  const atbKeys = abbrevsOf('atb', abbrev).filter((k) => k !== 'ATB');
   const atb: CensusAtb[] = [];
   const rest: string[] = [];
   for (const raw of lines(text)) {
@@ -210,7 +218,7 @@ export function parseCensusPrescription(text: string | undefined): { atb: Census
     const l = stripMark(raw);
     const f = fold(l);
     const d = f.match(/^(.{2,40}?)\s+D\s?(\d{1,2})(?:\s*(?:\/|DE)\s*(\d{1,2}))?\b/);
-    if ((d && ATB_NAMES.test(d[1])) || (ATB_NAMES.test(f) && !/^ATB\s*:?\s*$/.test(f))) {
+    if ((d && (ATB_NAMES.test(d[1]) || startsWithAbbrev(d[1], atbKeys))) || ((ATB_NAMES.test(f) || startsWithAbbrev(f, atbKeys)) && !/^ATB\s*:?\s*$/.test(f))) {
       const drug = (d ? l.slice(0, d[1].length) : l.replace(/\s+D\s?\d.*$/i, '')).replace(/^ATB\s*:?\s*/i, '').trim();
       atb.push({ drug, day: d ? +d[2] : undefined, planned: d?.[3] ? +d[3] : undefined, text: l });
       rest.push(l);
@@ -226,7 +234,8 @@ export interface CensusExams { labs: string[]; imaging: string[]; surgeries: str
 const IMG_START = /^(RX|RAIO-?X|RADIOGRAFIA|TC|TCMD|TOMOGRAFIA|ANGIO\S*|USG?|ULTRA\S*|ECOGRAFIA|DOPPLER|ECO(CARDIO\S*)?|ECOTT|RM|RNM|RESSONANCIA|COLANGIO\S*|CPRE|EDA|ENDOSCOPIA|COLONOSCOPIA|RETOSSIGMOIDOSCOPIA|CINTILOGRAFIA|PET-?CT|ANATOMO\S*|HISTOPATOLOG\S*|BIOPSIA)\b/;
 
 /** Coluna EXAMES: laboratório por data, imagem/endoscopia, cirurgias prévias e anotações (ex.: transfusão). */
-export function parseCensusExams(text: string | undefined, vocab?: Set<string>, ref?: ISODate): CensusExams {
+export function parseCensusExams(text: string | undefined, vocab?: Set<string>, ref?: ISODate, abbrev: Abbrev[] = []): CensusExams {
+  const imgKeys = abbrevsOf('imagem', abbrev);
   const out: CensusExams = { labs: [], imaging: [], surgeries: [], notes: [], events: [] };
   let section: 'cir' | 'img' | undefined;
   for (const it of reflow(text ?? '', vocab)) {
@@ -238,7 +247,7 @@ export function parseCensusExams(text: string | undefined, vocab?: Set<string>, 
     const dm = f.match(/^(?:DIA\s+)?(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\s*[:\-–]?\s*/);
     const body = dm ? item.slice(dm[0].length) : item;
     const fb = fold(body);
-    if (IMG_START.test(fb) || (section === 'img' && !dm)) {
+    if (IMG_START.test(fb) || startsWithAbbrev(fb, imgKeys) || (section === 'img' && !dm)) {
       out.imaging.push(dm ? `${dm[1]} - ${body}` : item);
       continue;
     }
@@ -297,13 +306,13 @@ export interface CensusExtras {
  * a data de referência do censo é confirmada na tela). Exame físico e sinais vitais não são criados
  * (o censo não os traz; "FC ATÉ 105" é parâmetro de controle, não aferição).
  */
-export function censusToRecord(row: CensusRow, ref: ISODate = todayISO()): ParsedRecord & { census: CensusExtras } {
+export function censusToRecord(row: CensusRow, ref: ISODate = todayISO(), opts: { abbrev?: Abbrev[] } = {}): ParsedRecord & { census: CensusExtras } {
   const vocab = vocabOf(row);
   const c = row.cells;
   const id = parseCensusIdent(c.ident ?? '', ref);
   const ante = splitSections(c.antecedentes ?? '');
-  const ex = parseCensusExams(c.exames, vocab, ref);
-  const pr = parseCensusPrescription(c.prescricao);
+  const ex = parseCensusExams(c.exames, vocab, ref, opts.abbrev);
+  const pr = parseCensusPrescription(c.prescricao, opts.abbrev);
   const sections: Partial<Record<SectionKey, string>> = {};
   const put = (k: SectionKey, v: string | undefined) => { const t = v?.trim(); if (t) sections[k] = sections[k] ? `${sections[k]}\n${t}` : t; };
   put('hd', id.hd && reflow(id.hd, vocab).join('\n'));

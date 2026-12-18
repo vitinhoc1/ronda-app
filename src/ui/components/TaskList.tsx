@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { Priority, Task } from '../../core/types';
-import { STATE_LABEL, visibleTasks } from '../../core/tasks';
+import { STATE_LABEL, localDateTime, visibleTasks } from '../../core/tasks';
 import { fmtBR, fmtDateTime, todayISO } from '../../core/util';
 import { Icon, TaskCircle } from './Icon';
 import { Field, Sheet } from './ui';
@@ -68,6 +68,7 @@ export function TaskList({ admissionId, showDone: showDoneDefault = false, compa
             </button>
             <div style={{ flex: 1, minWidth: 0 }}>
               <InlineText value={t.text} done={t.state === 'done'} onCommit={(v) => (v.trim() ? store.updateTask(admissionId, t.id, { text: v.trim() }) : del(t))} />
+              {t.dueAt && <DueChip t={t} />}
               {!compact && (t.priority !== 'normal' || t.due || t.note || t.requestedAt || t.doneAt) && (
                 <div className="meta">
                   {t.priority === 'alta' && <span className="prio-alta">! Alta · </span>}
@@ -166,8 +167,15 @@ function TaskEditor({ task, onClose, onSave, onDelete }: { task: Task; onClose: 
   const [priority, setPriority] = useState<Priority>(task.priority);
   const [due, setDue] = useState(task.due ?? '');
   const [note, setNote] = useState(task.note ?? '');
+  const [dueAt, setDueAt] = useState(task.dueAt?.slice(0, 16) ?? '');
+  const save = () => {
+    const d = dueAt ? `${dueAt.slice(0, 16)}:00` : undefined;
+    // horário novo/alterado: volta a lembrar (se ainda não passou)
+    const reminded = d && d === task.dueAt ? task.remindedAt : d && d <= localDateTime() ? localDateTime() : undefined;
+    onSave({ text: text.trim() || task.text, priority, due: due || undefined, note: note.trim() || undefined, dueAt: d, remindedAt: reminded });
+  };
   return (
-    <Sheet title="Pendência" onClose={onClose} right={<button className="navbtn bold" onClick={() => onSave({ text: text.trim() || task.text, priority, due: due || undefined, note: note.trim() || undefined })}>Salvar</button>}>
+    <Sheet title="Pendência" onClose={onClose} right={<button className="navbtn bold" onClick={save}>Salvar</button>}>
       <Field label="Descrição"><textarea className="textarea" value={text} onChange={(e) => setText(e.target.value)} /></Field>
       <Field label="Prioridade">
         <div className="flex">
@@ -176,7 +184,13 @@ function TaskEditor({ task, onClose, onSave, onDelete }: { task: Task; onClose: 
           ))}
         </div>
       </Field>
-      <Field label="Prazo (opcional)"><input type="date" className="input" value={due} onChange={(e) => setDue(e.target.value)} /></Field>
+      <Field label="Lembrete (data e hora)" hint="O app avisa nesse horário (com o app aberto). Escrever &quot;às 14h&quot; na pendência já preenche.">
+        <div className="flex">
+          <input type="datetime-local" className="input" value={dueAt} onChange={(e) => setDueAt(e.target.value)} aria-label="Lembrete" />
+          {dueAt && <button className="btn sm" onClick={() => setDueAt('')}>Sem lembrete</button>}
+        </div>
+      </Field>
+      <Field label="Prazo em dias (opcional)"><input type="date" className="input" value={due} onChange={(e) => setDue(e.target.value)} /></Field>
       <Field label="Observações"><textarea className="textarea" value={note} onChange={(e) => setNote(e.target.value)} /></Field>
       <div className="card tight small muted">
         Criada em {fmtDateTime(task.createdAt)}
@@ -186,4 +200,12 @@ function TaskEditor({ task, onClose, onSave, onDelete }: { task: Task; onClose: 
       <button className="btn danger block" onClick={onDelete}><Icon name="trash" size={18} /> Excluir pendência</button>
     </Sheet>
   );
+}
+
+/** "⏰ 14:00" (ou "⏰ 17/12 14:00" em outro dia); vermelho quando passou e não foi concluída. */
+function DueChip({ t }: { t: Task }) {
+  const now = localDateTime();
+  const late = t.state !== 'done' && t.dueAt! <= now;
+  const sameDay = t.dueAt!.slice(0, 10) === now.slice(0, 10);
+  return <div className="tiny" style={{ color: late ? 'var(--red)' : 'var(--accent)', fontWeight: 600 }}>⏰ {sameDay ? '' : `${fmtBR(t.dueAt!.slice(0, 10)).slice(0, 5)} `}{t.dueAt!.slice(11, 16)}{late ? ' · no horário' : ''}</div>;
 }

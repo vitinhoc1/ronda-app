@@ -45,6 +45,10 @@ export interface Task {
   priority: Priority;
   note?: string;
   due?: ISODate;
+  /** Prazo com horário ("TC às 14h, cobrar laudo" → 14:00): lembrete no app. */
+  dueAt?: ISODateTime;
+  /** Quando o lembrete já foi dado (não repete). */
+  remindedAt?: ISODateTime;
   createdAt: ISODateTime;
   requestedAt?: ISODateTime;
   doneAt?: ISODateTime;
@@ -323,6 +327,12 @@ export interface Settings {
   labIntegration: LabIntegrationSettings;
   collapsedSectors: string[];
   visitSession?: { date: ISODate; startedAt: ISODateTime; currentAdmissionId?: string; paused?: boolean };
+  /** Abreviações médicas ensinadas pela equipe (somam-se ao glossário embutido). */
+  medAbbrev?: { abbr: string; meaning: string; cat: import('./abbrev').AbbrevCat }[];
+  /** Siglas marcadas como "ignorar" na conferência das importações. */
+  abbrevIgnore?: string[];
+  /** Correções de leitura aprendidas das edições na conferência ("ANTICAOGULAÇÃO" → "ANTICOAGULAÇÃO"). */
+  ocrFixes?: { from: string; to: string }[];
 }
 
 // ---------- Prescrição (importada do sistema do hospital; o Ronda não prescreve) ----------
