@@ -233,8 +233,24 @@ export interface Admission {
   visitedDates: ISODate[];
   /** Marcadores de eventos para curvas (transfusão etc.). */
   events: { id: string; date: ISODate; label: string }[];
+  /** Hemotransfusões registradas (marcadas nas curvas de HB/HT, plaquetas e coagulação). */
+  transfusions?: Transfusion[];
   createdAt: ISODateTime;
   updatedAt: ISODateTime;
+}
+
+/** Hemocomponente: concentrado de hemácias, de plaquetas, plasma fresco congelado, crioprecipitado. */
+export type HemoComponent = 'CH' | 'CP' | 'PFC' | 'CRIO';
+export interface Transfusion {
+  id: string;
+  date: ISODate;
+  /** Hora de início (HH:MM), se informada. */
+  time?: string;
+  component: HemoComponent;
+  /** Número de unidades/bolsas (1 CH, 2 CH…). */
+  units: number;
+  notes?: string;
+  at: ISODateTime;
 }
 
 export type LabStatus = 'final' | 'parcial' | 'preliminar';

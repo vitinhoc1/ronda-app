@@ -1,6 +1,7 @@
 // Geração de textos (evolução, prontuário, passagem de plantão) a partir dos
 // dados confirmados. Só usa o que está registrado; campos vazios ficam vazios.
 
+import { txLine } from './transfusion';
 import { formatOutput, outputOn } from './outputs';
 import type { Admission, ImagingReport, ISODate, LabResult, Patient, Prescription, Sector, Settings, VitalSigns } from './types';
 import { statusIcons } from './status';
@@ -151,7 +152,7 @@ export function buildEvolution(c: Ctx, input: EvolutionDraftInput, opts: { upper
     sec('EVOLUÇÃO', U(input.evolucao)),
     sec('SINAIS VITAIS', formatVitals(input.sinaisVitais)),
     sec('EXAME FÍSICO', U(input.exameFisico)),
-    sec('EXAMES LABORATORIAIS', labs),
+    sec('EXAMES LABORATORIAIS', [labs, txLine(a.transfusions, addDays(ref, -7), ref)].filter(Boolean).join('\n')),
     sec('EXAMES COMPLEMENTARES', imaging),
     sec('CONDUTAS', U(input.condutas)),
     sec('PENDÊNCIAS', tasks),
@@ -179,7 +180,7 @@ export function buildRecordText(c: Ctx, ref: ISODate, labDate?: ISODate): string
     `SINAIS VITAIS${v ? ` (${fmtBR(v.date)})` : ''}: ${formatVitals(v)}${a.vitalSeries?.length ? `\n${vitalsBlock(latestVitalBatch(a.vitalSeries))}` : ''}`,
     `EXAME FÍSICO${ex ? ` (${fmtBR(ex.date)})` : ''}:\n${ex ? physicalExamText(ex) : ''}`,
     `EVOLUÇÃO${lastEvo ? ` (${fmtBR(lastEvo.date)})` : ''}:\n${lastEvo ? lastEvo.sections?.evolucao ?? '' : 'AINDA NÃO REGISTRADA'}`,
-    `EXAMES LABORATORIAIS:\n${cur.date ? formatLabLine(c.labs, cur.date) : ''}`,
+    `EXAMES LABORATORIAIS:\n${[cur.date ? formatLabLine(c.labs, cur.date) : '', txLine(a.transfusions, addDays(ref, -7), ref)].filter(Boolean).join('\n')}`,
     `EXAMES COMPLEMENTARES:\n${imagingText(c.imaging)}`,
     `ÚLTIMA CONDUTA${lastCd ? ` (${fmtBR(lastCd.date)})` : ''}:\n${upper(lastCd?.text ?? '')}`,
     `PENDÊNCIAS:\n${openTasks(a.tasks).map((t) => `- ${upper(t.text)}${t.state === 'requested' ? ' (SOLICITADO)' : ''}`).join('\n')}`,

@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { useApp, useStore } from '../ctx';
 import { NavBar, Empty } from '../components/ui';
-import { LabChart } from '../components/Labs';
+import { LabChart, type ChartEvent } from '../components/Labs';
+import { TxControl } from './Transfusions';
+import { txChartEvents } from '../../core/transfusion';
 import { LAB_BY_CODE, STANDARD_ORDER, LAB_DEFS } from '../../core/labs/catalog';
 import { DISPLAY_LABEL } from '../../core/labs/format';
 import { addDays } from '../../core/util';
@@ -24,7 +26,8 @@ export function ChartsScreen({ admissionId, codes }: { admissionId: string; code
   if (!a) return null;
   const from = period === 'all' ? undefined : addDays(visitDate, -+period);
   const units = new Set(sel.map((c) => labs.find((l) => l.code === c)?.unit ?? LAB_BY_CODE.get(c)?.unit));
-  const events = [
+  const events: ChartEvent[] = [
+    ...txChartEvents(a.transfusions),
     ...a.procedures.filter((p) => p.date && p.status === 'realizado').map((p) => ({ date: p.date!, label: p.name })),
     ...a.antibiotics.filter((x) => x.start).map((x) => ({ date: x.start!, label: `ATB ${x.drug}` })),
     ...a.events.filter((e) => !a.procedures.some((p) => p.date === e.date && p.name === e.label) && !e.label.startsWith('ATB ')),
@@ -48,10 +51,11 @@ export function ChartsScreen({ admissionId, codes }: { admissionId: string; code
           {events.filter((e) => !from || e.date >= from).length > 0 && (
             <div className="small muted" style={{ margin: '4px 0 6px' }}>
               <b style={{ color: 'var(--purple)' }}>┆ Eventos:</b>{' '}
-              {events.filter((e) => !from || e.date >= from).sort((x, y) => (x.date < y.date ? -1 : 1)).map((e) => `${e.date.slice(8, 10)}/${e.date.slice(5, 7)} ${e.label}`).join(' · ')}
+              {events.filter((e) => !from || e.date >= from).sort((x, y) => (x.date < y.date ? -1 : 1)).map((e) => `${e.date.slice(8, 10)}/${e.date.slice(5, 7)} ${e.kind === 'tx' ? `Transfusão ${e.label}` : e.label}`).join(' · ')}
             </div>
           )}
-          <p className="tiny faint">Pontos ligados apenas entre coletas reais; não há valores interpolados. Faixa verde = referência. Linhas tracejadas roxas = eventos listados acima (cirurgia, ATB, transfusão).</p>
+          <p className="tiny faint">Pontos ligados apenas entre coletas reais; não há valores interpolados. Faixa verde = referência. Linhas tracejadas roxas = eventos listados acima (cirurgia, ATB). Linhas vermelhas com rótulo = hemotransfusão (CH nas curvas de HB/HT, CP nas de plaquetas, PFC/CRIO nas de coagulação).</p>
+          <TxControl a={a} labs={labs} from={from} />
         </>
       )}
     </div>

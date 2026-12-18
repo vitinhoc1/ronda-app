@@ -102,7 +102,10 @@ const COLORS = ['#0a64ff', '#e5383b', '#22a447', '#ff9500', '#6e56cf', '#00a3bf'
  * Sem interpolação para datas sem coleta (pontos ligados apenas entre coletas reais).
  */
 
-export function LabChart({ results, codes, events = [], overlay = false, from }: { results: LabResult[]; codes: string[]; events?: { date: ISODate; label: string }[]; overlay?: boolean; from?: ISODate }) {
+/** Evento na curva. `codes`: só nas curvas desses exames; kind 'tx' = hemotransfusão (marcador vermelho com a quantidade). */
+export interface ChartEvent { date: ISODate; label: string; codes?: string[]; kind?: 'tx' }
+
+export function LabChart({ results, codes, events = [], overlay = false, from }: { results: LabResult[]; codes: string[]; events?: ChartEvent[]; overlay?: boolean; from?: ISODate }) {
   const [sel, setSel] = useState<{ code: string; i: number } | null>(null);
   const series = codes.map((code) => ({
     code,
@@ -114,7 +117,9 @@ export function LabChart({ results, codes, events = [], overlay = false, from }:
   })).filter((s) => s.pts.length);
   if (!series.length) return <div className="empty">Sem valores numéricos para os exames selecionados no período.</div>;
 
-  const W = 340, H = overlay ? 250 : 200, L = 22, R = 22, T = 40, B = 30;
+  // com transfusão no período: faixa extra no topo para os rótulos ("2 CH")
+  const txRows = Math.max(0, ...[...new Set(events.filter((e) => e.kind === 'tx' && (!from || e.date >= from)).map((e) => e.date))].map((d) => events.filter((e) => e.kind === 'tx' && e.date === d).length));
+  const W = 340, L = 22, R = 22, T = 40 + txRows * 18, B = 30, H = (overlay ? 250 : 200) + txRows * 18;
   const allT = series.flatMap((s) => s.pts.map((p) => p.t));
   const evT = events.filter((e) => !from || e.date >= from).map((e) => new Date(`${e.date}T12:00:00`).getTime());
   let t0 = Math.min(...allT, ...evT), t1 = Math.max(...allT, ...evT);
@@ -176,8 +181,22 @@ export function LabChart({ results, codes, events = [], overlay = false, from }:
                   <line x1={L} x2={W - R} y1={y(tv)} y2={y(tv)} stroke="var(--sep)" strokeDasharray="2 4" />
                 </g>
               ))}
-              {events.filter((e) => !from || e.date >= from).map((e, i) => {
+              {events.filter((e) => (!from || e.date >= from) && (!e.codes || group.some((s) => e.codes!.includes(s.code)))).map((e, i, arr) => {
                 const ex = x(new Date(`${e.date}T12:00:00`).getTime());
+                if (e.kind === 'tx') {
+                  // vários componentes no mesmo dia: rótulos empilhados
+                  const k = arr.slice(0, i).filter((o) => o.kind === 'tx' && o.date === e.date).length;
+                  const w = e.label.length * 6.2 + 12;
+                  const lx = Math.min(Math.max(ex, L + w / 2), W - R - w / 2);
+                  return (
+                    <g key={i} aria-label={`Transfusão ${e.label} em ${fmtBRShort(e.date)}`}>
+                      <title>{`${fmtBRShort(e.date)} · Transfusão ${e.label}`}</title>
+                      <line x1={ex} x2={ex} y1={T - 4} y2={H - B} stroke="var(--red)" strokeWidth="1.6" strokeDasharray="4 3" />
+                      <rect x={lx - w / 2} y={T - 22 - k * 18} width={w} height={16} rx={8} fill="var(--red)" />
+                      <text x={lx} y={T - 10.5 - k * 18} textAnchor="middle" className="chart-val">{e.label}</text>
+                    </g>
+                  );
+                }
                 return (
                   <g key={i}>
                     <title>{`${fmtBRShort(e.date)} · ${e.label}`}</title>
@@ -222,6 +241,10 @@ export function LabChart({ results, codes, events = [], overlay = false, from }:
                 <div className="small" style={{ padding: '4px 4px 2px' }}>
                   <b>{DISPLAY_LABEL[s.code] ?? s.code} {p.r.display}{p.r.unit === '%' ? '%' : ''}</b> · coleta {fmtBR(p.r.collectedDate)} {p.r.collectedTime ?? ''}
                   {pr && <> · anterior {pr.r.display} ({fmtBRShort(pr.r.collectedDate)})</>}
+                  {(() => {
+                    const tx = events.filter((e) => e.kind === 'tx' && e.codes?.includes(s.code) && (!pr || e.date >= pr.r.collectedDate) && e.date <= p.r.collectedDate);
+                    return pr && tx.length > 0 && <div style={{ color: 'var(--red)', fontWeight: 600 }}>Transfusão entre as coletas: {tx.map((e) => `${e.label} (${fmtBRShort(e.date)})`).join(', ')} · variação {brNumber(+(p.v - pr.v).toFixed(2))}</div>;
+                  })()}
                   {p.r.refText && <div className="faint tiny">VR: {p.r.refText}</div>}
                 </div>
               );

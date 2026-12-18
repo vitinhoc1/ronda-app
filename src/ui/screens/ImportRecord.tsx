@@ -1,3 +1,4 @@
+import { parseTransfusionText } from '../../core/transfusion';
 import { useState } from 'react';
 import { useApp, useStore } from '../ctx';
 import { AiNote, Field, NavBar } from '../components/ui';
@@ -213,7 +214,15 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
         }
       }
       if (apply.events && rec.census) {
-        for (const ev of rec.census.events) if (!adm.events.some((e) => e.date === ev.date && e.label === ev.label)) adm.events.push({ id: uid('ev_'), date: ev.date, label: ev.label });
+        for (const ev of rec.census.events) {
+          // "Transfusão: 2CH" → registro de hemotransfusão (componente + unidades), marcado nas curvas
+          const tx = /^Transfus/i.test(ev.label) ? parseTransfusionText(ev.label) : [];
+          if (tx.length) {
+            for (const t of tx) if (!(adm.transfusions ?? []).some((y) => y.date === ev.date && y.component === t.component && y.units === t.units)) (adm.transfusions ??= []).push({ id: uid('tx_'), date: ev.date, component: t.component, units: t.units, notes: 'Do censo', at: new Date().toISOString() });
+            continue;
+          }
+          if (!adm.events.some((e) => e.date === ev.date && e.label === ev.label)) adm.events.push({ id: uid('ev_'), date: ev.date, label: ev.label });
+        }
       }
       if (apply.evolutions) {
         for (const b of rec.blocks) {

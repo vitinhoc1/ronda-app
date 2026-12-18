@@ -10,6 +10,7 @@ import { currentLabs, formatLabLine } from '../../core/labs/format';
 import { formatImagingHeader } from '../../core/imaging';
 import { fmtBR, fmtDateTime, poDay, poLabel, safeLink, uid, upper } from '../../core/util';
 import { ProcedureEditor, VitalsExamEditor } from './editors';
+import { TransfusionCard } from './Transfusions';
 import { LinkField } from './ImportImaging';
 import { rangeFor } from '../../services/labIntegration';
 import { fetchForAdmission } from '../useLabPolling';
@@ -147,6 +148,8 @@ export function LabsTab({ a }: { a: Admission }) {
           </>
         ) : <Empty>Nenhum exame registrado.</Empty>}
       </div>
+
+      <TransfusionCard a={a} />
 
       {hist.length > 0 && (
         <>
