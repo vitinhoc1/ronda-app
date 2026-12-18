@@ -154,3 +154,21 @@ describe('censo: coluna EXAMES com gasometria e leitura imperfeita do OCR', () =
     expect(censusProcedureExams([{ name: 'GASTROSTOMIA + EDA', date: '2026-12-01' }])).toEqual(['01/12/2026 - EDA: realizada (sem descrição no censo)']);
   });
 });
+
+describe('censo: título de coluna não lido pelo OCR', () => {
+  it('coluna EXAMES sem título continua sendo lida (papel pela ordem padrão)', () => {
+    const header = fx.header.map((h) => (h === 'EXAMES' ? '' : h));
+    const rows = censusRows([fx.cells, ['C2'], header]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].cells.exames).toContain('08/12: HB 7,0');
+    const r = censusToRecord(rows[0], '2026-12-17');
+    expect(r.latest!.sections.labs!.split('\n')).toHaveLength(4);
+  });
+
+  it('dois títulos não lidos: ordem padrão por posição', () => {
+    const header = fx.header.map((h) => (h === 'EXAMES' || h === 'CASO:' ? '' : h));
+    const rows = censusRows([fx.cells, header]);
+    expect(rows[0].cells.caso).toContain('ACHADO CIRÚRGICO');
+    expect(rows[0].cells.exames).toContain('08/12');
+  });
+});

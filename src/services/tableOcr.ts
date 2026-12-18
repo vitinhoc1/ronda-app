@@ -85,7 +85,7 @@ export async function ocrTable(file: Blob, onProgress?: (msg: string) => void, l
   // É tabela se alguma linha tiver ao menos 3 colunas
   if (!grid.some((r) => r.length >= 3)) return undefined;
   const regions: { row: number; col: number; cell: GridCell }[] = [];
-  grid.forEach((r, ri) => r.forEach((cell, ci) => { if (inkOf(mask, w, cell) > 0.003) regions.push({ row: ri, col: ci, cell }); }));
+  grid.forEach((r, ri) => r.forEach((cell, ci) => { if (inkOf(mask, w, cell) > 0.0008) regions.push({ row: ri, col: ci, cell }); }));
   const texts = await recognizeRegions(bmp, regions.map((r) => ({ x: r.cell.x0 / s, y: r.cell.y0 / s, w: (r.cell.x1 - r.cell.x0) / s, h: (r.cell.y1 - r.cell.y0) / s })), (d, t) => onProgress?.(`Lendo a tabela: célula ${Math.min(d + 1, t)}/${t}`), low);
   const out = grid.map((r) => r.map(() => ''));
   regions.forEach((r, i) => { out[r.row][r.col] = texts[i].trim(); });

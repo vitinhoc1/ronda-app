@@ -50,7 +50,26 @@ function roleOf(cell: string): CensusRole | undefined {
 function headerRoles(row: string[]): (CensusRole | undefined)[] | undefined {
   const roles = row.map(roleOf);
   if (roles.filter(Boolean).length < 3 || row.some((c) => c.trim().length > 60)) return undefined;
-  return roles;
+  return fillRoles(roles);
+}
+
+/**
+ * Título de coluna que o OCR não leu (célula vazia ou ilegível, ex.: "EXAMES" em letra pequena):
+ * a coluna recebe o papel que falta, na ordem padrão do censo, em vez de ser descartada.
+ */
+export function fillRoles(roles: (CensusRole | undefined)[]): (CensusRole | undefined)[] {
+  const used = new Set(roles.filter(Boolean));
+  const missing = DEFAULT_ORDER.filter((r) => !used.has(r));
+  const empty = roles.map((r, i) => (r ? -1 : i)).filter((i) => i >= 0);
+  if (!missing.length || !empty.length) return roles;
+  const out = [...roles];
+  if (roles.length === DEFAULT_ORDER.length) {
+    // mesma quantidade de colunas do modelo: vale a posição
+    for (const i of empty) if (!used.has(DEFAULT_ORDER[i])) { out[i] = DEFAULT_ORDER[i]; used.add(DEFAULT_ORDER[i]); }
+    return out;
+  }
+  if (empty.length === missing.length) empty.forEach((i, k) => { out[i] = missing[k]; });
+  return out;
 }
 
 /**
