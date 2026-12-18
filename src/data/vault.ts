@@ -52,6 +52,8 @@ export interface SyncState {
   reconciledAt?: string;
   /** Todos os registros deste aparelho já foram reenviados no formato com dados associados. */
   aadPushed?: boolean;
+  /** Conferência única da nuvem inteira: registros no formato antigo legíveis são reenviados no novo. */
+  aadScan?: boolean;
   /** Reenvio único (migração), separado das alterações locais: id → data original. */
   resend?: Record<string, string>;
 }

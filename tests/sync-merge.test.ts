@@ -104,7 +104,7 @@ describe('robustez da sincronização', () => {
     row.data = JSON.stringify({ ...JSON.parse(good), ct: JSON.parse(good).ct.slice(0, -8) + 'AAAAAAA=' });
     await ePc.syncNow();
     expect(pc.s.sync?.status).toBe('error');
-    expect(pc.s.sync?.message).toMatch(/não puderam ser lidos/);
+    expect(pc.s.sync?.message).toMatch(/não abriram com a senha de criptografia/);
     expect(tasksOf(pc.s, a.id)).not.toContain('nova pendência');
     // corrigido na nuvem (ex.: senha certa de novo) → chega na próxima tentativa
     row.data = good;
@@ -153,5 +153,46 @@ describe('robustez da sincronização', () => {
     expect(tasksOf(pc.s, a.id)).not.toContain('gravação demorada');
     expect(await ePc.reconcile()).toBeGreaterThan(0);
     expect(tasksOf(pc.s, a.id)).toContain('gravação demorada');
+  }, 30000);
+});
+
+describe('formato antigo preso depois da migração (registros ilegíveis)', () => {
+  it('registro e exclusão no formato antigo são lidos, conferidos pelo id e reenviados; troca de id continua recusada', async () => {
+    const { sealJSON } = await import('../src/data/crypto');
+    const mock = createMockSupabase(ANON);
+    const { phone, pc, ePhone, ePc, a } = await pair(mock);
+    await ePhone.syncNow(); await ePc.syncNow(); await ePhone.syncNow();
+    const meta = mock.rows.find((r: { id: string }) => r.id === '__meta');
+    expect(JSON.parse(meta.data).aad).toBe(1); // espaço já no modo estrito
+
+    // aparelho com versão antiga grava sem dados associados (como os 121 registros presos)
+    const key = (ePhone as unknown as { key: CryptoKey }).key;
+    const old = (_id: string, v: unknown, k = 'patient') => sealJSON(key, { k, v, at: new Date().toISOString(), dev: 'aparelho-antigo' }).then((s) => JSON.stringify(s));
+    const p2 = { id: 'p_antigo', name: 'Paciente Formato Antigo Ficticio', createdAt: '2026-12-01T00:00:00.000Z' };
+    const put = async (id: string, data: string) => {
+      const i = mock.rows.findIndex((r: { id: string }) => r.id === id);
+      const owner = mock.rows[0].owner, space = mock.rows[0].space;
+      mock.bumpSeq(1);
+      const seq = Math.max(...mock.rows.map((r: { seq: number }) => r.seq)) + 1;
+      const row = { owner, space, id, seq, data, updated_at: new Date().toISOString() };
+      if (i >= 0) mock.rows[i] = row; else mock.rows.push(row);
+    };
+    await put('p_antigo', await old('p_antigo', p2));
+    await put('p_excluido', await old('p_excluido', null));
+    await put(a.patientId, await old(a.patientId, null)); // exclusão antiga de quem existe: não apaga
+    await put('p_trocado', await old('p_antigo', p2)); // conteúdo de outro id: recusado
+
+    await ePc.syncNow(); await ePc.syncNow();
+    expect(pc.s.patients.get('p_antigo')?.name).toBe('Paciente Formato Antigo Ficticio');
+    expect(pc.s.patients.has(a.patientId)).toBe(true);
+    expect(ePc.badCount()).toBe(1); // só o trocado
+    expect(pc.s.sync?.message).toMatch(/1 registro\(s\) no formato antigo/);
+    const row = (id: string) => JSON.parse(mock.rows.find((r: { id: string }) => r.id === id).data);
+    for (const id of ['p_antigo', 'p_excluido', a.patientId]) expect(row(id).a).toBe(1); // reenviados no formato novo
+    expect(row('p_trocado').a).toBeUndefined();
+    await ePhone.syncNow();
+    expect(phone.s.patients.get('p_antigo')?.name).toBe('Paciente Formato Antigo Ficticio');
+    expect(phone.s.patients.has(a.patientId)).toBe(true);
+    expect(ePhone.badCount()).toBe(1);
   }, 30000);
 });

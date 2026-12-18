@@ -296,6 +296,12 @@ export class SupabaseClient {
 interface SpaceMeta { v: 1; salt: string; iterations: number; check: Sealed; /** Registros cifrados com o id como dados associados; o formato antigo passa a ser recusado. */ aad?: 1 }
 /** Dados associados de um registro na nuvem: amarram o conteúdo ao ambiente e ao id. */
 const cloudAad = (space: string, id: string) => `ronda-cloud|${space}|${id}`;
+/** Registro no formato antigo pertence ao id da linha? (o próprio registro traz o id; configurações; exclusão) */
+export function legacyBelongs(id: string, env: { k: string; v: unknown }): boolean {
+  if (env.v === null) return true;
+  if (id === 'settings') return env.k === 'settings';
+  return typeof env.v === 'object' && (env.v as { id?: unknown }).id === id;
+}
 /** Diferença de relógio a partir da qual o app avisa. */
 const SKEW_WARN_MS = 2 * 60_000;
 /** Conferência completa da lista de registros da nuvem (pega gravações que terminaram fora de ordem). */
@@ -526,8 +532,12 @@ export class SyncEngine {
           await this.cycle();
           const bad = this.badCount();
           if (bad) {
-            const legacy = Object.values(this.state?.bad ?? {}).some((b) => b.legacy);
-            this.setStatus('error', `${bad} registro(s) da nuvem não puderam ser lidos. ${legacy ? 'Atualize o app no outro aparelho (formato antigo) ou ' : ''}Confira se a senha de criptografia foi trocada em outro aparelho (Ajustes → Sincronização → Entrar de novo).`);
+            const legacy = Object.values(this.state?.bad ?? {}).filter((b) => b.legacy).length;
+            const msg = [
+              bad - legacy ? `${bad - legacy} registro(s) da nuvem não abriram com a senha de criptografia deste aparelho: confira se ela foi trocada em outro aparelho (Ajustes → Sincronização → Entrar de novo).` : '',
+              legacy ? `${legacy} registro(s) no formato antigo não conferem com o próprio identificador e foram recusados por segurança; atualize o app em todos os aparelhos.` : '',
+            ].filter(Boolean).join(' ');
+            this.setStatus('error', msg);
           } else this.setStatus('ok', this.clockNote);
           void this.refreshPerms();
         } catch (e) {
@@ -562,16 +572,64 @@ export class SyncEngine {
   }
 
   private async seal(id: string, env: Envelope): Promise<string> { return JSON.stringify(await sealJSON(this.key!, env, cloudAad(this.meta.space, id))); }
-  /** Abre um registro da nuvem; 'legacy' = formato antigo recusado depois da migração. */
-  private async unseal(id: string, data: string): Promise<Envelope | 'legacy'> {
+  /**
+   * Abre um registro da nuvem. Formato antigo (sem dados associados): só é aceito se o conteúdo
+   * pertence ao próprio id (registro com o mesmo id, ou exclusão) e é reenviado no formato novo.
+   * 'legacy' = formato antigo que não passou nessa conferência (recusado depois da migração).
+   */
+  private async unseal(id: string, data: string): Promise<{ env: Envelope; old: boolean } | 'legacy'> {
     const s = JSON.parse(data) as Sealed;
-    if (!s.a && this.strict) return 'legacy';
-    return openJSON<Envelope>(this.key!, s, cloudAad(this.meta.space, id));
+    const env = await openJSON<Envelope>(this.key!, s, cloudAad(this.meta.space, id));
+    if (s.a) return { env, old: false };
+    if (this.strict && !legacyBelongs(id, env)) return 'legacy';
+    return { env, old: true };
+  }
+
+  /** Registro no formato antigo: reenviado (cifrado com o id) com a data original. */
+  private upgrade(id: string, env: Envelope) {
+    const st = this.state!;
+    if (st.pending[id]) return; // já será enviado no formato novo
+    this.legacyEnv.set(id, env);
+    (st.resend ??= {})[id] = env.at;
+  }
+  /** Conteúdo original dos registros antigos a reenviar (reenviado igual, só que cifrado com o id). */
+  private legacyEnv = new Map<string, Envelope>();
+
+  /**
+   * Uma vez por aparelho: percorre a nuvem inteira e reenvia no formato novo os registros antigos
+   * que este aparelho consegue ler, inclusive exclusões e registros que não estão neste aparelho
+   * (a migração só reenviava o que estava no aparelho naquele momento).
+   */
+  private async aadScan() {
+    const st = this.state!;
+    const space = this.meta.space;
+    let after = 0;
+    for (let guard = 0; guard < 1000; guard++) {
+      const list = await this.withToken((t) => this.client.listSince(t, space, after, 1000, this.owner));
+      const ids = list.filter((r) => !isSystemRow(r.id)).map((r) => r.id);
+      for (let i = 0; i < ids.length; i += 40) {
+        const rows = await this.withToken((t) => this.client.fetchRows(t, space, ids.slice(i, i + 40), this.owner));
+        const fresh: RemoteRow[] = [];
+        for (const row of rows) {
+          if (isSystemRow(row.id)) continue;
+          if ((JSON.parse(row.data) as Sealed).a) continue;
+          if (st.seen[row.id] !== row.seq) { fresh.push(row); continue; } // ainda não aplicado: segue o caminho normal
+          const r = await this.unseal(row.id, row.data).catch(() => undefined);
+          if (r && r !== 'legacy') this.upgrade(row.id, r.env);
+        }
+        await this.applyRows(fresh);
+      }
+      if (list.length < 1000) break;
+      after = list[list.length - 1].seq;
+    }
+    st.aadScan = true;
+    await this.persist();
   }
 
   private async cycle() {
     await this.retryBad();
     await this.pull();
+    if (!this.state!.aadScan) await this.aadScan();
     if (!this.state!.reconciledAt || Date.now() - Date.parse(this.state!.reconciledAt) > RECONCILE_MS) await this.reconcile();
     await this.push();
     await this.finishAadMigration();
@@ -618,7 +676,7 @@ export class SyncEngine {
   /** Depois de reenviar tudo no formato novo, marca o espaço para recusar o formato antigo. */
   private async finishAadMigration() {
     const st = this.state!;
-    if (st.aadPushed || Object.keys(st.pending).length || Object.keys(st.resend ?? {}).length) return;
+    if (st.aadPushed || !st.aadScan || Object.keys(st.pending).length || Object.keys(st.resend ?? {}).length) return;
     st.aadPushed = true;
     if (this.strict) return;
     const rows = await this.withToken((t) => this.client.fetchRows(t, this.meta.space, [META_ID], this.owner)).catch(() => []);
@@ -653,11 +711,17 @@ export class SyncEngine {
     const changes: { id: string; kind: Kind; value: unknown | null }[] = [];
     for (const row of rows) {
       if (isSystemRow(row.id)) continue;
-      let env: Envelope | 'legacy';
+      let r: { env: Envelope; old: boolean } | 'legacy';
       // ilegível (senha de criptografia trocada, conteúdo alterado): NÃO marca como visto; fica para nova tentativa e a tela avisa
-      try { env = await this.unseal(row.id, row.data); } catch { (st.bad ??= {})[row.id] = { seq: row.seq }; continue; }
-      if (env === 'legacy') { (st.bad ??= {})[row.id] = { seq: row.seq, legacy: true }; continue; }
+      try { r = await this.unseal(row.id, row.data); } catch { (st.bad ??= {})[row.id] = { seq: row.seq }; continue; }
+      if (r === 'legacy') { (st.bad ??= {})[row.id] = { seq: row.seq, legacy: true }; continue; }
+      const env = r.env;
       if (st.bad) delete st.bad[row.id];
+      if (r.old) {
+        // exclusão antiga de um registro que existe aqui: não apaga (não dá para confirmar a origem); reenvia o daqui
+        if (env.v === null && this.strict && this.store.recordOf(row.id)) { st.seen[row.id] = row.seq; (st.resend ??= {})[row.id] = this.now(); continue; }
+        this.upgrade(row.id, env);
+      }
       st.seen[row.id] = row.seq;
       if (env.dev === this.meta.deviceId && !st.pending[row.id]) continue; // é o nosso próprio envio
       const localAt = st.pending[row.id];
@@ -688,13 +752,16 @@ export class SyncEngine {
       for (const s of sent) {
         if (st.pending[s.id] === s.at) delete st.pending[s.id];
         if (st.resend) delete st.resend[s.id];
+        this.legacyEnv.delete(s.id);
       }
       await this.persist();
     };
     for (const id of ids) {
       const at = st.pending[id] ?? st.resend?.[id] ?? this.now();
       const rec = this.store.recordOf(id);
-      const env: Envelope = rec ? { k: rec.kind, v: rec.value, at, dev } : { k: 'patient', v: null, at, dev };
+      const orig = !st.pending[id] ? this.legacyEnv.get(id) : undefined;
+      if (!rec && !st.pending[id] && !orig) { if (st.resend) delete st.resend[id]; continue; } // reenvio sem conteúdo: nunca vira exclusão
+      const env: Envelope = orig && (orig.v === null || !rec) ? orig : rec ? { k: rec.kind, v: rec.value, at, dev } : { k: 'patient', v: null, at, dev };
       const data = await this.seal(id, env);
       batch.push({ id, data, at });
       size += data.length;
