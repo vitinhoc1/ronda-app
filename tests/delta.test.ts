@@ -51,7 +51,7 @@ describe('o que mudou desde a última visita', () => {
     expect(c.deltas.map((d) => d.code)).toEqual(['HB']);
     expect(c.rxNew).toEqual(['MEROPENEM']);
     expect(c.rxSuspended).toEqual(['CEFTRIAXONA']);
-    expect(c.outputs).toEqual(['16/12 DRENO PELVE: 250 mL (≥ 200), PURULENTO, subiu de 60 para 250 mL']);
+    expect(c.outputs).toEqual(['16/12 DRENO PELVE: 250 mL/24 h (≥ 200), PURULENTO, subiu de 60 para 250 mL']);
     expect(c.empty).toBe(false);
   });
   it('nada novo', () => {

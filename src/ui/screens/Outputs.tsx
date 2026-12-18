@@ -1,4 +1,4 @@
-// Aba Débitos: SNG, SVD e drenos em uso, com registro diário (24 h) e histórico.
+// Aba Débitos: SNG, SVD, drenos e ostomias em uso, com registro diário (de 24 h ou de 12 h) e histórico.
 import { useState } from 'react';
 import type { Admission, Device, ISODate, LabResult, OutputRecord } from '../../core/types';
 import { useApp, useStore } from '../ctx';
@@ -6,10 +6,10 @@ import { CopyBtn, Empty, Field } from '../components/ui';
 import { Icon } from '../components/Icon';
 import { LabChart } from '../components/Labs';
 import { DeviceEditor } from './editors';
-import { DIURESE_OPTS, diureseMlKgH, fmtMlKgH, fluidOn, fmtBH, ASPECTS, CATEGORY_LABEL, deviceDay, deviceLabel, formatOutput, outputCategory, outputDelta, outputDevices, outputOn, outputsOf, outputsText } from '../../core/outputs';
+import { DIURESE_OPTS, diureseMlKgH, outputHours, fmtMlKgH, fluidOn, fmtBH, ASPECTS, CATEGORY_LABEL, deviceDay, deviceLabel, formatOutput, outputCategory, outputDelta, outputDevices, outputOn, outputsOf, outputsText } from '../../core/outputs';
 import { fmtBR, uid, upper } from '../../core/util';
 
-type Draft = { ml: string; aspecto?: string; notes: string };
+type Draft = { ml: string; horas: 12 | 24; aspecto?: string; notes: string };
 /** Diurese do dia: volume, período (12 ou 24 h), peso (kg) e balanço. */
 type Fluid = { diurese?: string; ml: string; horas: 12 | 24; peso: string; bh: string };
 
@@ -20,7 +20,7 @@ export function OutputsTab({ a }: { a: Admission }) {
   const { active, removed } = outputDevices(a);
   const initial = (): Record<string, Draft> => Object.fromEntries(active.map((d) => {
     const r = outputOn(a, d.id, date);
-    return [d.id, { ml: r?.ml !== undefined ? String(r.ml) : '', aspecto: r?.aspecto, notes: r?.notes ?? '' }];
+    return [d.id, { ml: r?.ml !== undefined ? String(r.ml) : '', horas: r ? outputHours(r) : 24, aspecto: r?.aspecto, notes: r?.notes ?? '' }];
   }));
   const [draft, setDraft] = useState<Record<string, Draft>>(initial);
   const fluidInit = (): Fluid => { const f = fluidOn(a, date); return { diurese: f.diurese, ml: f.diureseMl !== undefined ? String(f.diureseMl) : '', horas: f.diureseHoras, peso: String(f.pesoKg ?? a.pesoKg ?? '').replace('.', ','), bh: f.balancoHidrico !== undefined ? String(f.balancoHidrico) : '' }; };
@@ -35,7 +35,7 @@ export function OutputsTab({ a }: { a: Admission }) {
   const dirty = fluidDirty || active.some((d) => {
     const r = outputOn(a, d.id, date);
     const x = draft[d.id];
-    return x && ((x.ml || '') !== (r?.ml !== undefined ? String(r.ml) : '') || (x.aspecto ?? '') !== (r?.aspecto ?? '') || x.notes !== (r?.notes ?? ''));
+    return x && ((x.ml || '') !== (r?.ml !== undefined ? String(r.ml) : '') || x.horas !== (r ? outputHours(r) : 24) || (x.aspecto ?? '') !== (r?.aspecto ?? '') || x.notes !== (r?.notes ?? ''));
   });
 
   const save = () => {
@@ -57,7 +57,7 @@ export function OutputsTab({ a }: { a: Admission }) {
         const ml = x.ml.trim() ? Number(x.ml.trim().replace(',', '.')) : undefined;
         if (ml === undefined && !x.aspecto && !x.notes.trim()) continue; // nada registrado: não cria registro
         const old = outputOn(a, d.id, date);
-        list.push({ id: old?.id ?? uid('out_'), deviceId: d.id, date, ml, aspecto: x.aspecto, notes: x.notes.trim() || undefined, at: now });
+        list.push({ id: old?.id ?? uid('out_'), deviceId: d.id, date, ml, ...(x.horas === 12 ? { horas: 12 as const } : {}), aspecto: x.aspecto, notes: x.notes.trim() || undefined, at: now });
       }
       adm.outputs = list;
       if (fluidDirty) {
@@ -76,7 +76,7 @@ export function OutputsTab({ a }: { a: Admission }) {
   };
 
   const remove = (d: Device) => {
-    if (!window.confirm(`Registrar retirada de ${deviceLabel(d)} em ${fmtBR(visitDate)}?`)) return;
+    if (!window.confirm(`Registrar ${outputCategory(d.kind) === 'ostomia' ? 'fechamento' : 'retirada'} de ${deviceLabel(d)} em ${fmtBR(visitDate)}?`)) return;
     store.updateAdmission(a.id, (adm) => { adm.devices = adm.devices.map((x) => (x.id === d.id ? { ...x, removedAt: visitDate } : x)); }, 'Dispositivo retirado');
   };
 
@@ -86,18 +86,18 @@ export function OutputsTab({ a }: { a: Admission }) {
     <div>
       <div className="card">
         <div className="flex wrap" style={{ alignItems: 'center', gap: 8 }}>
-          <label className="small muted" htmlFor="out-date">Débitos de 24 h em</label>
+          <label className="small muted" htmlFor="out-date">Débitos de</label>
           <input id="out-date" type="date" className="input" style={{ maxWidth: 170 }} value={date} max={visitDate} onChange={(e) => e.target.value && setDate(e.target.value)} />
           {copy && <span style={{ marginLeft: 'auto' }}><CopyBtn text={copy} label="Copiar débitos" /></span>}
         </div>
         <div className="tiny faint" style={{ marginTop: 6 }}>Registre apenas o que foi medido. Dias sem registro ficam em branco (não repete o valor anterior).</div>
       </div>
 
-      {active.length === 0 && <div className="card"><Empty>Nenhuma SNG, SVD ou dreno em uso.</Empty></div>}
+      {active.length === 0 && <div className="card"><Empty>Nenhuma SNG, SVD, dreno ou ostomia em uso.</Empty></div>}
 
       {active.map((d) => {
         const cat = outputCategory(d.kind)!;
-        const x = draft[d.id] ?? { ml: '', notes: '' };
+        const x: Draft = draft[d.id] ?? { ml: '', horas: 24, notes: '' };
         const set = (p: Partial<Draft>) => setDraft({ ...draft, [d.id]: { ...x, ...p } });
         const recs = outputsOf(a, d.id);
         const prev = recs.find((r) => r.date < date);
@@ -111,18 +111,21 @@ export function OutputsTab({ a }: { a: Admission }) {
                 <div className="tiny muted">{d.insertedAt ? `Desde ${fmtBR(d.insertedAt)}${day !== undefined && day >= 0 ? ` · D${day}` : ''}` : 'Data de instalação não informada'}</div>
               </div>
               <button className="btn sm" onClick={() => setDev(d.id)} aria-label={`Editar ${deviceLabel(d)}`}><Icon name="edit" size={14} /></button>
-              <button className="btn sm" onClick={() => remove(d)}>Retirado</button>
+              <button className="btn sm" onClick={() => remove(d)}>{cat === 'ostomia' ? 'Fechada' : 'Retirado'}</button>
             </div>
             <div className="grid2" style={{ marginTop: 8 }}>
-              <Field label="Débito (mL/24 h)" hint={prev ? `Anterior (${fmtBR(prev.date)}): ${formatOutput(prev) || '—'}` : undefined}>
+              <Field label={`Débito (mL/${x.horas} h)`} hint={prev ? `Anterior (${fmtBR(prev.date)}): ${formatOutput(prev) || '—'}` : undefined}>
                 <input className="input" inputMode="decimal" aria-label={`Débito ${deviceLabel(d)}`} value={x.ml} onChange={(e) => set({ ml: e.target.value })} placeholder="mL" />
               </Field>
-              <Field label="Observação"><input className="input" value={x.notes} onChange={(e) => set({ notes: e.target.value })} placeholder={cat === 'sng' ? 'Ex.: em sifonagem' : cat === 'svd' ? 'Ex.: grumos' : 'Ex.: em aspiração'} /></Field>
+              <Field label="Observação"><input className="input" value={x.notes} onChange={(e) => set({ notes: e.target.value })} placeholder={cat === 'sng' ? 'Ex.: em sifonagem' : cat === 'svd' ? 'Ex.: grumos' : cat === 'ostomia' ? 'Ex.: estoma corado' : 'Ex.: em aspiração'} /></Field>
+            </div>
+            <div className="chips" role="group" aria-label={`Período do débito de ${deviceLabel(d)}`} style={{ marginBottom: 6 }}>
+              {([24, 12] as const).map((h) => <button key={h} className={`chip ${x.horas === h ? 'on' : ''}`} onClick={() => set({ horas: h })}>{h} h</button>)}
             </div>
             <div className="chips" role="group" aria-label="Aspecto">
               {ASPECTS[cat].map((s) => <button key={s} className={`chip ${x.aspecto === s ? 'on' : ''}`} onClick={() => set({ aspecto: x.aspecto === s ? undefined : s })}>{s}</button>)}
             </div>
-            {delta !== undefined && <div className="tiny" style={{ marginTop: 6, color: delta > 0 ? 'var(--orange)' : 'var(--green)' }}>{delta > 0 ? '▲' : delta < 0 ? '▼' : '='} {delta > 0 ? '+' : ''}{delta} mL em relação ao registro anterior</div>}
+            {delta !== undefined && <div className="tiny" style={{ marginTop: 6, color: delta > 0 ? 'var(--orange)' : 'var(--green)' }}>{delta > 0 ? '▲' : delta < 0 ? '▼' : '='} {delta > 0 ? '+' : ''}{delta} mL em relação ao registro anterior de {x.horas} h</div>}
             <History a={a} d={d} recs={recs} />
           </div>
         );
@@ -132,7 +135,7 @@ export function OutputsTab({ a }: { a: Admission }) {
 
       {<button className="btn primary block" disabled={!dirty} onClick={save}><Icon name="check" size={18} /> Salvar débitos de {fmtBR(date)}</button>}
 
-      <button className="btn block" style={{ marginTop: 10 }} onClick={() => setDev(null)}><Icon name="plus" size={16} /> Adicionar SNG, SVD ou dreno</button>
+      <button className="btn block" style={{ marginTop: 10 }} onClick={() => setDev(null)}><Icon name="plus" size={16} /> Adicionar SNG, SVD, dreno ou ostomia</button>
 
       {removed.length > 0 && (
         <>
@@ -145,7 +148,7 @@ export function OutputsTab({ a }: { a: Admission }) {
           ))}
         </>
       )}
-      {dev !== undefined && <DeviceEditor a={a} dev={dev ? a.devices.find((x) => x.id === dev) : undefined} kinds={['SNG', 'SVD', 'Dreno tubular', 'Dreno de Blake', 'Dreno pigtail', 'Penrose', 'Dreno torácico']} onClose={() => setDev(undefined)} />}
+      {dev !== undefined && <DeviceEditor a={a} dev={dev ? a.devices.find((x) => x.id === dev) : undefined} kinds={['SNG', 'SVD', 'Dreno tubular', 'Dreno de Blake', 'Dreno pigtail', 'Penrose', 'Dreno torácico', 'Colostomia', 'Ileostomia']} onClose={() => setDev(undefined)} />}
     </div>
   );
 }
@@ -153,15 +156,20 @@ export function OutputsTab({ a }: { a: Admission }) {
 function History({ a, d, recs, open = false }: { a: Admission; d: Device; recs: OutputRecord[]; open?: boolean }) {
   const [show, setShow] = useState(open);
   if (!recs.length) return null;
-  const pts = recs.filter((r) => r.ml !== undefined).slice().reverse();
-  const code = upper(deviceLabel(d));
-  const results: LabResult[] = pts.map((r, i) => ({ id: `${d.id}${i}`, admissionId: a.id, code, name: code, value: r.ml!, display: String(r.ml), unit: 'mL', collectedDate: r.date, importedAt: '', status: 'final', source: 'manual' }));
+  // 12 h e 24 h em gráficos separados (volumes de períodos diferentes não se comparam)
+  const serie = (h: 12 | 24) => {
+    const pts = recs.filter((r) => r.ml !== undefined && outputHours(r) === h).slice().reverse();
+    const code = `${upper(deviceLabel(d))} ${h} H`;
+    return { code, results: pts.map((r, i): LabResult => ({ id: `${d.id}${h}${i}`, admissionId: a.id, code, name: code, value: r.ml!, display: String(r.ml), unit: 'mL', collectedDate: r.date, importedAt: '', status: 'final', source: 'manual' })) };
+  };
+  const s24 = serie(24), s12 = serie(12);
   return (
     <div style={{ marginTop: 8 }}>
       <button className="navbtn tiny" style={{ padding: 0, minHeight: 0 }} onClick={() => setShow(!show)}>{show ? 'Ocultar histórico' : `Histórico (${recs.length} dia${recs.length > 1 ? 's' : ''})`}</button>
       {show && (
         <>
-          {pts.length >= 2 && <LabChart results={results} codes={[code]} />}
+          {s24.results.length >= 2 && <LabChart results={s24.results} codes={[s24.code]} />}
+          {s12.results.length >= 2 && <LabChart results={s12.results} codes={[s12.code]} />}
           <div className="small" style={{ marginTop: 4 }}>
             {recs.map((r) => <div key={r.id} style={{ padding: '3px 0', borderTop: '0.5px solid var(--sep)' }}><b>{fmtBR(r.date)}</b> – {formatOutput(r) || '—'}</div>)}
           </div>

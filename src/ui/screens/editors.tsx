@@ -164,7 +164,7 @@ export function AntibioticEditor({ a, atb, onClose }: { a: Admission; atb?: Anti
   );
 }
 
-export function DeviceEditor({ a, dev, onClose, kinds = ['Dreno', 'SNG', 'SNE', 'SVD', 'CVC', 'PICC', 'Cateter', 'Gastrostomia', 'Estomia'] }: { a: Admission; dev?: Device; onClose: () => void; kinds?: string[] }) {
+export function DeviceEditor({ a, dev, onClose, kinds = ['Dreno', 'SNG', 'SNE', 'SVD', 'CVC', 'PICC', 'Cateter', 'Gastrostomia', 'Colostomia', 'Ileostomia', 'Estomia'] }: { a: Admission; dev?: Device; onClose: () => void; kinds?: string[] }) {
   const store = useStore();
   const { visitDate } = useApp();
   const [x, setX] = useState<Device>(dev ?? { id: uid('dv_'), kind: '', insertedAt: visitDate });

@@ -447,6 +447,8 @@ export interface OutputRecord {
   deviceId: string;
   date: ISODate;
   ml?: number;
+  /** Período do volume: 12 h; ausente = 24 h. */
+  horas?: 12;
   aspecto?: string;
   notes?: string;
   at: ISODateTime;

@@ -41,13 +41,13 @@ describe('débitos (SNG, SVD, drenos)', () => {
   });
   it('não repete débito de dia anterior como atual', () => {
     const a = base();
-    expect(outputLines(a, '2026-12-17')).toEqual(['- DRENO TUBULAR FID: 60 ML SEROSO']);
-    expect(outputsText(a, '2026-12-17')).toBe('DÉBITOS (17/12/2026):\n- DRENO TUBULAR FID: 60 ML SEROSO');
+    expect(outputLines(a, '2026-12-17')).toEqual(['- DRENO TUBULAR FID: 60 ML/24H SEROSO']);
+    expect(outputsText(a, '2026-12-17')).toBe('DÉBITOS (17/12/2026):\n- DRENO TUBULAR FID: 60 ML/24H SEROSO');
     expect(outputDelta(a, 'd1', '2026-12-17')).toBe(-50);
     expect(outputDelta(a, 'd2', '2026-12-17')).toBeUndefined();
     const dl = deviceLines(a, '2026-12-17');
     expect(dl.find((l) => l.includes('SNG'))).not.toContain('DÉBITO');
-    expect(dl.find((l) => l.includes('DRENO'))).toContain('DÉBITO 17/12/2026: 60 ML SEROSO');
+    expect(dl.find((l) => l.includes('DRENO'))).toContain('DÉBITO 17/12/2026: 60 ML/24H SEROSO');
   });
   it('internações antigas sem campo outputs continuam funcionando', () => {
     const a = { ...base(), outputs: undefined } as Admission;
@@ -75,5 +75,31 @@ describe('débitos (SNG, SVD, drenos)', () => {
     ];
     expect(fluidLines(a, '2026-12-17')).toEqual(['- DIURESE: PRESENTE 400 ML/12H (0,42 ML/KG/H)']);
     expect(fluidLines(a, '2026-12-16')).toEqual(['- DIURESE: 1500 ML/24H']); // dia sem peso: sem cálculo
+  });
+});
+
+describe('ostomia e débito de 12 h', () => {
+  it('ostomia tem débito; 12 h aparece no texto e só se compara com 12 h', async () => {
+    const { outputCategory, formatOutput, outputDelta } = await import('../src/core/outputs');
+    const { outputsOutOfRange } = await import('../src/core/changes');
+    expect(outputCategory('Ileostomia')).toBe('ostomia');
+    expect(outputCategory('Estomia')).toBe('ostomia');
+    expect(outputCategory('COLOSTOMIA EM FIE')).toBe('ostomia');
+    expect(outputCategory('Gastrostomia')).toBeUndefined();
+    expect(outputCategory('Cistostomia')).toBe('svd');
+    expect(formatOutput({ ml: 400, horas: 12, aspecto: 'Líquido' })).toBe('400 ML/12H LÍQUIDO');
+    const a = {
+      devices: [{ id: 'o', kind: 'Ileostomia', insertedAt: '2026-12-10' }],
+      outputs: [
+        { id: '1', deviceId: 'o', date: '2026-12-15', ml: 1200, at: '' },
+        { id: '2', deviceId: 'o', date: '2026-12-16', ml: 300, horas: 12 as const, at: '' },
+        { id: '3', deviceId: 'o', date: '2026-12-17', ml: 800, horas: 12 as const, at: '' },
+      ],
+      postOp: [],
+    } as never;
+    expect(outputDelta(a, 'o', '2026-12-17')).toBe(500); // 800 vs 300 (12 h), não vs 1200 (24 h)
+    expect(outputDelta(a, 'o', '2026-12-16')).toBeUndefined();
+    // alto débito: 800 mL em 12 h ≥ 750 (metade de 1500/24 h)
+    expect(outputsOutOfRange(a)).toEqual(['17/12 ILEOSTOMIA: 800 mL/12 h (≥ 750), subiu de 300 para 800 mL']);
   });
 });

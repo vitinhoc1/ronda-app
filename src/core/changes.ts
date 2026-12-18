@@ -5,7 +5,7 @@ import type { Admission, ImagingReport, ISODate, LabResult, Prescription } from 
 import { abnormality, formatLabLine, lineItems } from './labs/format';
 import { deltaAlerts, type DeltaAlert } from './labs/delta';
 import { comparePrescriptions } from './prescription';
-import { CATEGORY_LABEL, deviceLabel, fluidOn, outputCategory } from './outputs';
+import { CATEGORY_LABEL, deviceLabel, fluidOn, outputCategory, outputHours } from './outputs';
 import { fmtBR, upper } from './util';
 import { devicesToReview, type DeviceType } from './devices';
 
@@ -31,6 +31,8 @@ export const OUTPUT_LIMITS = {
   dreno: { maxMl: 200, aspects: ['HEMATICO', 'PURULENTO', 'BILIOSO', 'ENTERICO', 'QUILOSO'] },
   sng: { maxMl: 500, aspects: ['BORRA DE CAFE', 'SANGUINOLENTO', 'FECALOIDE'] },
   svd: { minMl: 500, aspects: ['COLURIA', 'HEMATURIA', 'TURVA'] },
+  // ostomia de alto débito: ≥ 1500 mL/24 h
+  ostomia: { maxMl: 1500, aspects: ['SANGUINOLENTO'] },
 };
 
 const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
@@ -44,11 +46,14 @@ export function outputsOutOfRange(a: Admission, since?: ISODate): string[] {
     if (!d || !cat) continue;
     const why: string[] = [];
     const lim = OUTPUT_LIMITS[cat];
-    if (r.ml !== undefined && 'maxMl' in lim && r.ml >= lim.maxMl) why.push(`${r.ml} mL (≥ ${lim.maxMl})`);
-    if (r.ml !== undefined && 'minMl' in lim && r.ml < lim.minMl) why.push(`${r.ml} mL (< ${lim.minMl})`);
+    // limites são de 24 h: registro de 12 h usa metade
+    const h = outputHours(r);
+    const per = (v: number) => (h === 12 ? v / 2 : v);
+    if (r.ml !== undefined && 'maxMl' in lim && r.ml >= per(lim.maxMl)) why.push(`${r.ml} mL/${h} h (≥ ${per(lim.maxMl)})`);
+    if (r.ml !== undefined && 'minMl' in lim && r.ml < per(lim.minMl)) why.push(`${r.ml} mL/${h} h (< ${per(lim.minMl)})`);
     if (r.aspecto && lim.aspects.some((x) => fold(r.aspecto!).includes(x))) why.push(upper(r.aspecto));
     // aumento de mais que o dobro em relação ao registro anterior do mesmo dispositivo
-    const prev = (a.outputs ?? []).filter((x) => x.deviceId === r.deviceId && x.date < r.date && x.ml !== undefined).sort((x, y) => (x.date < y.date ? 1 : -1))[0];
+    const prev = (a.outputs ?? []).filter((x) => x.deviceId === r.deviceId && x.date < r.date && x.ml !== undefined && outputHours(x) === h).sort((x, y) => (x.date < y.date ? 1 : -1))[0];
     if (cat !== 'svd' && r.ml !== undefined && prev?.ml !== undefined && prev.ml > 0 && r.ml >= prev.ml * 2 && r.ml - prev.ml >= 100) why.push(`subiu de ${prev.ml} para ${r.ml} mL`);
     if (why.length) out.push(`${fmtBR(r.date).slice(0, 5)} ${upper(deviceLabel(d)) || CATEGORY_LABEL[cat]}: ${[...new Set(why)].join(', ')}`);
   }
