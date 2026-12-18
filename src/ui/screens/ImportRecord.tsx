@@ -7,8 +7,10 @@ import { parseLabText } from '../../core/labs/parse';
 import { compareWithExisting } from '../../core/labs/merge';
 import { imagingEntryReport, splitImagingList, summarizeImaging, type ImagingEntry } from '../../core/imaging';
 import { bedLabel, identifyBed } from '../../core/beds';
+import { censusRows, censusToRecord, parseTSV, type CensusExtras, type CensusRow } from '../../core/census';
+import { similarity } from '../../core/patientList';
 import type { ClinicalInfo, Sex } from '../../core/types';
-import { fmtBR, nameKey, todayISO, uid } from '../../core/util';
+import { addDays, fmtBR, nameKey, todayISO, uid } from '../../core/util';
 import { Icon } from '../components/Icon';
 import { tap } from '../../services/haptics';
 
@@ -37,10 +39,22 @@ function AskDate({ value, onChange, evoDate, label }: { value: string; onChange:
   );
 }
 
+type Rec = ParsedRecord & { text: string; origin: 'texto' | 'pdf' | 'imagem'; census?: CensusExtras };
+
+/** Procedimentos a importar: os datados do censo ou os da seção PROCEDIMENTOS. */
+const procsOf = (rec: Rec) => rec.census ? rec.census.procedures : parseProcedures(rec.merged.procedimentos);
+/** Antibióticos: do censo ("VANCO D10/10" → início = data do censo − 9 dias) ou da seção ATB. */
+function atbOf(rec: Rec, refDate: string): { drug: string; start?: string; plannedDays?: number; note?: string }[] {
+  if (!rec.census) return parseAntibiotics(rec.merged.atb, refDate);
+  return rec.census.atb.map((x) => ({ drug: x.drug, start: x.day && refDate ? addDays(refDate, -(x.day - 1)) : undefined, plannedDays: x.planned, note: x.day ? `D${x.day}${x.planned ? `/${x.planned}` : ''} em ${refDate ? fmtBR(refDate) : '(data do censo)'}` : undefined }));
+}
+
 export function ImportRecord({ admissionId }: { admissionId?: string }) {
   const store = useStore();
   const { replace, toast, visitDate, ask } = useApp();
-  const [rec, setRec] = useState<(ParsedRecord & { text: string; origin: 'texto' | 'pdf' | 'imagem' }) | null>(null);
+  const [rec, setRec] = useState<Rec | null>(null);
+  /** Censo com vários pacientes: escolhe-se um por vez; os já importados ficam marcados. */
+  const [census, setCensus] = useState<{ rows: CensusRow[]; done: number[]; cur?: number; text: string; origin: 'texto' | 'pdf' | 'imagem' } | null>(null);
   const [apply, setApply] = useState<Record<string, boolean>>({});
   const [values, setValues] = useState<Record<string, string>>({});
   const [refDate, setRefDate] = useState('');
@@ -53,8 +67,24 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
   const [labGroups, setLabGroups] = useState<LabGroup[]>([]);
   const a = admissionId ? store.admissions.get(admissionId) : undefined;
 
-  const interpret = (text: string, origin: 'texto' | 'pdf' | 'imagem') => {
-    const r = parseRecord(text);
+  /** Texto/arquivo recebido: censo (tabela ou planilha colada) ou prontuário comum. */
+  const receive = (text: string, origin: 'texto' | 'pdf' | 'imagem', extra?: { tables?: string[][][] }) => {
+    const table = extra?.tables?.flat() ?? (origin === 'texto' ? parseTSV(text) : undefined);
+    const rows = table ? censusRows(table) : [];
+    if (!rows.length) { interpret(text, origin); return; }
+    const p = a ? store.patientOf(a) : undefined;
+    const mine = p ? rows.findIndex((r) => !!r.name && similarity(nameKey(r.name), nameKey(p.name)) >= 0.6) : -1;
+    if (rows.length === 1 || mine >= 0) { setCensus({ rows, done: [], cur: Math.max(0, mine), text, origin }); pickRow(rows, Math.max(0, mine), text, origin); return; }
+    setCensus({ rows, done: [], text, origin });
+  };
+  const pickRow = (rows: CensusRow[], i: number, text: string, origin: 'texto' | 'pdf' | 'imagem') => {
+    const r = censusToRecord(rows[i]);
+    setCensus((c) => (c ? { ...c, cur: i } : c));
+    interpret(r.latest?.raw ?? text, origin, r);
+  };
+
+  const interpret = (text: string, origin: 'texto' | 'pdf' | 'imagem', parsed?: ParsedRecord & { census?: CensusExtras }) => {
+    const r: ParsedRecord & { census?: CensusExtras } = parsed ?? parseRecord(text);
     const ap: Record<string, boolean> = {};
     const vals: Record<string, string> = {};
     for (const f of FIELD_MAP) {
@@ -70,6 +100,7 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
     ap.evolutions = r.blocks.some((b) => (b.date || r.blocks.length === 1) && (b.sections.evolucao || b.sections.condutas || b.sections.exameFisico));
     ap.procedures = !!r.merged.procedimentos;
     ap.atb = !!r.merged.atb;
+    ap.events = !!r.census?.events.length;
     ap.labs = r.blocks.some((b) => b.sections.labs);
     // Exames de sangue: separados pelas datas descritas; os sem data ficam aguardando a data
     const groups: LabGroup[] = [];
@@ -112,7 +143,7 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
       name: r.identification.name ?? '', age: r.identification.age?.toString() ?? '', sex: (r.identification.sex ?? '') as Sex,
       bed: r.identification.bed ?? '', atendimento: r.identification.atendimento ?? '', prontuario: r.identification.prontuario ?? '', admitDate: r.admitDate ?? '',
     });
-    setRec({ ...r, text, origin });
+    setRec({ ...r, text, origin, census: r.census });
   };
 
   const confirm = async () => {
@@ -150,16 +181,19 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
       if (!adm.admitDate && ident.admitDate) adm.admitDate = ident.admitDate;
       if (!adm.atendimento && ident.atendimento) adm.atendimento = ident.atendimento;
       if (apply.procedures) {
-        for (const p of parseProcedures(rec.merged.procedimentos)) {
+        for (const p of procsOf(rec)) {
           if (adm.procedures.some((x) => nameKey(x.name) === nameKey(p.name) && x.date === p.date)) continue;
           adm.procedures.push({ id: uid('pr_'), name: p.name, date: p.date, status: p.date && p.date <= refDate ? 'realizado' : 'programado', showInEvolution: true, history: [{ at: now, summary: 'Importado do prontuário' }] });
         }
       }
       if (apply.atb) {
-        for (const x of parseAntibiotics(rec.merged.atb, refDate)) {
+        for (const x of atbOf(rec, refDate)) {
           if (adm.antibiotics.some((y) => nameKey(y.drug) === nameKey(x.drug))) continue;
-          adm.antibiotics.push({ id: uid('ab_'), drug: x.drug, start: x.start, active: true });
+          adm.antibiotics.push({ id: uid('ab_'), drug: x.drug, start: x.start, plannedDays: x.plannedDays, active: true, notes: x.note });
         }
+      }
+      if (apply.events && rec.census) {
+        for (const ev of rec.census.events) if (!adm.events.some((e) => e.date === ev.date && e.label === ev.label)) adm.events.push({ id: uid('ev_'), date: ev.date, label: ev.label });
       }
       if (apply.evolutions) {
         for (const b of rec.blocks) {
@@ -204,16 +238,44 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
       }
     }
     tap('success');
-    toast(`Prontuário importado${labsN ? ` · ${labsN} exame(s)` : ''}${imgN ? ` · ${imgN} imagem(ns)` : ''}`);
+    toast(`${rec.census ? 'Censo' : 'Prontuário'} importado${labsN ? ` · ${labsN} exame(s)` : ''}${imgN ? ` · ${imgN} imagem(ns)` : ''}`);
+    // Censo com outros pacientes ainda não importados: volta para a lista
+    if (census && census.cur !== undefined && !admissionId) {
+      const done = [...census.done, census.cur];
+      if (census.rows.some((_, i) => !done.includes(i))) { setCensus({ ...census, done, cur: undefined }); setRec(null); return; }
+    }
     replace({ r: 'patient', id: admId, tab: 'prontuario' });
   };
+
+  if (!rec && census) {
+    return (
+      <div className="screen with-nav">
+        <NavBar title="Censo" back="Voltar" onBack={() => setCensus(null)} />
+        <p className="small muted" style={{ marginTop: 0 }}>{census.rows.length} paciente(s) encontrado(s) no censo. Toque em um para conferir e importar; depois volte para o próximo.</p>
+        <div className="list">
+          {census.rows.map((r, i) => {
+            const ex = r.name ? store.activeAdmissions().find((x) => similarity(nameKey(store.patientOf(x).name), nameKey(r.name!)) >= 0.6) : undefined;
+            return (
+              <button key={i} className="row" onClick={() => pickRow(census.rows, i, census.text, census.origin)}>
+                <Icon name={census.done.includes(i) ? 'check' : 'user'} />
+                <div className="grow"><b>{r.name ?? '(nome não lido)'}</b><div className="small muted">{[r.bed && `Leito ${r.bed}`, r.sector && `Setor ${r.sector}`, ex ? 'já cadastrado: atualiza o prontuário' : 'novo paciente'].filter(Boolean).join(' · ')}</div></div>
+                {census.done.includes(i) ? <span className="tag green">importado</span> : <Icon name="chevR" size={16} className="chev" />}
+              </button>
+            );
+          })}
+        </div>
+        <button className="btn block" style={{ marginTop: 10 }} onClick={() => { setShowRaw(!showRaw); }}>{showRaw ? 'Ocultar' : 'Ver'} texto reconhecido</button>
+        {showRaw && <div className="card mono pre small" style={{ marginTop: 8 }}>{census.text}</div>}
+      </div>
+    );
+  }
 
   if (!rec) {
     return (
       <div className="screen with-nav">
         <NavBar title="Importar prontuário" />
         {a && <div className="card tight"><b>{store.patientOf(a).name}</b> <span className="small muted">· {bedLabel(a.bedKey, store.settings.sectors, a.bedRaw)}</span></div>}
-        <SourcePicker onText={interpret} hint="Fotografe a tela do MeV (várias fotos de uma vez), importe PDF ou cole o texto. O Ronda separa as seções (HD, AP, HPMA, EF, condutas…), identifica as evoluções por data e mostra o que será alterado antes de salvar." />
+        <SourcePicker tables onText={(t, o, _n, extra) => receive(t, o, extra)} hint="Fotografe a tela do MeV (várias fotos de uma vez), importe PDF ou cole o texto. Também aceita o print do censo (tabela: identificação, caso, antecedentes, exames, dieta/ATB, conduta) ou as linhas copiadas da planilha. O Ronda separa as seções, identifica as datas e mostra o que será alterado antes de salvar." />
       </div>
     );
   }
@@ -230,11 +292,12 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
 
   return (
     <div className="screen with-nav">
-      <NavBar title="Conferir importação" back="Voltar" onBack={() => setRec(null)} right={<button className="navbtn bold" onClick={() => void confirm()}>Salvar</button>} />
+      <NavBar title="Conferir importação" back="Voltar" onBack={() => { setRec(null); if (census && (census.rows.length === 1 || admissionId)) setCensus(null); }} right={<button className="navbtn bold" onClick={() => void confirm()}>Salvar</button>} />
       <AiNote>Ronda AI distribuiu o conteúdo nas seções. Nada foi salvo ainda; informações existentes só são substituídas se você marcar.</AiNote>
+      {a && rec.identification.name && similarity(nameKey(rec.identification.name), nameKey(store.patientOf(a).name)) < 0.6 && <div className="err-note"><Icon name="alert" size={16} /> O documento é de <b>{rec.identification.name}</b>, e você está importando para <b>{store.patientOf(a).name}</b>. Confira antes de salvar.</div>}
       {rec.warnings.map((w, i) => <div key={i} className="warn-note"><Icon name="alert" size={16} /> {w}</div>)}
       <div className="card">
-        <Field label="Data de referência (evolução mais recente)" hint={datedBlocks.length ? `${datedBlocks.length} evolução(ões) datada(s): ${datedBlocks.map((b) => fmtBR(b.date)).join(', ')}` : 'Nenhuma data identificada no documento'}>
+        <Field label={rec.census ? 'Data do censo' : 'Data de referência (evolução mais recente)'} hint={rec.census ? 'O censo não traz a data: informe o dia a que ele se refere (conduta, evolução e dia do ATB usam esta data).' : datedBlocks.length ? `${datedBlocks.length} evolução(ões) datada(s): ${datedBlocks.map((b) => fmtBR(b.date)).join(', ')}` : 'Nenhuma data identificada no documento'}>
           <div className="flex">
             <input type="date" className="input" value={refDate} onChange={(e) => setRefDate(e.target.value)} />
             <button className="btn sm" onClick={() => setRefDate(visitDate)}>Visita</button>
@@ -290,8 +353,9 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
         {datedBlocks.length > 0 && check('evolutions', `Evoluções (${datedBlocks.length}) → histórico`, datedBlocks.map((b) => `${fmtBR(b.date)} ${b.time ?? ''} – ${(b.sections.evolucao ?? b.raw).slice(0, 80)}`).join('\n'))}
         {rec.latest?.sections.condutas && check('conduct', `Última conduta (${fmtBR(refDate)})`, rec.latest.sections.condutas)}
         {(rec.latest?.sections.exameFisico || rec.vitals) && check('exam', `Exame físico / SSVV de ${fmtBR(refDate)} (não serão usados como atuais em outras datas)`, [rec.vitals ? formatVitals(rec.vitals) : '', rec.latest?.sections.exameFisico ?? ''].filter(Boolean).join('\n'))}
-        {rec.merged.procedimentos && check('procedures', 'Procedimentos cirúrgicos', parseProcedures(rec.merged.procedimentos).map((p) => `${p.name}${p.date ? ` (${fmtBR(p.date)})` : ' (sem data)'}`).join('\n'))}
-        {rec.merged.atb && check('atb', 'Antibioticoterapia', parseAntibiotics(rec.merged.atb, refDate).map((x) => `${x.drug}${x.start ? ` desde ${fmtBR(x.start)}` : ''}`).join('\n'))}
+        {rec.merged.procedimentos && check('procedures', 'Procedimentos cirúrgicos', procsOf(rec).map((p) => `${p.name}${p.date ? ` (${fmtBR(p.date)})` : ' (sem data)'}`).join('\n'))}
+        {rec.merged.atb && check('atb', 'Antibioticoterapia', atbOf(rec, refDate).map((x) => `${x.drug}${x.note ? ` · ${x.note}` : ''}${x.start ? ` · início ${fmtBR(x.start)}` : ''}${rec.census && !refDate ? ' · informe a data do censo acima' : ''}`).join('\n'))}
+        {!!rec.census?.events.length && check('events', 'Eventos → marcadores das curvas', rec.census.events.map((e) => `${fmtBR(e.date)} ${e.label}`).join('\n'))}
         {labGroups.length > 0 && check('labs', 'Exames laboratoriais → aba Exames, separados pelas datas descritas (sem duplicar)', labNotes.filter((n) => !/sem data/i.test(n)).length ? `⚠️ ${labNotes.filter((n) => !/sem data/i.test(n)).join(' ')}` : undefined)}
         {apply.labs && labGroups.map((g, i) => (
           <div key={g.block} className="row" style={{ alignItems: 'flex-start', paddingLeft: 34 }}>

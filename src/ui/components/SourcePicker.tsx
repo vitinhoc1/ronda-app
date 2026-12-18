@@ -4,7 +4,7 @@ import { textFromFiles, type Origin } from '../../services/extract';
 import type { PdfTextItem } from '../../services/pdf';
 
 /** Seleção de origem: câmera, arquivos (PDF/imagens, vários) ou texto colado. */
-export function SourcePicker({ onText, hint, allowText = true }: { onText: (text: string, origin: Origin, fileName?: string, extra?: { pdfPages?: PdfTextItem[][] }) => void; hint?: string; allowText?: boolean }) {
+export function SourcePicker({ onText, hint, allowText = true, tables }: { onText: (text: string, origin: Origin, fileName?: string, extra?: { pdfPages?: PdfTextItem[][]; tables?: string[][][] }) => void; hint?: string; allowText?: boolean; /** Lê imagens com grade (censo) célula por célula. */ tables?: boolean }) {
   const [mode, setMode] = useState<'menu' | 'text'>('menu');
   const [text, setText] = useState('');
   const [busy, setBusy] = useState('');
@@ -17,9 +17,9 @@ export function SourcePicker({ onText, hint, allowText = true }: { onText: (text
     setErr('');
     setBusy('Preparando…');
     try {
-      const r = await textFromFiles([...list], setBusy);
+      const r = await textFromFiles([...list], setBusy, { tables });
       if (!r.text.trim()) throw new Error('Nenhum texto reconhecido. Tente uma foto mais nítida, com boa iluminação e enquadrada.');
-      onText(r.text, r.origin, r.names, { pdfPages: r.pdfPages });
+      onText(r.text, r.origin, r.names, { pdfPages: r.pdfPages, tables: r.tables });
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {

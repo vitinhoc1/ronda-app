@@ -1,10 +1,18 @@
 // Obtém texto de qualquer origem: texto colado, PDF (com ou sem camada de texto) ou imagens.
 import { pdfToImages, pdfToText, type PdfTextItem } from './pdf';
 import { recognizeImages } from './ocr';
+import { ocrTable } from './tableOcr';
 
 export type Origin = 'texto' | 'pdf' | 'imagem';
 
-export async function textFromFiles(files: File[], onProgress?: (msg: string) => void): Promise<{ text: string; origin: Origin; names: string; pdfPages?: PdfTextItem[][] }> {
+/** Tabela em texto legível (para "Ver texto reconhecido"). */
+export function tableText(t: string[][]): string {
+  return t.map((r) => r.map((c, i) => (c ? `[${i + 1}] ${c}` : '')).filter(Boolean).join('\n')).filter(Boolean).join('\n\n────────\n\n');
+}
+
+/** opts.tables: imagens com grade (print de planilha, como o censo) são lidas célula por célula. */
+export async function textFromFiles(files: File[], onProgress?: (msg: string) => void, opts: { tables?: boolean } = {}): Promise<{ text: string; origin: Origin; names: string; pdfPages?: PdfTextItem[][]; tables?: string[][][] }> {
+  const tables: string[][][] = [];
   const parts: string[] = [];
   const pdfPages: PdfTextItem[][] = [];
   let origin: Origin = 'imagem';
@@ -23,6 +31,11 @@ export async function textFromFiles(files: File[], onProgress?: (msg: string) =>
       origin = 'texto';
       parts.push(await f.text());
     } else {
+      if (opts.tables) {
+        onProgress?.(`Procurando tabela em ${f.name}…`);
+        const t = await ocrTable(f, onProgress).catch(() => undefined);
+        if (t) { tables.push(t); parts.push(tableText(t)); continue; }
+      }
       images.push(f);
     }
   }
@@ -30,5 +43,5 @@ export async function textFromFiles(files: File[], onProgress?: (msg: string) =>
     onProgress?.('Reconhecendo texto das imagens…');
     parts.push(await recognizeImages(images, (d, t, p) => onProgress?.(`OCR imagem ${Math.min(d + 1, t)}/${t} – ${Math.round(p * 100)}%`)));
   }
-  return { text: parts.join('\n\n'), origin, names: files.map((f) => f.name).join(', '), pdfPages: pdfPages.length ? pdfPages : undefined };
+  return { text: parts.join('\n\n'), origin, names: files.map((f) => f.name).join(', '), pdfPages: pdfPages.length ? pdfPages : undefined, tables: tables.length ? tables : undefined };
 }

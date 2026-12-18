@@ -55,3 +55,36 @@ export async function recognizeImages(files: Blob[], onProgress?: (done: number,
   }
   return out.join('\n\n');
 }
+
+/**
+ * Reconhece regiões (células de uma tabela) uma a uma: cada recorte é ampliado para o texto
+ * pequeno da planilha ficar legível e lido como bloco único de texto.
+ */
+export async function recognizeRegions(img: ImageBitmap, regions: { x: number; y: number; w: number; h: number }[], onProgress?: (done: number, total: number) => void): Promise<string[]> {
+  const w = await getWorker();
+  const out: string[] = [];
+  // Texto de planilha costuma ter 8–12 px: amplia até ~3x (limitado pelo tamanho do recorte)
+  const scale = Math.max(1, Math.min(3, 3600 / img.width));
+  await w.setParameters({ tessedit_pageseg_mode: '6' as never, preserve_interword_spaces: '1' });
+  try {
+    for (let i = 0; i < regions.length; i++) {
+      onProgress?.(i, regions.length);
+      const r = regions[i];
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(r.w * scale));
+      c.height = Math.max(1, Math.round(r.h * scale));
+      const ctx = c.getContext('2d')!;
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, c.width, c.height);
+      ctx.filter = 'grayscale(1) contrast(1.2)';
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, r.x, r.y, r.w, r.h, 0, 0, c.width, c.height);
+      const { data } = await w.recognize(c);
+      out.push(data.text);
+    }
+  } finally {
+    await w.setParameters({ tessedit_pageseg_mode: '3' as never, preserve_interword_spaces: '0' });
+  }
+  onProgress?.(regions.length, regions.length);
+  return out;
+}
