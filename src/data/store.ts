@@ -372,7 +372,9 @@ export class Store {
     if (!this.guard('bedChange')) return;
     this.updateAdmission(id, (a) => {
       if (a.bedKey === bedKey && a.bedRaw === bedRaw) return;
-      a.bedHistory.push({ at: new Date().toISOString(), from: a.bedKey ?? a.bedRaw, to: bedKey ?? bedRaw ?? '' });
+      // mesmo leito, só reconhecido agora (texto "1325 C" → leito 1325-C da configuração): não é transferência
+      const sameBed = !a.bedKey && !!bedKey && !!a.bedRaw && identifyBed(a.bedRaw, this.settings.sectors)?.key === bedKey;
+      if (!sameBed) a.bedHistory.push({ at: new Date().toISOString(), from: a.bedKey ?? a.bedRaw, to: bedKey ?? bedRaw ?? '' });
       a.bedKey = bedKey;
       a.bedRaw = bedKey ? undefined : bedRaw;
     });

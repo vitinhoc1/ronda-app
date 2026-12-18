@@ -7,7 +7,7 @@ import { Icon, Logo } from '../components/Icon';
 import { baseBedKey, bedConflicts, bedDisplay, bedKeyOf, splitBedKey } from '../../core/beds';
 import { taskCounts } from '../../core/tasks';
 import { abnormality } from '../../core/labs/format';
-import { addDays, ageFrom, dihDay, fmtBR, norm, poDay, poLabel, todayISO } from '../../core/util';
+import { addDays, ageFrom, dihDay, fmtBR, norm, poDay, poLabel, todayISO, toISODate } from '../../core/util';
 import type { Admission } from '../../core/types';
 import { tap } from '../../services/haptics';
 import { fetchAll } from '../useLabPolling';
@@ -249,7 +249,10 @@ function PatientRow({ a, conflict, crit, abn, delta }: { a: Admission; conflict:
   const lastSurg = a.procedures.filter((x) => x.status === 'realizado' && x.date).sort((x, y) => (x.date! < y.date! ? 1 : -1))[0];
   const po = lastSurg ? poDay(lastSurg.date, visitDate) : undefined;
   const visited = a.visitedDates.includes(visitDate);
-  const recentMove = a.bedHistory.length > 1 && a.bedHistory[a.bedHistory.length - 1].at.slice(0, 10) >= visitDate.slice(0, 10) && !visited;
+  // mudança de leito no dia da visita (data local, não UTC), até marcar visitado
+  const lastMove = a.bedHistory.length > 1 ? a.bedHistory[a.bedHistory.length - 1] : undefined;
+  const recentMove = lastMove && lastMove.from && toISODate(new Date(lastMove.at)) >= visitDate && !visited ? lastMove : undefined;
+  const bedName = (k?: string) => (k ? bedShort(k.includes('|') ? bedDisplay(k) : k) : '?');
   const bed = a.bedKey ? bedDisplay(a.bedKey) : a.bedRaw ?? '?';
   return (
     <button className="row" onClick={() => push({ r: 'patient', id: a.id })}>
@@ -261,7 +264,7 @@ function PatientRow({ a, conflict, crit, abn, delta }: { a: Admission; conflict:
         </div>
         <div className="flex wrap" style={{ gap: 4, marginTop: 3 }}>
           {conflict && <span className="tag red">Conflito de leito</span>}
-          {recentMove && <span className="tag purple">Transferido</span>}
+          {recentMove && <span className="tag purple" title={`Mudou de leito às ${new Date(recentMove.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`}>Transferido de {bedName(recentMove.from)}</span>}
           {devicesToReview(a, visitDate, store.settings.deviceReview).map((x) => <span key={x.d.id} className="tag orange" title="Reavaliar retirada">{(x.info.type === 'outro' ? x.d.kind : x.d.kind.split(/\s+/)[0]).toUpperCase()} {x.info.label}</span>)}
           {delta.length > 0 && <span className="tag red" title={delta.join('\n')}>Δ {delta.map((d) => d.split(' ')[0]).join(', ')}</span>}
           {crit > 0 && <span className="tag red">{crit} crítico{crit > 1 ? 's' : ''}</span>}
