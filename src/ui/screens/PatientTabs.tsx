@@ -11,7 +11,7 @@ import { currentLabs, formatLabLine } from '../../core/labs/format';
 import { formatImagingHeader } from '../../core/imaging';
 import { fmtBR, fmtDateTime, poDay, poLabel, safeLink, uid, upper } from '../../core/util';
 import { ProcedureEditor, VitalsExamEditor } from './editors';
-import { TransfusionCard } from './Transfusions';
+import { TransfusionCard, YearFixCard } from './Transfusions';
 import { LinkField } from './ImportImaging';
 import { rangeFor } from '../../services/labIntegration';
 import { fetchForAdmission } from '../useLabPolling';
@@ -136,6 +136,8 @@ export function LabsTab({ a }: { a: Admission }) {
           </div>
         </div>
       ))}
+
+      <YearFixCard a={a} labs={labs} />
 
       <div className="card">
         <div className="flex between">

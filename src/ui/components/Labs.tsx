@@ -109,6 +109,28 @@ const COLORS = ['#0a64ff', '#e5383b', '#22a447', '#ff9500', '#6e56cf', '#00a3bf'
 /** Evento na curva. `codes`: só nas curvas desses exames; kind 'tx' = hemotransfusão (marcador vermelho com a quantidade). */
 export interface ChartEvent { date: ISODate; label: string; codes?: string[]; kind?: 'tx' }
 
+/**
+ * Rótulos do eixo X: um por dia (duas coletas no mesmo dia não repetem "17/12"), sem encavalar —
+ * pula o que ficaria a menos de ~1 rótulo do anterior; a última data sempre aparece.
+ */
+export function xTicks(ts: number[], x: (t: number) => number, withYear: boolean): { t: number; label: string }[] {
+  const byDay = new Map<string, number>();
+  for (const t of [...ts].sort((a, b) => a - b)) { const d = isoLocal(t); if (!byDay.has(d)) byDay.set(d, t); }
+  const all = [...byDay].map(([d, t]) => ({ t, label: withYear ? `${fmtBRShort(d)}/${d.slice(2, 4)}` : fmtBRShort(d) }));
+  const gap = withYear ? 44 : 32;
+  const out: typeof all = [];
+  for (let i = 0; i < all.length; i++) {
+    const it = all[i];
+    const isLast = i === all.length - 1;
+    if (out.length && x(it.t) - x(out[out.length - 1].t) < gap) {
+      if (!isLast) continue;
+      out.pop(); // a data mais recente vence a anterior encavalada
+    }
+    out.push(it);
+  }
+  return out;
+}
+
 export function LabChart({ results, codes, events = [], overlay = false, from }: { results: LabResult[]; codes: string[]; events?: ChartEvent[]; overlay?: boolean; from?: ISODate }) {
   const [sel, setSel] = useState<{ code: string; i: number } | null>(null);
   const series = codes.map((code) => ({
@@ -129,6 +151,9 @@ export function LabChart({ results, codes, events = [], overlay = false, from }:
   let t0 = Math.min(...allT, ...evT), t1 = Math.max(...allT, ...evT);
   if (t0 === t1) { t0 -= 86400000; t1 += 86400000; }
   const x = (t: number) => L + ((t - t0) / (t1 - t0)) * (W - L - R);
+  // dados de anos diferentes: datas com o ano (dd/mm/aa), senão "17/12" de um ano e de outro se confundem
+  const multiYear = new Set([...allT, ...evT].map((t) => isoLocal(t).slice(0, 4))).size > 1;
+  const day = (iso: ISODate) => (multiYear ? `${fmtBRShort(iso)}/${iso.slice(2, 4)}` : fmtBRShort(iso));
 
   const charts = overlay ? [series] : series.map((s) => [s]);
   return (
@@ -160,7 +185,7 @@ export function LabChart({ results, codes, events = [], overlay = false, from }:
               </div>
               {group.length === 1 && prev && (
                 <span className="tiny muted">
-                  {last.v > prev.v ? '▲' : last.v < prev.v ? '▼' : '='} {brNumber(+(last.v - prev.v).toFixed(2))} vs {fmtBRShort(prev.r.collectedDate)}
+                  {last.v > prev.v ? '▲' : last.v < prev.v ? '▼' : '='} {brNumber(+(last.v - prev.v).toFixed(2))} vs {day(prev.r.collectedDate)}
                 </span>
               )}
             </div>
@@ -232,8 +257,8 @@ export function LabChart({ results, codes, events = [], overlay = false, from }:
                   )}
                 </g>
               ))}
-              {[...new Set(allT)].filter((_, i, arr) => arr.length <= 6 || i % Math.ceil(arr.length / 6) === 0).map((t) => (
-                <text key={t} x={x(t)} y={H - 10} textAnchor="middle">{fmtBRShort(isoLocal(t))}</text>
+              {xTicks(allT, x, multiYear).map(({ t, label }) => (
+                <text key={t} x={x(t)} y={H - 10} textAnchor="middle">{label}</text>
               ))}
             </svg>
             {sel && group.some((s) => s.code === sel.code) && (() => {

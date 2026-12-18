@@ -89,6 +89,19 @@ export function addDays(a: ISODate, n: number): ISODate {
   return dt.toISOString().slice(0, 10);
 }
 
+/**
+ * Ano de uma data curta ("17/12", sem ano) lida em relação a uma data de referência.
+ * Fica no ano da referência, a menos que caia muito no futuro (> 60 dias): aí é do ano anterior
+ * ("28/12" numa evolução de janeiro). Antes, qualquer data um dia depois da referência voltava
+ * um ano — exames de 17/12 importados com a visita em 11/12 viravam 2025.
+ */
+export const SHORT_DATE_FUTURE_DAYS = 60;
+export function shortDateYear(day: number, month: number, ref: ISODate): number {
+  const y = +ref.slice(0, 4);
+  const iso = `${y}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  return daysBetween(ref, iso) > SHORT_DATE_FUTURE_DAYS ? y - 1 : y;
+}
+
 /** Dia de internação hospitalar. */
 export function dihDay(admit: ISODate | undefined, ref: ISODate, admissionDayAs: 0 | 1 = 1): number | undefined {
   if (!admit) return undefined;

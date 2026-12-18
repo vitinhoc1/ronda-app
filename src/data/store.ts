@@ -518,6 +518,48 @@ export class Store {
     this.emit();
   }
 
+  /**
+   * Corrige o ano de exames/transfusões salvos um ano antes (datas curtas lidas com o ano errado).
+   * Só o que o usuário confirmou. Um resultado idêntico já salvo na data certa (mesmo exame, hora e valor)
+   * não é duplicado: a cópia com o ano errado sai.
+   */
+  fixYears(admId: string, shifts: { from: ISODate; to: ISODate; labIds: string[]; txIds: string[] }[]): { labs: number; tx: number; dup: number } {
+    let nl = 0, nt = 0, dup = 0;
+    const key = (l: LabResult, d: ISODate) => `${l.code}|${d}|${l.collectedTime ?? ''}|${l.sample ?? ''}|${l.display}`;
+    const have = new Set([...this.labs.values()].filter((l) => l.admissionId === admId).map((l) => key(l, l.collectedDate)));
+    for (const s of shifts) {
+      for (const id of s.labIds) {
+        const l = this.labs.get(id);
+        if (!l || l.admissionId !== admId || l.collectedDate !== s.from) continue;
+        if (have.has(key(l, s.to))) {
+          this.labs.delete(id);
+          this.markDeleted(id);
+          dup++;
+          continue;
+        }
+        this.labs.set(id, { ...l, collectedDate: s.to });
+        this.mark(id, 'lab');
+        nl++;
+      }
+    }
+    const txIds = new Set(shifts.flatMap((s) => s.txIds));
+    const to = new Map(shifts.flatMap((s) => s.txIds.map((id) => [id, s] as const)));
+    const a = this.admissions.get(admId);
+    if (a && txIds.size) {
+      this.updateAdmission(admId, (x) => {
+        x.transfusions = (x.transfusions ?? []).map((t) => {
+          const s = to.get(t.id);
+          if (!s || t.date !== s.from) return t;
+          nt++;
+          return { ...t, date: s.to };
+        });
+      });
+    }
+    this.log('Ano das datas corrigido', shifts.map((s) => `${s.from}→${s.to}`).join(', ') + ` · ${nl} exame(s), ${nt} transfusão(ões)${dup ? `, ${dup} duplicado(s) removido(s)` : ''}`, admId);
+    this.emit();
+    return { labs: nl, tx: nt, dup };
+  }
+
   addImaging(r: Omit<ImagingReport, 'id' | 'importedAt'>): ImagingReport {
     const full: ImagingReport = { ...r, id: uid('i_'), importedAt: new Date().toISOString() };
     this.imaging.set(full.id, full);

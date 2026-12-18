@@ -2,7 +2,7 @@
 // PDF ou de OCR. Determinístico, local e auditável: nada sai do aparelho.
 
 import type { ISODate, LabResult, LabStatus } from '../types';
-import { parseBRDate } from '../util';
+import { parseBRDate, shortDateYear } from '../util';
 import { findLabDef, LAB_BY_CODE, type LabDef } from './catalog';
 import { normalizeMVTable } from './mvTable';
 import { normalizeEvolutiveReport } from './evolutive';
@@ -269,12 +269,10 @@ export function parseLabText(
     ctx.sample = ordinal && n > 1 ? String(n) : undefined;
   };
 
-  // ano para datas curtas ("- 11/12: HB …"): o da data de referência; se ficar no futuro, ano anterior
+  // ano para datas curtas ("- 11/12: HB …"): o da data de referência; se ficar muito no futuro, ano anterior
   const refISO = opts.defaultDate ?? opts.refDate ?? new Date().toISOString().slice(0, 10);
   const fullShort = (d: string, m: string) => {
-    let y = +refISO.slice(0, 4);
-    const iso = `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
-    if (iso > refISO) y--;
+    const y = shortDateYear(+d, +m, refISO);
     return `${d.padStart(2, '0')}/${m.padStart(2, '0')}/${y}`;
   };
   for (const rawLine00 of lines) {

@@ -2,6 +2,7 @@
 // hematimétrico (valor medido antes e depois). Só valores medidos: nada é estimado ou interpretado.
 import type { HemoComponent, ISODate, LabResult, Transfusion } from './types';
 import { foldSameLength } from './labs/parse';
+import { shortDateYear } from './util';
 
 export const HEMO: Record<HemoComponent, { label: string; name: string; codes: string[] }> = {
   CH: { label: 'CH', name: 'Concentrado de hemácias', codes: ['HB', 'HT'] },
@@ -132,11 +133,9 @@ function lineDate(f: string, ref: ISODate): ISODate | undefined {
   if (!m) return undefined;
   const d = +m[1], mo = +m[2];
   if (d < 1 || d > 31 || mo < 1 || mo > 12) return undefined;
-  let y = m[3] ? (m[3].length === 2 ? 2000 + +m[3] : +m[3]) : +ref.slice(0, 4);
-  const iso = (yy: number) => `${yy}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-  // "28/12" lido em janeiro: é do ano anterior
-  if (!m[3] && iso(y) > ref) y--;
-  return iso(y);
+  // sem ano: o da referência ("28/12" lido em janeiro é do ano anterior)
+  const y = m[3] ? (m[3].length === 2 ? 2000 + +m[3] : +m[3]) : shortDateYear(d, mo, ref);
+  return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 }
 
 /**

@@ -7,7 +7,42 @@ import { DISPLAY_LABEL } from '../../core/labs/format';
 import { AutoText, Field, Sheet } from '../components/ui';
 import { Icon } from '../components/Icon';
 import { useApp, useStore } from '../ctx';
-import { fmtBR, uid } from '../../core/util';
+import { fmtBR, todayISO, uid } from '../../core/util';
+import { suspectYearShifts } from '../../core/yearFix';
+
+/**
+ * Datas salvas com o ano anterior (versões antigas liam "17/12" como do ano passado quando a data da
+ * visita era anterior). Mostra o que parece errado e só corrige com o toque do usuário.
+ */
+export function YearFixCard({ a, labs }: { a: Admission; labs: LabResult[] }) {
+  const store = useStore();
+  const { toast } = useApp();
+  const [hide, setHide] = useState(false);
+  const xs = suspectYearShifts(a, labs, todayISO());
+  if (hide || !xs.length) return null;
+  const nl = xs.reduce((n, x) => n + x.labIds.length, 0);
+  const nt = xs.reduce((n, x) => n + x.txIds.length, 0);
+  const fix = () => {
+    const r = store.fixYears(a.id, xs);
+    toast(`Ano corrigido: ${r.labs} exame(s)${r.tx ? `, ${r.tx} transfusão(ões)` : ''}${r.dup ? ` · ${r.dup} repetido(s) removido(s)` : ''}`);
+  };
+  return (
+    <div className="card" style={{ border: '1.5px solid var(--orange)' }} aria-label="Ano das datas">
+      <h3 style={{ color: 'var(--orange)' }}><Icon name="alert" size={15} /> Datas com o ano provavelmente errado</h3>
+      <div className="small">
+        {nl ? `${nl} exame(s)` : ''}{nl && nt ? ' e ' : ''}{nt ? `${nt} transfusão(ões)` : ''} com data um ano antes {a.admitDate ? `da internação (${fmtBR(a.admitDate)})` : 'das outras coletas'}. Na curva aparecem fora de ordem.
+      </div>
+      <ul className="small" style={{ margin: '6px 0', paddingLeft: 18 }}>
+        {xs.map((x) => <li key={x.from}><b>{fmtBR(x.from)}</b> → <b>{fmtBR(x.to)}</b> ({[x.labIds.length && `${x.labIds.length} exame(s)`, x.txIds.length && `${x.txIds.length} transfusão(ões)`].filter(Boolean).join(', ')})</li>)}
+      </ul>
+      <div className="flex" style={{ gap: 6 }}>
+        <button className="btn sm primary" onClick={fix}>Corrigir para {xs[0].to.slice(0, 4)}</button>
+        <button className="btn sm" onClick={() => setHide(true)}>Manter como está</button>
+      </div>
+      <div className="tiny faint" style={{ marginTop: 4 }}>Confira com o laudo. Só a data muda; valores não são alterados.</div>
+    </div>
+  );
+}
 
 const short = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
 const num = (v: number) => String(v).replace('.', ',');

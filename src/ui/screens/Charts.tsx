@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useApp, useStore } from '../ctx';
 import { NavBar, Empty } from '../components/ui';
 import { LabChart, type ChartEvent } from '../components/Labs';
-import { TxControl } from './Transfusions';
+import { TxControl, YearFixCard } from './Transfusions';
 import { txChartEvents } from '../../core/transfusion';
 import { LAB_BY_CODE, STANDARD_ORDER, LAB_DEFS } from '../../core/labs/catalog';
 import { DISPLAY_LABEL } from '../../core/labs/format';
@@ -35,6 +35,7 @@ export function ChartsScreen({ admissionId, codes }: { admissionId: string; code
   return (
     <div className="screen with-nav">
       <NavBar title={`Curvas · ${store.patientOf(a).name.split(' ')[0]}`} />
+      <YearFixCard a={a} labs={labs} />
       {!available.length ? <Empty>Sem resultados numéricos para gerar curvas.</Empty> : (
         <>
           <div className="chips" style={{ flexWrap: 'wrap', marginBottom: 8 }}>

@@ -3,7 +3,7 @@
 // os achados ALTERADOS e a conclusão; o laudo completo fica sempre disponível.
 
 import type { ImagingKind, ISODate } from './types';
-import { parseBRDate, upper } from './util';
+import { parseBRDate, shortDateYear, upper } from './util';
 import { stripHtml, foldSameLength } from './labs/parse';
 
 export interface ImagingSummary {
@@ -209,10 +209,8 @@ function entryDate(s: string, ref?: ISODate): ISODate | undefined {
   if (!m) return undefined;
   if (m[3]) return parseBRDate(`${m[1]}/${m[2]}/${m[3]}`);
   const refD = ref ?? new Date().toISOString().slice(0, 10);
-  let y = +refD.slice(0, 4);
-  const iso = (yy: number) => parseBRDate(`${m[1]}/${m[2]}/${yy}`);
-  if ((iso(y) ?? '') > refD) y--; // "28/12" numa evolução de janeiro é do ano anterior
-  return iso(y);
+  // "28/12" numa evolução de janeiro é do ano anterior
+  return parseBRDate(`${m[1]}/${m[2]}/${shortDateYear(+m[1], +m[2], refD)}`);
 }
 
 /**

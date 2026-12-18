@@ -5,7 +5,7 @@ import type { ISODate, PrescriptionCategory, PrescriptionItem, PrescriptionKind,
 import { foldSameLength } from './labs/parse';
 import { parseLabText } from './labs/parse';
 import { splitSections, type ParsedRecord, type SectionKey } from './prontuario';
-import { parseBRDate, todayISO } from './util';
+import { parseBRDate, shortDateYear, todayISO } from './util';
 import { abbrevsOf, lookup, type Abbrev } from './abbrev';
 
 export type CensusRole = 'ident' | 'caso' | 'antecedentes' | 'exames' | 'prescricao' | 'conduta';
@@ -128,15 +128,12 @@ export function parseTSV(text: string): string[][] | undefined {
 
 // ---------- Leitura de cada coluna ----------
 
-/** Data curta "22/11" com o ano mais recente que não fique no futuro. */
+/** Data curta "22/11" com o ano da referência (o anterior se cair muito no futuro). */
 export function shortDate(d: string, ref: ISODate = todayISO()): ISODate | undefined {
   const m = d.match(/(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?/);
   if (!m) return undefined;
   if (m[3] && m[3].length >= 2) return parseBRDate(`${m[1]}/${m[2]}/${m[3]}`);
-  let y = +ref.slice(0, 4);
-  const iso = (yy: number) => parseBRDate(`${m[1]}/${m[2]}/${yy}`);
-  if ((iso(y) ?? '') > ref) y--;
-  return iso(y);
+  return parseBRDate(`${m[1]}/${m[2]}/${shortDateYear(+m[1], +m[2], ref)}`);
 }
 
 /** Correções de OCR em texto todo em maiúsculas: "Ill" → "III", espaços repetidos. */
