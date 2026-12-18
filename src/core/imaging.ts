@@ -228,20 +228,24 @@ export function splitImagingList(input: string, ref?: ISODate): ImagingEntry[] {
   for (const raw of text.split('\n')) {
     const line = raw.replace(/^[\s#•*>●▪◦·-]+/, '').trim()
       // "15/12 (EXTERNO) : USG ABD TOTAL: …" → "15/12 - USG ABD TOTAL (EXTERNO): …"
-      .replace(/^(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\s*\(([^)]{1,25})\)\s*[:\-–]\s*([^:]{2,50}?)\s*:/, '$1 - $3 ($2):');
+      .replace(/^(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\s*\(([^)]{1,25})\)\s*[:\-–]\s*([^:]{2,50}?)\s*:/, '$1 - $3 ($2):')
+      // "AP (22/08/25) - …" na lista de exames é anatomopatológico
+      .replace(/^AP\b(?=\s*(?:\(|\d|[:\-–]))/i, 'ANATOMOPATOLÓGICO');
     if (!line) continue;
     const f = foldSameLength(line.toUpperCase());
     // "RX TORAX:" / "TC ABD C/C (16/12/2026):" / "16/12 - RX TORAX:" / "RX TORAX EM 16/12 -"
     const m = f.match(/^((?:\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\s*[-–:]?\s*)?[^:]{2,50}?)\s*[:–]\s*|^((?:\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\s*[-–]\s*)?[^-:]{2,50}?)\s+-\s+/);
-    const head = m ? (m[1] ?? m[2]) : undefined;
+    // linha curta só com o nome e a data ("13/11/2026 - TC ABD E PELVE", "COLONOSCOPIA 20/02/26"): o laudo vem nas linhas seguintes
+    const alone = f.length <= 60 && IMG_WORD.test(f) && SHORT_DATE.test(f) && !f.includes(':') && !/\s-\s.*\s-\s/.test(f) && !(m && IMG_WORD.test(m[1] ?? m[2] ?? '') && line.slice(m[0].length).trim()) ? f : undefined;
+    const head = alone ?? (m ? (m[1] ?? m[2]) : undefined);
     if (head && IMG_WORD.test(head) && !/^(CONCLUSAO|IMPRESSAO|REGIAO|ACHADOS|OBS)/.test(head)) {
       const date = entryDate(head, ref);
-      const label = line.slice(0, head.length)
+      const label = (alone ? line : line.slice(0, head.length))
         .replace(/\(?\s*(EM\s+)?\d{1,2}\/\d{1,2}(\/\d{2,4})?\s*\)?/gi, ' ')
         .replace(/^\s*[-–:]\s*|\s*[-–:]\s*$/g, '')
         .replace(/\s+/g, ' ')
         .trim();
-      out.push({ label: upper(label), date, lines: [line.slice(m![0].length).trim()] });
+      out.push({ label: upper(label), date, lines: !alone && m ? [line.slice(m[0].length).trim()] : [] });
     } else if (out.length) {
       out[out.length - 1].lines.push(line);
     } else {

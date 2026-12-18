@@ -1,0 +1,63 @@
+# CIRURGIA GERAL - SMU #
+
+- DIH: 18/12
+
+#HD: CA
+
+PACIENTE ONCOLÓGICA ENCAMINHADA VIA CROSS DE CIDADE VIZINHA, QUEIXA DE SAÍDA DE FEZES PELA VAGINA HÁ 4 DIAS. RELATA TAMBÉM DOR ABDOMINAL EM BAIXO VENTRE HÁ 4 MESES. REFERE DOR ESPORÁDICA, COM MELHORA AO USO DE TRAMADOL/PACO. NEGA DEMAIS SINTOMAS. REFERE QUE PASSOU EM ATENDIMENTO MEDICO NA ORIGEM, ONDE FOI REALIZADA TOMOGRAFIA, SENDO ENCAMINHADA À NOSSA UNIDADE. RELATA TAMBEM QUE NO AMBULATORIO FORAM SOLICITADOS RM, TC E EXAMES LABS, NAO SENDO REALIZADOS AINDA, ESTÁ AGUARDANDO SER CHAMADA. 
+
+# ANTECEDENTES:
+- DPE: HAS, DM, ANEMIA CRONICA
+- MEU: GLIFAGE, LOSARTANA
+- CIRURGIAS PRÉVIAS:  HEMICOLECTOMIA ESQUERDA VLP 26/02/2024
+- ALERGIAS: NEGA 
+- HÁBITOS E VÍCIOS: NEGA
+
+# AO EXAME FÍSICO:
+BEG; VIGIL; AUTO E ALO ORIENTADO; MCHAA; AFEBRIL;
+AR: MV + SEM RUÍDOS ADVENTÍCIOS;
+ACV: BRNF A 2T, SEM SOPROS AUDIVEIS; 
+ABDOME: RHA+; FLÁCIDO; INDOLOR A PALPAÇÃO SUPERFICIAL E PROFUNDA; SEM VISCEROMEGALIAS PALPÁVEIS; DB NEGATIVO; MURPHY AUSENTE; GIORDANO AUSENTE;
+MEMBROS: SEM EDEMAS; PANTURRILHAS LIVRES.
+TOQUE VAGINAL: NÃO REALIZADO, PACIENTE REFERE QUE JÁ FOI REALIZADO NO AMBULATÓRIO EM 22/09/2026 E NÃO QUER NO MOMENTO
+
+AP:
+> Reto: Adenocarcinoma moderadamente diferenciado (baixo grau) que invade até a serosa. 
+> Lesão polipoide colônica: Adenocarcinoma moderadamente diferenciado (baixo grau) que invade até a submucosa
+> Metástase em 2/20 linfonodos
+> Lesão polipoide retal representada por adenoma tubular com displasia de baixo grau
+> Margens cirúrgicas livres
+- T3pN1b
+>>> Realizou quimioterapia + radioterapia - com término em 2024. 
+
+# Exames Complementares: 
+26/11/24 - Tc de Abdome Total: Presença de hérnia de hiato. Fígado de contornos regulares, dimensão normal, parênquima homogêneo, sem lesões focais. Vesícula biliar em topografia habitual. Rins com coeficiente atenuação normal, sem sinais de dilatação pielocalicial e ureteral, ou de
+cálculos. Material cirúrgico abaixo do hilo renal esquerdo. Adrenais sem alterações. Não há sinais de líquido livre na cavidade. 
+Conclusão:- Tomografia Computadorizada de abdome superior evidencia:
+01- Hérnia de hiato.
+02- Doença arterial ateromatosa crônica.
+
+30/11/24 - RM de Abdome Total:
+Sinais de manipulação cirúrgica do tipo retossigmoidectomia com estrias teciduais de aspecto fibrogranular na região pré-sacral.
+Útero anterovertido, lateralizado à esquerda, com sinal heterogêneo a custa de nódulos miometriais intramurais, o maior intramural na parede anterior, medindo 1,6 cm.
+Uretra e vagina de aspecto normal. Não há evidência de líquido livre ou linfonodomegalias pélvicas.
+Conclusão: Sinais de manipulação cirúrgica do tipo retossigmoidectomia com estrias teciduais de aspecto fibrogranular na região pré-sacral. Miomatose uterina.
+
+13/11/2026 - TC ABD E PELVE
+SINAIS DE RETOSSIGMOIDECTOMIA COM ANASTOMOSE RETO-COLICA TERMINO LATERAL OBSERVANDO-SE FORMAÇAO DE DOIS TRAJETOS FISTULOSOS COM INCIO NA ANASTOMOSE. ESPESSAMENTO DIFUSO DAS ADRENAIS COM IMPRESSAO DE FORMACAO DE NODULO COM DENSIDADE DE PARTES MOLES NO CORPO DA ADRENAL ESQUERDA DE ASPECTO INESPECIFICO. SUGERE-SE RM
+
+COLONOSCOPIA (01/08/25) - estenose junto ao reto alto, altura da terceira válvula - provavel ponto de anastomose - realizado biópsia. 
+- AP ( 22/08/25) - Fragmentos superficiais de mucosa colonica com sinais de ulceração e presença de raras células monstrando atípicos de grau leve. a lesão é minimamente representada na amostra. 
+
+COLONOSCOPIA 20/02/26
+RETO EXAMINADO ATE ALTURA DA ANASTOMOSE COM LESAO ESTENOSANTE NAO TRANSPONIVEL AO
+Impressão Diagnóstica: 1 - COLONOSCOPIA INCOMPLETA - DE COLON OPERADO. 2 - ESTENOSE JUNTO AO RETO MEDIO, HA 10CM DO BA, TOCAVEL, ENDURECIDA COM ASPECTO INFILTRATIVO E FISTULIZANTE, NAO TRANSPONIVEL AO APARELHO - RECIDIVA TUMORAL??? - REALIZO BIOPSIAS NO LOCAL.
+
+# AP: 25/02/26 - 
+Conclusão: Fragmentos de mucosa retal exibindo moderado processo inflamatório crônico, em atividade, com criptite exsudativa e tecido de granulação. OBS: Ausência de sinais de malignidade nas amostras examinadas.
+
+# CONDUTA POR PRECEPTOR
+- INTERNO AOS CUIDADOS DA CG
+- Solicito RM de abdome total com contraste venoso, retal e vaginal 
+- Solicito tc de torax 
+- Solicito CEA

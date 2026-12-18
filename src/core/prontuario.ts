@@ -29,7 +29,7 @@ const HEADERS: [RegExp, SectionKey][] = [
   [/^EF\b|^E\.F\.|^(AO )?EXAME F[IÍ]SICO|^O\b|^OBJETIVO/, 'exameFisico'],
   [/^LABS?\b|^LABORAT[OÓ]RIO|^EXAMES LABORATORIAIS|^EXAMES DE LABORAT/, 'labs'],
   [/^EXAMES COMPLEMENTARES|^EXAMES DE IMAGEM|^IMAGEM|^COMPLEMENTARES/, 'complementares'],
-  [/^(CD|CONDUTAS?)( (ORIENTADA|DISCUTIDA|DEFINIDA|PROPOSTA|DISCUTIDO|ORIENTADO)S?\b[^:]{0,60}(?=:|$))?|^PLANO\b|^P\b/, 'condutas'],
+  [/^(CD|CONDUTAS?) (POR|COM|SEGUNDO|CONFORME)\b[^:]{0,60}(?=:|$)|^(CD|CONDUTAS?)( (ORIENTADA|DISCUTIDA|DEFINIDA|PROPOSTA|DISCUTIDO|ORIENTADO)S?\b[^:]{0,60}(?=:|$))?|^PLANO\b|^P\b/, 'condutas'],
   [/^PEND[EÊ]NCIAS?\b/, 'pendencias'],
 ];
 
@@ -76,7 +76,8 @@ export function splitEvolutions(text: string): ParsedEvolutionBlock[] {
   });
   if (!blocks.length) {
     // Sem cabeçalhos: bloco único; usa a primeira data "isolada" como referência
-    const dm = text.match(/(?:DATA|EM)\s*:?\s*(\d{1,2}\/\d{1,2}\/\d{2,4})/i);
+    // só "DATA: dd/mm/aaaa" ou linha que começa com "EM dd/mm/aaaa" — não "realizado no ambulatório em 22/09"
+    const dm = text.match(/\bDATA(?: D[AO] (?:EVOLU[CÇ][AÃ]O|ATENDIMENTO|VISITA))?\s*:\s*(\d{1,2}\/\d{1,2}\/\d{2,4})/i) ?? text.match(/^[\s#•*-]*EM\s*:?\s*(\d{1,2}\/\d{1,2}\/\d{2,4})\s*$/im);
     return [{ date: parseBRDate(dm?.[1]), sections: splitSections(text), raw: text }];
   }
   const out: ParsedEvolutionBlock[] = [];
@@ -173,6 +174,21 @@ export function splitSections(text: string): Partial<Record<SectionKey, string>>
       cur = 'interconsultas';
       continue;
     }
+    // "AP:" / "AP (22/08/25):" de anatomopatológico (laudo com data ou texto de patologia logo depois)
+    const apm = f.match(AP_PATO);
+    if (apm && (apm[1] || PATO_WORDS.test(foldSameLength(lines.slice(li, li + 4).join(' ').toUpperCase())))) {
+      const date = apm[1]?.replace(/[()\s]/g, '');
+      const body = line.slice(apm[0].length).replace(/^[\s:\-–]+/, '').trim();
+      add('complementares', `${date ? `${date} - ` : ''}ANATOMOPATOLÓGICO:${body ? ` ${body}` : ''}`);
+      cur = 'complementares';
+      continue;
+    }
+    // Parágrafo de história sem título logo depois da HD/DIH ("PACIENTE … REFERE … HÁ 4 DIAS"): é a HPMA
+    if ((cur === 'hd' || cur === 'dih' || cur === 'identificacao' || !cur) && !out.hpma && f.length >= 80 && NARRATIVE.test(f) && !HEADERS.some(([re]) => re.test(f) && /^[^:]{0,40}:/.test(f))) {
+      add('hpma', line);
+      cur = 'hpma';
+      continue;
+    }
     // Dentro do exame físico, "AP:" (ausculta pulmonar), "AC:" (cardíaca) etc. não são antecedentes
     if (cur === 'exameFisico' && /^(AP|AC|ACV|AR|ABD|EXT|NEURO|PELE)\s*:/.test(f)) {
       out.exameFisico = `${out.exameFisico ?? ''}\n${line}`.trim();
@@ -215,6 +231,12 @@ export function splitSections(text: string): Partial<Record<SectionKey, string>>
   }
   return out;
 }
+
+/** "AP:" de anatomopatológico, com data opcional: "AP:", "AP ( 22/08/25) -", "AP: 25/02/26 -". */
+const AP_PATO = /^(?:AP|A\.P\.|ANATOMOPATOL[OÓ]GICO|ANATOMO PATOL[OÓ]GICO|HISTOPATOL[OÓ]GICO)\s*(?:[:\-–]\s*)?(\(?\s*\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\s*\)?)?\s*[:\-–]?/;
+const PATO_WORDS = /ADENOCARCINOMA|CARCINOMA|NEOPLASIA|DISPLASIA|LINFONODO|MARGE(M|NS) CIRURGIC|FRAGMENTOS? DE|MUCOSA|MALIGNIDADE|ADENOMA|ATIPIA|CRIPTITE|GRANULOMA|METASTASE|INVADE|DIFERENCIADO|PT\d|T\d\s*P?N\d/;
+/** Linha de história clínica (narrativa), para reconhecer a HPMA sem título. */
+const NARRATIVE = /\b(PACIENTE|PCTE|PTE|REFERE|RELATA|QUEIXA|ENCAMINHAD[OA]|DEU ENTRADA|COMPARECE|ADMITID[OA]|INICIOU|HA \d+ (DIAS?|SEMANAS?|MESES|ANOS?|HORAS?))\b/;
 
 /** Linha que é só sinais vitais (≥ 2 parâmetros com número). */
 function isVitalsLine(f: string): boolean {

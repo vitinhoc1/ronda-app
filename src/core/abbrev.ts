@@ -154,6 +154,9 @@ PFC|plasma fresco congelado|lab
 CRIO|crioprecipitado|lab
 CP|concentrado de plaquetas|lab
 AP|antecedentes pessoais / anatomopatológico|geral
+DPE|doenças prévias (antecedentes pessoais)|geral
+MEU|medicações de uso contínuo|geral
+MUD|medicações de uso domiciliar|geral
 BX|biópsia|proc
 DIP|dipirona|med
 MORF|morfina|med
