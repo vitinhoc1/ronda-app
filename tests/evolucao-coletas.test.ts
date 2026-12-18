@@ -54,3 +54,12 @@ describe('evolução colada: antecedentes "DPE" e "MEU" fora da HPMA', () => {
     expect(r.blocks[0].sections.meds).toBe('METFORMINA 850MG');
   });
 });
+
+describe('evolução colada: CONTROLES → sinais vitais', () => {
+  it('faixas do período nos sinais vitais do dia', () => {
+    expect(parseRecord(txt).vitals).toEqual({ temp: '36,0–36,6', fc: '76–84', fr: '16–19', pas: '120–130', pad: '70–90', sat: '88–96', glic: '136' });
+  });
+  it('valor pontual continua pontual, com PAM calculada', () => {
+    expect(parseRecord('# SSVV: PA 120 X 80 | FC 92 | TAX 36,5').vitals).toEqual({ pas: '120', pad: '80', pam: '93', fc: '92', temp: '36,5' });
+  });
+});

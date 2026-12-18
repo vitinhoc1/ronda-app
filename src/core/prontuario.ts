@@ -269,8 +269,9 @@ export function parseVitals(text: string | undefined): VitalSigns | undefined {
   if (!text) return undefined;
   const f = foldSameLength(text);
   const v: VitalSigns = {};
-  const num = '(\\d+(?:[.,]\\d+)?)';
-  const g = (re: RegExp) => f.match(re)?.[1]?.replace('.', ',');
+  // valor único ("FC 92") ou faixa do período ("FC 76–84", dos controles): guardada como escrita
+  const num = '(\\d+(?:[.,]\\d+)?(?:\\s*[–—-]\\s*\\d+(?:[.,]\\d+)?)?)';
+  const g = (re: RegExp) => f.match(re)?.[1]?.replace(/\./g, ',').replace(/\s*[–—-]\s*/, '–');
   const pa = f.match(/\b(?:PA|P\.A\.|PRESSAO ARTERIAL)\s*:?\s*(\d{2,3})\s*[X/]\s*(\d{2,3})/);
   if (pa) { v.pas = pa[1]; v.pad = pa[2]; }
   v.pas ??= g(new RegExp(`\\bPAS\\s*:?\\s*${num}`));
@@ -323,9 +324,18 @@ export function parseIdentification(text: string): ParsedRecord['identification'
   return id;
 }
 
-/** Sinais vitais de um momento; resumo em faixas ("FC 52–61") não vira valor único. */
+function joinVitals(main?: VitalSigns, extra?: VitalSigns): VitalSigns | undefined {
+  if (!main) return extra;
+  if (!extra) return main;
+  const out: VitalSigns = { ...main };
+  for (const [k, v] of Object.entries(extra) as [keyof VitalSigns, string][]) if (v && !out[k]) out[k] = v;
+  // PAM do exame físico não combina com PAS/PAD de outra medida
+  if (main.pas && !main.pam) delete out.pam;
+  return out;
+}
+
+/** Sinais vitais da seção SSVV/CONTROLES; faixas ("FC 52–61") ficam como faixa, nunca um valor só. */
 function pointVitals(text: string | undefined): VitalSigns | undefined {
-  if (!text || /\d\s*[–—-]\s*\d/.test(text)) return undefined;
   return parseVitals(text);
 }
 
@@ -386,7 +396,8 @@ export function parseRecord(input: string): ParsedRecord {
     blocks,
     latest,
     merged,
-    vitals: pointVitals(latest?.sections.sinaisVitais ?? merged.sinaisVitais) ?? parseVitals((latest?.sections.exameFisico ?? merged.exameFisico ?? '').split('\n').slice(0, 2).join(' ')),
+    // CONTROLES/SSVV são os sinais vitais do dia (faixas como escritas); o exame físico só completa o que faltar
+    vitals: joinVitals(pointVitals(latest?.sections.sinaisVitais ?? merged.sinaisVitais), parseVitals((latest?.sections.exameFisico ?? merged.exameFisico ?? '').split('\n').slice(0, 2).join(' '))),
     warnings,
   };
 }

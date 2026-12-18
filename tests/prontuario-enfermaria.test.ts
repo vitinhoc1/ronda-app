@@ -23,9 +23,9 @@ describe('evolução de enfermaria colada', () => {
     expect(m.interconsultas).toMatch(/IC ANESTESIOLOGIA PELO DR FICTICIO B/);
     expect(m.condutas).not.toMatch(/IC CARDIOLOGIA/);
   });
-  it('CONTROLES em faixa não viram sinal vital pontual; usa os do exame físico', () => {
+  it('CONTROLES são os sinais vitais do dia, com as faixas como escritas (nunca um valor só)', () => {
     expect(m.sinaisVitais).toBeTruthy();
-    expect(r.vitals).toMatchObject({ pas: '140', pad: '70', fc: '50' });
+    expect(r.vitals).toEqual({ temp: '34,5–36,7', fc: '52–61', fr: '20', pas: '110–136', pad: '68–99', sat: '92–97', glic: '164' });
   });
   it('labs com datas curtas (dd/mm) separados por dia, sem conflitos', () => {
     const l = parseLabText(m.labs!, { defaultDate: '2026-12-17' });
