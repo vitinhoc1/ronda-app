@@ -20,8 +20,8 @@ export function outputCategory(kind: string): OutputCategory | undefined {
 export const ASPECTS: Record<OutputCategory, string[]> = {
   sng: ['Claro', 'Bilioso', 'Esverdeado', 'Borra de café', 'Sanguinolento', 'Fecaloide'],
   svd: ['Citrino', 'Concentrada', 'Colúria', 'Hematúria', 'Turva'],
-  dreno: ['Seroso', 'Serossanguinolento', 'Hemático', 'Purulento', 'Bilioso', 'Entérico', 'Quiloso'],
-  ostomia: ['Fezes formadas', 'Pastoso', 'Líquido', 'Bilioso', 'Com gases', 'Sanguinolento', 'Sem débito'],
+  dreno: ['Seroso', 'Serossanguinolento', 'Hemático', 'Seropurulento', 'Purulento', 'Bilioso', 'Entérico', 'Fecaloide', 'Quiloso'],
+  ostomia: ['Fezes formadas', 'Pastoso', 'Semilíquido', 'Líquido', 'Bilioso', 'Com gases', 'Sanguinolento', 'Sem débito'],
 };
 
 export const CATEGORY_LABEL: Record<OutputCategory, string> = { sng: 'SNG', svd: 'SVD', dreno: 'Dreno', ostomia: 'Ostomia' };

@@ -122,9 +122,7 @@ export function OutputsTab({ a }: { a: Admission }) {
             <div className="chips" role="group" aria-label={`Período do débito de ${deviceLabel(d)}`} style={{ marginBottom: 6 }}>
               {([24, 12] as const).map((h) => <button key={h} className={`chip ${x.horas === h ? 'on' : ''}`} onClick={() => set({ horas: h })}>{h} h</button>)}
             </div>
-            <div className="chips" role="group" aria-label="Aspecto">
-              {ASPECTS[cat].map((s) => <button key={s} className={`chip ${x.aspecto === s ? 'on' : ''}`} onClick={() => set({ aspecto: x.aspecto === s ? undefined : s })}>{s}</button>)}
-            </div>
+            <AspectPicker options={ASPECTS[cat]} value={x.aspecto} onChange={(v) => set({ aspecto: v })} label={`Aspecto ${cat === 'ostomia' ? 'da ostomia' : cat === 'dreno' ? 'do dreno' : `da ${CATEGORY_LABEL[cat]}`}`} />
             {delta !== undefined && <div className="tiny" style={{ marginTop: 6, color: delta > 0 ? 'var(--orange)' : 'var(--green)' }}>{delta > 0 ? '▲' : delta < 0 ? '▼' : '='} {delta > 0 ? '+' : ''}{delta} mL em relação ao registro anterior de {x.horas} h</div>}
             <History a={a} d={d} recs={recs} />
           </div>
@@ -150,6 +148,21 @@ export function OutputsTab({ a }: { a: Admission }) {
       )}
       {dev !== undefined && <DeviceEditor a={a} dev={dev ? a.devices.find((x) => x.id === dev) : undefined} kinds={['SNG', 'SVD', 'Dreno tubular', 'Dreno de Blake', 'Dreno pigtail', 'Penrose', 'Dreno torácico', 'Colostomia', 'Ileostomia']} onClose={() => setDev(undefined)} />}
     </div>
+  );
+}
+
+/** Aspecto: opções em várias linhas (todas visíveis) e "Outro" para digitar. */
+function AspectPicker({ options, value, onChange, label }: { options: string[]; value?: string; onChange: (v: string | undefined) => void; label: string }) {
+  const custom = !!value && !options.includes(value);
+  const [other, setOther] = useState(custom);
+  return (
+    <Field label={label}>
+      <div className="chips" role="group" aria-label={label} style={{ flexWrap: 'wrap' }}>
+        {options.map((o) => <button key={o} type="button" className={`chip ${value === o ? 'on' : ''}`} onClick={() => { setOther(false); onChange(value === o ? undefined : o); }}>{o}</button>)}
+        <button type="button" className={`chip ${other || custom ? 'on' : ''}`} onClick={() => { const v = !(other || custom); setOther(v); if (!v || !custom) onChange(undefined); }}>Outro…</button>
+      </div>
+      {(other || custom) && <input className="input" style={{ marginTop: 6 }} aria-label={`${label}: outro`} placeholder="Ex.: seropurulento com grumos" value={custom ? value : ''} onChange={(e) => onChange(e.target.value || undefined)} autoFocus={!custom} />}
+    </Field>
   );
 }
 

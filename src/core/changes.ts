@@ -28,7 +28,7 @@ export interface ChangesSince {
 
 /** Débito "fora do padrão" (destaque para conferir; não é diagnóstico). */
 export const OUTPUT_LIMITS = {
-  dreno: { maxMl: 200, aspects: ['HEMATICO', 'PURULENTO', 'BILIOSO', 'ENTERICO', 'QUILOSO'] },
+  dreno: { maxMl: 200, aspects: ['HEMATICO', 'PURULENTO', 'BILIOSO', 'ENTERICO', 'FECALOIDE', 'QUILOSO'] },
   sng: { maxMl: 500, aspects: ['BORRA DE CAFE', 'SANGUINOLENTO', 'FECALOIDE'] },
   svd: { minMl: 500, aspects: ['COLURIA', 'HEMATURIA', 'TURVA'] },
   // ostomia de alto débito: ≥ 1500 mL/24 h
