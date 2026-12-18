@@ -226,7 +226,9 @@ export function splitImagingList(input: string, ref?: ISODate): ImagingEntry[] {
     .replace(/\s+#+\s*$/gm, '');
   const out: { label: string; date?: ISODate; lines: string[] }[] = [];
   for (const raw of text.split('\n')) {
-    const line = raw.replace(/^[\s#•*>●▪◦·-]+/, '').trim();
+    const line = raw.replace(/^[\s#•*>●▪◦·-]+/, '').trim()
+      // "15/12 (EXTERNO) : USG ABD TOTAL: …" → "15/12 - USG ABD TOTAL (EXTERNO): …"
+      .replace(/^(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\s*\(([^)]{1,25})\)\s*[:\-–]\s*([^:]{2,50}?)\s*:/, '$1 - $3 ($2):');
     if (!line) continue;
     const f = foldSameLength(line.toUpperCase());
     // "RX TORAX:" / "TC ABD C/C (16/12/2026):" / "16/12 - RX TORAX:" / "RX TORAX EM 16/12 -"

@@ -214,6 +214,35 @@ function matchDefAt(rest: string, extra: { pattern: string; code: string }[]): {
 const URINE = /(?:^|[|;,\s])(URINA\s*(?:1|I|TIPO\s*(?:1|I))\b|EAS\b|SUMARIO DE URINA|URINALISE|PARCIAL DE URINA)/;
 const URINE_NOTE = 'Urina 1 (EAS) não foi importada como exame de sangue: confira no texto.';
 
+/** Itens que pertencem à Urina 1 (EAS) quando vêm logo depois dela. */
+const URINE_KEYS = /^(DENS\w*|D|PH|NIT\w*|BAC\w*|EST\w*|ESTERASE|SANG\w*|KET\w*|CORPOS?|CET\w*|PIG\w*|BIL\w*|NITRIT\w*|HB|HEMOGLOBINA|HEMAC\w*|HEMAT\w*|ERITRO\w*|LEUCO\w*|BACT\w*|PROT\w*|GLIC\w*|ASPECTO|COR|CILINDR\w*|CRISTA\w*|CEL\w*|MUCO|FILAMENT\w*|LEVEDUR\w*|UROBIL\w*|ALARANJAD\w*|AMAREL\w*|LIMPID\w*|TURV\w*|GRUMOS|FLORA|OXALATO\w*|URATO\w*|FOSFATO\w*)$/;
+
+/**
+ * Tira da linha só o trecho da Urina 1 (do nome até o último item urinário seguido). O sangue
+ * que vem depois na mesma linha ("URINA 1: DENS 1005 | … | BACT + | HB: 14,5 | HT: 42,3 …")
+ * continua: termina a urina o item repetido (HB de novo), um item que não é de urina ou a
+ * hemoglobina com valor numérico de sangue.
+ */
+function withoutUrine(line: string, start: number): string {
+  const rest = line.slice(start);
+  const sep = /\s*(?:[|;]|\s\/\s?)\s*/g;
+  const parts: { text: string; at: number }[] = [];
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = sep.exec(rest))) { parts.push({ text: rest.slice(last, m.index), at: last }); last = m.index + m[0].length; }
+  parts.push({ text: rest.slice(last), at: last });
+  const seen = new Set<string>();
+  for (let i = 1; i < parts.length; i++) {
+    const t = foldSameLength(parts[i].text.trim().toUpperCase());
+    if (!t) continue;
+    const key = t.split(/[\s:=]+/)[0];
+    const blood = /^(HB|HEMOGLOBINA|HT)$/.test(key) && /\d+[,.]\d/.test(t);
+    if (!URINE_KEYS.test(key) || seen.has(key) || blood) return line.slice(0, start) + rest.slice(parts[i].at);
+    seen.add(key);
+  }
+  return line.slice(0, start);
+}
+
 export function parseLabText(
   input: string,
   opts: { defaultDate?: ISODate; /** Só para completar o ano de datas curtas ("11/12"), sem datar resultados. */ refDate?: ISODate; aliases?: { pattern: string; code: string }[] } = {},
@@ -250,15 +279,17 @@ export function parseLabText(
   };
   for (const rawLine00 of lines) {
     const rawLine0 = rawLine00
-      .replace(/^(\s*[-•*]?\s*)(\d{1,2})\/(\d{1,2})(?![\d/])(?=\s*[:\-–]|\s+[A-Z])/i, (_m, pre: string, d: string, mo: string) => `${pre}${fullShort(d, mo)}`)
+      .replace(/^(\s*[-•*]?\s*)(\d{1,2})\/(\d{1,2})(?![\d/])(?=\s*[:\-–(]|\s+[A-Z])/i, (_m, pre: string, d: string, mo: string) => `${pre}${fullShort(d, mo)}`)
       .replace(/([|;]\s*[-•]?\s*)(\d{1,2})\/(\d{1,2})(?![\d/])(?=\s*:)/g, (_m, pre: string, d: string, mo: string) => `${pre}${fullShort(d, mo)}`);
     // Urina 1 / EAS na mesma linha do sangue ("… | URINA 1 … | LEUCO 27000"): leucócitos e hemácias
     // urinários não são do hemograma — ficam fora (o texto continua no documento).
     const um = foldSameLength(rawLine0).match(URINE);
     if (um && !warnings.includes(URINE_NOTE)) warnings.push(URINE_NOTE);
-    const rawLine = um ? rawLine0.slice(0, um.index) : rawLine0;
+    const rawLine = um ? withoutUrine(rawLine0, um.index! + um[0].indexOf(um[1])) : rawLine0;
     const line = rawLine.replace(/\s+$/, '');
     if (!line.trim()) continue;
+    // Curva/tendência ("TGO: 4650 > 2540 > 1886"): repete coletas anteriores, sem data — não é resultado
+    if (/^\s*[A-Z][\wÀ-ú ]{0,20}:?\s*-?[\d.,]+\s*(?:>|→|->|=>)\s*-?[\d.,]+/i.test(line)) continue;
     const folded = foldSameLength(line);
 
     // Contexto: status/correção

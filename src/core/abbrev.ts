@@ -141,6 +141,8 @@ ECOTT|ecocardiograma transtorácico|imagem
 ETE|ecocardiograma transesofágico|imagem
 ECG|eletrocardiograma / escala de coma de Glasgow|exame
 EAS|exame de urina tipo 1|lab
+NIT|nitrito (urina 1)|lab
+BAC|bactérias (urina 1)|lab
 HMG|hemograma|lab
 GASO|gasometria|lab
 GASOA|gasometria arterial|lab
