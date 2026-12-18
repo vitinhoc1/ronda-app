@@ -179,6 +179,14 @@ export function PrescriptionTab({ a }: { a: Admission }) {
 /** Frequências comuns para tocar (o campo continua livre). */
 const FREQ_CHIPS = ['CONTÍNUO', '4/4H', '6/6H', '8/8H', '12/12H', '1X/DIA', 'S/N'];
 
+/** Uma vez ao dia: "1X/DIA", "1X AO DIA", "24/24H", "DIARIO". */
+const ONCE = /^(1\s*X\s*(\/|AO|POR)?\s*DIA|24\s*\/\s*24\s*H|1\s*VEZ AO DIA|DIARI[OA])/;
+const ONCE_HOURS = ['06', '08', '09', '10', '12', '14', '16', '18', '20', '22', '00'];
+/** "6 14, 22h" → ["06h","14h","22h"]; "08:30" fica "08:30". */
+function parseTimes(s: string): string[] {
+  return s.trim().split(/[\s,;]+/).filter(Boolean).map((h) => (/^\d{1,2}h?$/i.test(h) ? h.replace(/h$/i, '').padStart(2, '0') + 'h' : h.toLowerCase()));
+}
+
 function ItemEditor({ item, onClose, onSave, onDelete }: { item: PrescriptionItem; onClose: () => void; onSave: (it: PrescriptionItem) => void; onDelete: () => void }) {
   const [text, setText] = useState(item.text);
   const [kind, setKind] = useState(item.kind);
@@ -188,16 +196,22 @@ function ItemEditor({ item, onClose, onSave, onDelete }: { item: PrescriptionIte
   const [freq, setFreq] = useState(item.frequency ?? '');
   const [times, setTimes] = useState((item.times ?? []).join(' '));
   const [cond, setCond] = useState(item.condition ?? '');
+  const once = kind !== 'continuo' && kind !== 'sn' && ONCE.test(foldSameLength(upper(freq.trim())));
   const save = () => {
     const t = upper(text.trim());
     if (!t) return onDelete();
     const freqEdited = upper(freq.trim()) !== (item.frequency ?? '');
+    const timesEdited = times.trim() !== (item.times ?? []).join(' ');
+    const parsedTimes = kind !== 'continuo' && kind !== 'sn' && times.trim() ? parseTimes(times) : undefined;
     const c = t === item.text || structured ? {} : classifyItem(t);
     const extra = structured ? {
       dose: upper(dose.trim()) || undefined, route: upper(route.trim()) || undefined, frequency: upper(freq.trim()) || undefined,
-      times: kind !== 'continuo' && times.trim() ? times.trim().split(/[\s,;]+/).map((h) => (/^\d{1,2}$/.test(h) ? h.padStart(2, '0') + 'h' : h.toLowerCase())) : undefined,
+      times: parsedTimes,
       condition: upper(cond.trim()) || undefined,
-    } : freqEdited ? { frequency: upper(freq.trim()) || undefined, ...(kind === 'continuo' ? { times: undefined } : {}) } : {};
+    } : {
+      ...(freqEdited ? { frequency: upper(freq.trim()) || undefined } : {}),
+      ...(timesEdited || kind === 'continuo' ? { times: parsedTimes } : {}),
+    };
     onSave({ ...item, ...c, ...extra, text: t, name: item.category === 'dieta' ? 'DIETA' : itemName(t), kind });
   };
   return (
@@ -210,7 +224,6 @@ function ItemEditor({ item, onClose, onSave, onDelete }: { item: PrescriptionIte
             <Field label="Quantidade"><input className="input" value={dose} onChange={(e) => setDose(e.target.value)} /></Field>
             <Field label="Via"><input className="input" value={route} onChange={(e) => setRoute(e.target.value)} /></Field>
           </div>
-          {kind !== 'continuo' && <Field label="Horários"><input className="input" placeholder="06 14 22" value={times} onChange={(e) => setTimes(e.target.value)} /></Field>}
           {kind === 'sn' && <Field label="Condição (se necessário)"><input className="input" value={cond} onChange={(e) => setCond(e.target.value)} /></Field>}
         </>
       )}
@@ -221,10 +234,19 @@ function ItemEditor({ item, onClose, onSave, onDelete }: { item: PrescriptionIte
             <button key={f} type="button" className={`chip ${upper(freq.trim()).startsWith(f) ? 'on' : ''}`} onClick={() => {
               setFreq(f);
               if (f === 'CONTÍNUO') { setKind('continuo'); setTimes(''); } else if (f === 'S/N') setKind('sn'); else if (kind === 'continuo' || kind === 'sn') setKind('horario');
+              if (f === '1X/DIA' && times.trim().split(/[\s,;]+/).length > 1) setTimes(''); // escolher um horário abaixo
             }}>{f === 'CONTÍNUO' ? 'Contínuo' : f}</button>
           ))}
         </div>
       </Field>
+      {once && (
+        <Field label="Horário (1x ao dia)">
+          <div className="chips" style={{ flexWrap: 'wrap' }} aria-label="Horário da dose diária">
+            {ONCE_HOURS.map((h) => <button key={h} type="button" className={`chip ${times.trim() === `${h}h` || times.trim() === h ? 'on' : ''}`} onClick={() => setTimes(`${h}h`)}>{h}h</button>)}
+          </div>
+        </Field>
+      )}
+      {kind !== 'continuo' && kind !== 'sn' && <Field label={once ? 'Outro horário' : 'Horários'}><input className="input" placeholder={once ? '09' : '06 14 22'} value={times} onChange={(e) => setTimes(e.target.value)} /></Field>}
       <button className="btn danger block" onClick={onDelete}><Icon name="trash" size={16} /> Remover item</button>
     </Sheet>
   );
