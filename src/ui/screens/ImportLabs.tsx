@@ -3,6 +3,8 @@ import { useApp, useStore } from '../ctx';
 import { AiNote, NavBar, Empty } from '../components/ui';
 import { SourcePicker } from '../components/SourcePicker';
 import { parseLabText, type ParsedLab } from '../../core/labs/parse';
+import { addPickedTransfusions, transfusionsInText, txPicks, type TxPick } from '../../core/transfusion';
+import { FoundTxReview } from './Transfusions';
 import { flagImplausible, hasLowConf } from '../../core/ocrFix';
 import { OcrReview } from '../components/OcrReview';
 import type { OcrExtra } from '../components/SourcePicker';
@@ -10,7 +12,7 @@ import { compareWithExisting, type MergeKind } from '../../core/labs/merge';
 import { collectionKey, collectionsOn, formatLabLine } from '../../core/labs/format';
 import { LAB_BY_CODE } from '../../core/labs/catalog';
 import { bedLabel } from '../../core/beds';
-import { fmtBR, nameKey, norm, todayISO } from '../../core/util';
+import { fmtBR, nameKey, norm, todayISO, uid } from '../../core/util';
 import { similarity } from '../../core/patientList';
 import type { LabResult } from '../../core/types';
 import { Icon } from '../components/Icon';
@@ -39,6 +41,8 @@ export function ImportLabs({ admissionId, integration }: { admissionId?: string;
   const [censusSel, setCensusSel] = useState<{ rows: CensusRow[]; origin: 'texto' | 'pdf' | 'imagem'; fileName?: string; x?: OcrExtra } | null>(null);
   const [censusNote, setCensusNote] = useState('');
   const [censusName, setCensusName] = useState('');
+  /** Hemotransfusão escrita junto dos exames ("15/12: 2CH | HB 8,0"). */
+  const [txp, setTxp] = useState<TxPick[]>([]);
 
   const build = (results: ParsedLab[], id: string) => {
     const decisions = compareWithExisting(results, store.labsOf(id));
@@ -82,6 +86,7 @@ export function ImportLabs({ admissionId, integration }: { admissionId?: string;
   const parseText = (text: string, origin: 'texto' | 'pdf' | 'imagem', fileName?: string, x?: OcrExtra, byName?: string) => {
     setOcr(x ?? {});
     const r0 = parseLabText(text, { aliases: store.settings.labAliases, refDate: visitDate });
+    setTxp(txPicks(transfusionsInText(text, visitDate)));
     // valor fora do possível ("HB 95") fica duvidoso: desmarcado e destacado, nunca aceito sozinho
     const r = { ...r0, results: flagImplausible(r0.results) };
     setWarnings(r.warnings);
@@ -123,6 +128,7 @@ export function ImportLabs({ admissionId, integration }: { admissionId?: string;
   const confirm = () => {
     if (!a || !src || !rows) return;
     if (missingDate) { toast('Informe a data da coleta dos resultados sem data'); return; }
+    if (txp.some((t) => t.include && !t.date)) { toast('Informe a data da transfusão marcada'); return; }
     const doc = store.addDoc({ admissionId: a.id, kind: 'lab', origin: src.origin === 'demo' || src.origin === 'integracao' ? 'integracao' : (src.origin as 'texto' | 'pdf' | 'imagem'), text: src.text, fileName: src.fileName });
     const list = included.map((r) => {
       const n = parseFloat(r.display.replace(/[<>≤≥=\s]/g, '').replace(/\./g, '').replace(',', '.'));
@@ -132,8 +138,10 @@ export function ImportLabs({ admissionId, integration }: { admissionId?: string;
     included.forEach((r, i) => { if (r.existingId) replace.set(i, r.existingId); });
     const n = store.addLabs(a.id, list as never, src.origin === 'demo' ? 'demo' : src.origin === 'integracao' ? 'integracao' : (src.origin as LabResult['source']), doc.id, replace);
     if (src.inboxId) store.removeFromInbox(src.inboxId);
+    let nTx = 0;
+    if (txp.some((t) => t.include)) store.updateAdmission(a.id, (adm) => { nTx = addPickedTransfusions(adm, txp, 'Do texto dos exames', () => uid('tx_')); }, 'Transfusão registrada pelo texto dos exames');
     tap('success');
-    toast(`${n} resultado(s) incorporado(s)`);
+    toast(`${n} resultado(s) incorporado(s)${nTx ? ` · ${nTx} transfusão(ões) registrada(s)` : ''}`);
     pop();
   };
 
@@ -177,6 +185,7 @@ export function ImportLabs({ admissionId, integration }: { admissionId?: string;
       {censusNote && <div className="warn-note"><Icon name="scan" size={16} />{censusNote}</div>}
       {textMismatch && <div className="err-note">Atenção: o nome encontrado no documento parece diferente do paciente selecionado. Confirme para evitar troca de pacientes.</div>}
       {warnings.map((w, i) => <div key={i} className="warn-note"><Icon name="alert" size={16} />{w}</div>)}
+      <FoundTxReview picks={txp} onChange={setTxp} existing={a?.transfusions} />
       {rows.some((r) => !r.p.collectedDate) && (
         <div className="card">
           <label className="field" style={{ margin: 0 }}>

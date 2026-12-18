@@ -2,7 +2,7 @@
 // hematimétrico (valor antes → depois, medidos) e atalho para as curvas com os marcadores.
 import { useState } from 'react';
 import type { Admission, HemoComponent, LabResult, Transfusion } from '../../core/types';
-import { HEMO, HEMO_ORDER, txLabel, txResponse, type TxResponse } from '../../core/transfusion';
+import { HEMO, HEMO_ORDER, txLabel, txResponse, type TxPick, type TxResponse } from '../../core/transfusion';
 import { DISPLAY_LABEL } from '../../core/labs/format';
 import { AutoText, Field, Sheet } from '../components/ui';
 import { Icon } from '../components/Icon';
@@ -104,8 +104,49 @@ export function TransfusionEditor({ a, tx, onClose }: { a: Admission; tx?: Trans
         <Field label="Data"><input type="date" className="input" value={x.date} onChange={(e) => setX({ ...x, date: e.target.value })} /></Field>
         <Field label="Hora (opcional)" hint="Separa coletas do mesmo dia antes/depois"><input type="time" className="input" value={x.time ?? ''} onChange={(e) => setX({ ...x, time: e.target.value || undefined })} /></Field>
       </div>
+      {!x.time && (
+        <Field label="Exames do mesmo dia (sem hora)">
+          <div className="chips">
+            <button className={`chip ${!x.beforeLabs ? 'on' : ''}`} onClick={() => setX({ ...x, beforeLabs: undefined })}>Colhidos antes da transfusão</button>
+            <button className={`chip ${x.beforeLabs ? 'on' : ''}`} onClick={() => setX({ ...x, beforeLabs: true })}>Colhidos depois (controle)</button>
+          </div>
+        </Field>
+      )}
       <Field label="Observações"><AutoText value={x.notes ?? ''} onChange={(v) => setX({ ...x, notes: v })} minRows={1} placeholder="Ex.: indicação, intercorrência" /></Field>
       {tx && store.can('deleteRecords') && <button className="btn danger block" onClick={() => { store.updateAdmission(a.id, (adm) => { adm.transfusions = (adm.transfusions ?? []).filter((y) => y.id !== tx.id); }, 'Transfusão excluída'); onClose(); }}>Excluir registro</button>}
     </Sheet>
+  );
+}
+
+/** Transfusões encontradas no texto importado: conferir data e marcar antes de registrar. */
+export function FoundTxReview({ picks, onChange, existing }: { picks: TxPick[]; onChange: (p: TxPick[]) => void; existing?: Transfusion[] }) {
+  if (!picks.length) return null;
+  const set = (i: number, patch: Partial<TxPick>) => onChange(picks.map((p, j) => (j === i ? { ...p, ...patch } : p)));
+  return (
+    <div className="card" style={{ borderLeft: '3px solid var(--red)' }} aria-label="Hemotransfusão encontrada no texto">
+      <h3 style={{ margin: 0 }}>🩸 Hemotransfusão no texto</h3>
+      <div className="small muted" style={{ margin: '4px 0 6px' }}>Marque as que foram feitas: entram na parte de transfusão (aba Exames) e nas curvas, com a data da linha.</div>
+      <div className="list">
+        {picks.map((p, i) => {
+          const dup = !!p.date && (existing ?? []).some((y) => y.date === p.date && y.component === p.component && y.units === p.units);
+          return (
+            <div key={i} className="row" style={{ alignItems: 'flex-start', padding: '6px 0' }}>
+              <input type="checkbox" checked={p.include && !dup} disabled={dup} onChange={(e) => set(i, { include: e.target.checked })} aria-label={`Registrar ${txLabel(p)}`} style={{ marginTop: 6 }} />
+              <div className="grow">
+                <div className="flex wrap" style={{ gap: 6, alignItems: 'center' }}>
+                  <b>{txLabel(p)}</b>
+                  <input type="date" className="input" style={{ width: 'auto', padding: '4px 8px' }} value={p.date} onChange={(e) => set(i, { date: e.target.value, include: !!e.target.value && p.include })} aria-label={`Data de ${txLabel(p)}`} />
+                  <button className={`chip ${p.beforeLabs ? 'on' : ''}`} onClick={() => set(i, { beforeLabs: !p.beforeLabs })} title="Define se os exames do mesmo dia contam como antes ou depois da transfusão">{p.beforeLabs ? 'exames do dia: pós-transfusão' : 'exames do dia: pré-transfusão'}</button>
+                  {dup && <span className="tag">já registrada</span>}
+                </div>
+                {!p.date && <div className="tiny" style={{ color: 'var(--red)' }}>Sem data no texto: informe a data.</div>}
+                {p.doubt && <div className="tiny" style={{ color: 'var(--orange)', fontWeight: 600 }}>Desmarcada: {p.doubt}.</div>}
+                <div className="tiny faint mono">{p.line.slice(0, 140)}</div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
   );
 }

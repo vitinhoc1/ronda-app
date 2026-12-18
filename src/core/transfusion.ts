@@ -45,6 +45,8 @@ export function parseTransfusionText(text: string): { component: HemoComponent; 
 }
 
 const tOf = (date: ISODate, time?: string) => `${date}T${time ?? '12:00'}`;
+/** Início da transfusão para comparar com as coletas (sem hora: meio-dia, ou 00:00 se foi antes das coletas do dia). */
+const txStart = (t: Pick<Transfusion, 'date' | 'time' | 'beforeLabs'>) => `${t.date}T${t.time ?? (t.beforeLabs ? '00:00' : '12:00')}`;
 
 export interface TxResponse { code: string; before?: LabResult; after?: LabResult; delta?: number }
 
@@ -54,8 +56,8 @@ export interface TxResponse { code: string; before?: LabResult; after?: LabResul
  * componente). Coleta do mesmo dia sem hora fica "antes" se a transfusão também não tem hora.
  */
 export function txResponse(t: Transfusion, labs: LabResult[], all: Transfusion[] = []): TxResponse[] {
-  const start = tOf(t.date, t.time);
-  const next = all.filter((x) => x.id !== t.id && x.component === t.component && tOf(x.date, x.time) > start).map((x) => tOf(x.date, x.time)).sort()[0];
+  const start = txStart(t);
+  const next = all.filter((x) => x.id !== t.id && x.component === t.component && txStart(x) > start).map((x) => txStart(x)).sort()[0];
   return HEMO[t.component].codes.map((code) => {
     const rs = labs.filter((r) => r.code === code && r.value !== null).sort((a, b) => (tOf(a.collectedDate, a.collectedTime) < tOf(b.collectedDate, b.collectedTime) ? -1 : 1));
     const before = rs.filter((r) => tOf(r.collectedDate, r.collectedTime) <= start).pop();
@@ -107,4 +109,82 @@ export function txHandoffLine(list: Transfusion[] | undefined, labs: LabResult[]
     return `${first.date.slice(8, 10)}/${first.date.slice(5, 7)} ${txDayLabel(g)}${resp}`;
   });
   return `🩸 TRANSFUSÃO: ${parts.join('; ')}`;
+}
+
+/** Transfusão encontrada no texto dos exames/evolução, para conferir antes de registrar. */
+export interface FoundTransfusion {
+  date?: ISODate;
+  component: HemoComponent;
+  units: number;
+  /** "PÓS 2 CH": as coletas do mesmo dia foram depois da transfusão. */
+  beforeLabs: boolean;
+  /** Motivo para não marcar sozinho (ex.: parece solicitação/reserva, "CP" sem contexto). */
+  doubt?: string;
+  /** Linha de onde veio. */
+  line: string;
+}
+
+const PLANNED = /\b(SOLICIT\w*|RESERV\w*|PROGRAM\w*|INDICAD\w*|INDICO|PRESCREV\w*|PRESCRIT\w*|AGUARD\w*|PEDIR|PEDID\w*|SE NECESS\w*|CRUZAD\w*|TIPAGEM|SN\b|S\/N|CASO\b|OFERTAR|PROGRAMAR|REPOR)\b/;
+const TX_CONTEXT = /\b(TRANSFUN\w*|TRANSFUS\w*|HEMOTRANSF\w*|RECEB\w*|BOLSAS?|POS|APOS|PLAQ\w*|CONCENTRADO)\b/;
+
+function lineDate(f: string, ref: ISODate): ISODate | undefined {
+  const m = f.match(/(?:^|[^\d/])(\d{1,2})\/(\d{1,2})(?:\/(\d{2}|\d{4}))?(?![\d/])/);
+  if (!m) return undefined;
+  const d = +m[1], mo = +m[2];
+  if (d < 1 || d > 31 || mo < 1 || mo > 12) return undefined;
+  let y = m[3] ? (m[3].length === 2 ? 2000 + +m[3] : +m[3]) : +ref.slice(0, 4);
+  const iso = (yy: number) => `${yy}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  // "28/12" lido em janeiro: é do ano anterior
+  if (!m[3] && iso(y) > ref) y--;
+  return iso(y);
+}
+
+/**
+ * Hemotransfusão escrita junto dos exames: "- 15/12: 2CH | HB 8,0", "16/12 (PÓS 2 CH): HB 8,4",
+ * "17/12: RECEBEU 1 CP", "RECEBEU 2 BOLSAS DE CH" (na linha de uma data). A data é a da própria
+ * linha ou, numa linha sem data, a da última linha datada acima. Solicitação/reserva ("SOLICITO 2 CH",
+ * "RESERVA 2 CH") e "CP" sem contexto de transfusão (pode ser comprimido) ficam como dúvida.
+ */
+export function transfusionsInText(text: string, ref: ISODate): FoundTransfusion[] {
+  const out: FoundTransfusion[] = [];
+  let cur: ISODate | undefined;
+  for (const raw of text.replace(/\r/g, '').split('\n')) {
+    const line = raw.trim();
+    if (!line) continue;
+    const f = foldSameLength(line.toUpperCase());
+    const d = lineDate(f, ref);
+    if (d) cur = d;
+    for (const t of parseTransfusionText(f)) {
+      const post = new RegExp(`\\b(POS|APOS)\\s*-?\\s*${t.units}\\s*(UI?|UNIDADES?|BOLSAS?)?\\s*(DE\\s+)?(CH|CP|PFC|CRIO|CONC|HEMAC|PLAQ|PLASMA)`).test(f);
+      let doubt: string | undefined;
+      if (PLANNED.test(f)) doubt = 'parece solicitação/reserva, não transfusão feita';
+      else if (t.component === 'CP' && !/CONCENTRADO|CPAF|AFERESE/.test(f) && !TX_CONTEXT.test(f)) doubt = '"CP" sem contexto de transfusão (pode ser comprimido)';
+      // "PÓS 2 CH" logo depois de "2 CH" (até 2 dias antes): é o controle daquela transfusão, não outra
+      const days = (a?: ISODate, b?: ISODate) => (a && b ? (Date.parse(b) - Date.parse(a)) / 86400000 : NaN);
+      if (post && out.some((o) => o.component === t.component && o.units === t.units && !o.doubt && days(o.date, cur) >= 0 && days(o.date, cur) <= 2)) continue;
+      out.push({ date: cur, component: t.component, units: t.units, beforeLabs: post, doubt, line });
+    }
+  }
+  // mesma linha/data/componente repetida (texto colado duas vezes): uma só
+  return out.filter((t, i) => out.findIndex((o) => o.date === t.date && o.component === t.component && o.units === t.units && o.line === t.line) === i);
+}
+
+/** Item a conferir na importação. */
+export type TxPick = FoundTransfusion & { include: boolean; date: string };
+
+export const txPicks = (found: FoundTransfusion[]): TxPick[] => found.map((t) => ({ ...t, include: !t.doubt && !!t.date, date: t.date ?? '' }));
+
+/**
+ * Registra as transfusões marcadas (sem duplicar a mesma data + componente + unidades já salva).
+ * Devolve quantas entraram.
+ */
+export function addPickedTransfusions(adm: { transfusions?: Transfusion[] }, picks: TxPick[], note: string, newId: () => string): number {
+  let n = 0;
+  for (const t of picks) {
+    if (!t.include || !t.date) continue;
+    if ((adm.transfusions ?? []).some((y) => y.date === t.date && y.component === t.component && y.units === t.units)) continue;
+    (adm.transfusions ??= []).push({ id: newId(), date: t.date, component: t.component, units: t.units, beforeLabs: t.beforeLabs || undefined, notes: note, at: new Date().toISOString() });
+    n++;
+  }
+  return n;
 }

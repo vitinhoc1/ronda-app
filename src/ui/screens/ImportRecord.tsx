@@ -1,4 +1,5 @@
-import { parseTransfusionText } from '../../core/transfusion';
+import { addPickedTransfusions, parseTransfusionText, transfusionsInText, txPicks, type TxPick } from '../../core/transfusion';
+import { FoundTxReview } from './Transfusions';
 import { useState } from 'react';
 import { useApp, useStore } from '../ctx';
 import { AiNote, Field, NavBar } from '../components/ui';
@@ -83,6 +84,8 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
   const [imgs, setImgs] = useState<ImgRow[]>([]);
   /** Exames de sangue de cada evolução: contagem por data descrita e, sem data, a data pedida ao usuário. */
   const [labGroups, setLabGroups] = useState<LabGroup[]>([]);
+  /** Hemotransfusão escrita nos exames da evolução ("15/12: 2CH | HB 8,0"). */
+  const [txp, setTxp] = useState<TxPick[]>([]);
   const a = admissionId ? store.admissions.get(admissionId) : undefined;
 
   /** Texto/arquivo recebido: censo (tabela ou planilha colada) ou prontuário comum. */
@@ -136,6 +139,9 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
       groups.push({ block: bi, byDate: [...by.entries()].sort(), undated, dateIn: '', evoDate: b.date ?? (r.blocks.length === 1 ? r.latest?.date : undefined) });
     });
     setLabGroups(groups);
+    // a lista de exames se repete entre evoluções de dias diferentes: cada transfusão uma vez
+    const found = r.blocks.flatMap((b) => (b.sections.labs ? transfusionsInText(b.sections.labs, b.date ?? r.latest?.date ?? visitDate) : []));
+    setTxp(txPicks(found.filter((t, i) => found.findIndex((o) => o.date === t.date && o.component === t.component && o.units === t.units && (o.date || o.line === t.line)) === i)));
     // Cada exame da seção EXAMES COMPLEMENTARES vira um laudo, com a data do exame
     // (escrita junto ao nome) ou a da evolução; repetidos entre evoluções ficam só na primeira.
     const single0 = r.blocks.length === 1;
@@ -175,6 +181,7 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
     const noDateImg = apply.imaging ? imgs.filter((e) => e.include && !e.dateIn) : [];
     if (noDateImg.length) { toast(`Informe a data do exame de imagem: ${noDateImg.map((e) => e.label).join(', ')}`); return; }
     if (apply.labs && labGroups.some((g) => g.undated.length && !g.dateIn)) { toast('Informe a data dos exames laboratoriais sem data'); return; }
+    if (apply.labs && txp.some((t) => t.include && !t.date)) { toast('Informe a data da transfusão marcada'); return; }
     let id = a?.id;
     if (!id) {
       if (!ident.name.trim()) { toast('Informe o nome do paciente'); return; }
@@ -214,6 +221,7 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
           adm.antibiotics.push({ id: uid('ab_'), drug: x.drug, start: x.start, plannedDays: x.plannedDays, active: true, notes: x.note });
         }
       }
+      if (apply.labs && txp.some((t) => t.include && t.date)) addPickedTransfusions(adm, txp, 'Do texto da evolução', () => uid('tx_'));
       if (apply.events && rec.census) {
         for (const ev of rec.census.events) {
           // "Transfusão: 2CH" → registro de hemotransfusão (componente + unidades), marcado nas curvas
@@ -415,6 +423,7 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
             </div>
           </div>
         ))}
+        {apply.labs && txp.length > 0 && <div style={{ padding: '6px 0 6px 34px' }}><FoundTxReview picks={txp} onChange={setTxp} existing={a?.transfusions} /></div>}
         {rec.merged.interconsultas && <div className="row"><div className="grow"><div className="small"><b>Interconsultas</b> <span className="muted">(ficam no texto da evolução importada)</span></div><div className="muted small pre">{rec.merged.interconsultas.slice(0, 400)}</div></div></div>}
         {imgs.length > 0 && check('imaging', `Exames complementares (${imgs.length}) → aba Imagem, um a um com a data do exame`)}
         {apply.imaging && imgs.map((e, i) => {

@@ -249,6 +249,8 @@ export interface Transfusion {
   component: HemoComponent;
   /** Número de unidades/bolsas (1 CH, 2 CH…). */
   units: number;
+  /** Feita antes das coletas do mesmo dia ("PÓS 2 CH: HB 8,4"), quando não há hora. */
+  beforeLabs?: boolean;
   notes?: string;
   at: ISODateTime;
 }

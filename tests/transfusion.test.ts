@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseTransfusionText, txChartEvents, txDayLabel, txLine, txResponse } from '../src/core/transfusion';
+import { addPickedTransfusions, parseTransfusionText, transfusionsInText, txChartEvents, txDayLabel, txLine, txPicks, txResponse } from '../src/core/transfusion';
 import type { LabResult, Transfusion } from '../src/core/types';
 
 const lab = (code: string, date: string, value: number, time?: string): LabResult => ({ id: `${code}${date}${time ?? ''}`, admissionId: 'a', code, name: code, value, display: String(value).replace('.', ','), collectedDate: date, collectedTime: time } as LabResult);
@@ -42,5 +42,38 @@ describe('hemotransfusão', () => {
     expect(txResponse(a, labs, [a, b])[0].after).toBeUndefined();
     expect(txResponse(b, labs, [a, b])[0].after?.display).toBe('45000');
     expect(txResponse(tx('3', '2026-12-15', 'PFC', 2), labs, [])).toEqual([]);
+  });
+
+  it('reconhece a transfusão escrita junto dos exames, com a data da linha', () => {
+    const t = `- 14/12: HB 6,9 | HT 21 | PLAQ 18000
+- 15/12: 2CH | HB 8,0 | HT 24 | PLAQ 120000
+16/12 (PÓS 2 CH): HB 8,4 | HT 26
+RECEBEU 1 CP
+17/12: SOLICITO 2 CH
+18/12/2026 - DIPIRONA 1 CP 6/6H`;
+    const f = transfusionsInText(t, '2026-12-18');
+    expect(f.map((x) => [x.date, `${x.units} ${x.component}`, !!x.doubt])).toEqual([
+      ['2026-12-15', '2 CH', false],
+      ['2026-12-16', '1 CP', false], // linha sem data: a da última linha datada
+      ['2026-12-17', '2 CH', true], // solicitação, não transfusão feita
+      ['2026-12-18', '1 CP', true], // "1 CP" de comprimido
+    ]);
+    // "PÓS 2 CH" sozinho (sem a transfusão antes): transfusão antes das coletas do dia
+    const p = transfusionsInText('16/12 (PÓS 2 CH): HB 8,4', '2026-12-18');
+    expect(p).toEqual([expect.objectContaining({ date: '2026-12-16', units: 2, component: 'CH', beforeLabs: true })]);
+    // "28/12" lido em janeiro é do ano anterior
+    expect(transfusionsInText('28/12: 1 PFC', '2027-01-03')[0].date).toBe('2026-12-28');
+  });
+
+  it('registra só as marcadas, sem duplicar; "PÓS" conta as coletas do dia como depois', () => {
+    const picks = txPicks(transfusionsInText('- 15/12: 2CH | HB 8,0\n17/12: SOLICITO 2 CH\nRECEBEU 1 CP', '2026-12-18'));
+    const adm: { transfusions?: Transfusion[] } = { transfusions: [tx('x', '2026-12-17', 'CP', 1)] };
+    let k = 0;
+    expect(addPickedTransfusions(adm, picks, 'teste', () => `n${k++}`)).toBe(1); // 2 CH; o CP de 17/12 já existia; a solicitação fica fora
+    expect(adm.transfusions!.map((x) => `${x.date} ${x.units} ${x.component}`)).toEqual(['2026-12-17 1 CP', '2026-12-15 2 CH']);
+    const labs = [lab('HB', '2026-12-16', 7.1), lab('HB', '2026-12-16', 8.4, '13:00')];
+    const post = { ...tx('p', '2026-12-16', 'CH', 2), beforeLabs: true };
+    expect(txResponse(post, labs, [post])[0].before).toBeUndefined();
+    expect(txResponse(post, labs, [post])[0].after?.display).toBe('7,1');
   });
 });
