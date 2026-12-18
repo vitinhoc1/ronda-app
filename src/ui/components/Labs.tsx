@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { ISODate, LabResult } from '../../core/types';
 import { abnormality, collectionKey, collectionsOn, lineItems, DISPLAY_LABEL } from '../../core/labs/format';
 import { LAB_BY_CODE, STANDARD_ORDER, LAB_DEFS } from '../../core/labs/catalog';
@@ -55,7 +55,8 @@ export function LabTable({ results, dates, onSelect }: { results: LabResult[]; d
     return out;
   }, [results]);
   // Uma coluna por coleta: mesma data com horários/amostras diferentes vira colunas separadas
-  const cols = useMemo(() => dates.flatMap((d) => {
+  // da coleta mais antiga (esquerda) para a mais recente (direita)
+  const cols = useMemo(() => [...dates].sort().flatMap((d) => {
     const cs = collectionsOn(results, d);
     return cs.length ? cs.map((c) => ({ d, key: c.key, label: c.label })) : [{ d, key: '', label: '' }];
   }), [results, dates]);
@@ -63,8 +64,11 @@ export function LabTable({ results, dates, onSelect }: { results: LabResult[]; d
     const rs = results.filter((r) => r.code === code && r.collectedDate === d && collectionKey(r) === key);
     return rs[0];
   };
+  // abre já mostrando a coleta mais recente (fim da tabela)
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => { const el = box.current; if (el) el.scrollLeft = el.scrollWidth; }, [cols.length]);
   return (
-    <div className="scroll-x">
+    <div className="scroll-x" ref={box}>
       <table className="labtable">
         <thead>
           <tr>

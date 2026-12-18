@@ -85,7 +85,7 @@ export function LabsTab({ a }: { a: Admission }) {
   const [sel, setSel] = useState<LabResult | null>(null);
   const labs = store.labsOf(a.id);
   const cur = currentLabs(labs, visitDate);
-  const dates = [...new Set(labs.map((l) => l.collectedDate))].sort().reverse();
+  const dates = [...new Set(labs.map((l) => l.collectedDate))].sort(); // da menor data para a maior
   const hist = dates.filter((d) => d !== cur.date);
   const inbox = store.inbox.filter((i) => i.admissionId === a.id);
   const integ = store.settings.labIntegration;
