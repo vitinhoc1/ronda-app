@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icon';
 import { textFromFiles, type Origin } from '../../services/extract';
 import type { PdfTextItem } from '../../services/pdf';
@@ -10,6 +10,23 @@ import { useStore } from '../ctx';
 /** O que o OCR deixou para a conferência: palavras de confiança baixa e correções automáticas. */
 export interface OcrExtra { lowConf?: OcrWord[]; ocrFixes?: OcrFix[] }
 
+/** Seletores abertos (o último, o da tela mais recente, recebe o print colado com Ctrl+V). */
+const PASTE_STACK: ((imgs: File[]) => void)[] = [];
+let pasteListening = false;
+const pastedImages = (files: Iterable<File>) => [...files].filter((f) => f.type.startsWith('image/')).map((f, i) => (f.name && f.name !== 'image.png' ? f : new File([f], `print-colado-${i + 1}.${f.type.split('/')[1] || 'png'}`, { type: f.type })));
+function ensurePasteListener() {
+  if (pasteListening || typeof document === 'undefined') return;
+  pasteListening = true;
+  document.addEventListener('paste', (e) => {
+    const top = PASTE_STACK[PASTE_STACK.length - 1];
+    if (!top) return;
+    const imgs = pastedImages(e.clipboardData?.files ?? []);
+    if (!imgs.length) return;
+    e.preventDefault();
+    top(imgs);
+  });
+}
+
 /** Seleção de origem: câmera, arquivos (PDF/imagens, vários) ou texto colado. */
 export function SourcePicker({ onText, hint, allowText = true, tables, tableFilter, ocr }: { onText: (text: string, origin: Origin, fileName?: string, extra?: { pdfPages?: PdfTextItem[][]; tables?: string[][][] } & OcrExtra) => void; hint?: string; allowText?: boolean; /** Lê imagens com grade (censo) célula por célula. */ tables?: boolean; /** Aceita a tabela só se passar no filtro (senão, leitura da imagem inteira). */ tableFilter?: (t: string[][]) => boolean; /** Tipo de documento, para o OCR (tabela, colunas ou texto corrido). */ ocr?: OcrMode }) {
   const store = useStore();
@@ -20,7 +37,7 @@ export function SourcePicker({ onText, hint, allowText = true, tables, tableFilt
   const cam = useRef<HTMLInputElement>(null);
   const files = useRef<HTMLInputElement>(null);
 
-  const handle = async (list: FileList | null) => {
+  const handle = async (list: FileList | File[] | null) => {
     if (!list?.length) return;
     setErr('');
     setBusy('Preparando…');
@@ -34,6 +51,42 @@ export function SourcePicker({ onText, hint, allowText = true, tables, tableFilt
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy('');
+    }
+  };
+
+  const imagesOf = pastedImages;
+
+  // Ctrl+V / Cmd+V com um print copiado, sem abrir arquivo
+  const handleRef = useRef(handle);
+  handleRef.current = handle;
+  useEffect(() => {
+    if (busy) return;
+    const onImages = (imgs: File[]) => { setMode('menu'); void handleRef.current(imgs); };
+    PASTE_STACK.push(onImages);
+    ensurePasteListener();
+    return () => { const i = PASTE_STACK.lastIndexOf(onImages); if (i >= 0) PASTE_STACK.splice(i, 1); };
+  }, [busy]);
+
+  /** Botão "Colar print": lê a área de transferência (imagem; se for texto, vai para o campo de texto). */
+  const pasteImage = async () => {
+    setErr('');
+    try {
+      if (!navigator.clipboard?.read) throw new Error('sem acesso');
+      const items = await navigator.clipboard.read();
+      const files: File[] = [];
+      for (const it of items) {
+        const t = it.types.find((x) => x.startsWith('image/'));
+        if (t) files.push(new File([await it.getType(t)], `print-colado-${files.length + 1}.${t.split('/')[1] || 'png'}`, { type: t }));
+      }
+      if (files.length) { await handle(files); return; }
+      for (const it of items) {
+        if (it.types.includes('text/plain')) { const txt = await (await it.getType('text/plain')).text(); if (txt.trim()) { setText(txt); setMode('text'); return; } }
+      }
+      setErr('Nada para colar: copie o print (captura de tela) e tente de novo.');
+    } catch {
+      // sem permissão de leitura direta: colar no campo (toque e segure → Colar, ou Ctrl+V)
+      setMode('text');
+      setErr('Toque e segure no campo e escolha "Colar" (ou Ctrl+V) para colar o print.');
     }
   };
 
@@ -58,7 +111,7 @@ export function SourcePicker({ onText, hint, allowText = true, tables, tableFilt
   if (mode === 'text') {
     return (
       <div>
-        <textarea className="textarea mono" style={{ minHeight: 240 }} value={text} onChange={(e) => setText(e.target.value)} placeholder="Cole aqui o texto copiado do sistema (aceita HTML)" autoFocus aria-label="Texto colado" />
+        <textarea className="textarea mono" style={{ minHeight: 240 }} value={text} onChange={(e) => setText(e.target.value)} onPaste={(e) => { const imgs = imagesOf(e.clipboardData.files); if (imgs.length) { e.preventDefault(); e.stopPropagation(); setMode('menu'); void handle(imgs); } }} placeholder="Cole aqui o texto copiado do sistema (aceita HTML) ou um print" autoFocus aria-label="Texto colado" />
         <div className="flex" style={{ marginTop: 8 }}>
           <button className="btn" onClick={() => void paste()}><Icon name="copy" size={16} /> Colar</button>
           <button className="btn" onClick={() => setMode('menu')}>Voltar</button>
@@ -75,6 +128,7 @@ export function SourcePicker({ onText, hint, allowText = true, tables, tableFilt
       <div className="list">
         <button className="row" onClick={() => cam.current?.click()}><Icon name="camera" /><div className="grow"><div className="bold">Fotografar</div><div className="small muted">Câmera do aparelho</div></div><Icon name="chevR" size={16} className="chev" /></button>
         <button className="row" onClick={() => files.current?.click()}><Icon name="doc" /><div className="grow"><div className="bold">Arquivos</div><div className="small muted">PDF, capturas de tela ou várias fotos</div></div><Icon name="chevR" size={16} className="chev" /></button>
+        <button className="row" onClick={() => void pasteImage()}><Icon name="image" /><div className="grow"><div className="bold">Colar print</div><div className="small muted">Captura de tela copiada (ou Ctrl+V / Cmd+V nesta tela)</div></div><Icon name="chevR" size={16} className="chev" /></button>
         {allowText && <button className="row" onClick={() => setMode('text')}><Icon name="copy" /><div className="grow"><div className="bold">Colar texto</div><div className="small muted">Copiado do MeV / sistema do laboratório</div></div><Icon name="chevR" size={16} className="chev" /></button>}
       </div>
       <input ref={cam} type="file" accept="image/*" capture="environment" hidden onChange={(e) => void handle(e.target.files)} aria-label="Fotografar" />
