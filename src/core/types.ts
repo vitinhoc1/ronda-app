@@ -302,6 +302,8 @@ export interface ImagingReport {
   /** Link para visualizar as imagens (PACS/visualizador institucional). Só http(s). */
   link?: string;
   sourceDocId?: string;
+  /** Documento com o PDF original do laudo (SourceDocument.file). */
+  pdfDocId?: string;
   importedAt: ISODateTime;
   reviewed: boolean;
 }
@@ -329,8 +331,13 @@ export interface SourceDocument {
   origin: 'texto' | 'pdf' | 'imagem' | 'integracao';
   fileName?: string;
   text: string;
+  /** Arquivo original anexado (PDF do laudo), cifrado e sincronizado como o resto. */
+  file?: AttachedFile;
   importedAt: ISODateTime;
 }
+
+/** Arquivo anexado: data URL (base64), só PDF, até PDF_MAX_BYTES. */
+export interface AttachedFile { name: string; mime: 'application/pdf'; data: string; size: number }
 
 export interface AuditEntry {
   id: string;

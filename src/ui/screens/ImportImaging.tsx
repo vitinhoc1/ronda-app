@@ -10,13 +10,15 @@ import { nameKey } from '../../core/util';
 import type { ImagingKind } from '../../core/types';
 import { Icon } from '../components/Icon';
 import { safeLink } from '../../core/util';
+import type { AttachedFile } from '../../core/types';
+import { PdfFileError, pdfSizeText, readPdfFile } from '../../services/pdfFile';
 
 export function ImportImaging({ admissionId }: { admissionId: string }) {
   const store = useStore();
   const { pop, toast, visitDate } = useApp();
   type Draft = ImagingSummary & { text: string; origin: 'texto' | 'pdf' | 'imagem'; fileName?: string };
   // Um PDF pode ter mais de um exame (ex.: RM de abdome + colangiorressonância): conferidos um a um
-  const [queue, setQueue] = useState<{ drafts: Draft[]; i: number; original: string; docId?: string; otherName?: string } | null>(null);
+  const [queue, setQueue] = useState<{ drafts: Draft[]; i: number; original: string; docId?: string; otherName?: string; pdf?: AttachedFile; pdfNote?: string } | null>(null);
   const s = queue ? queue.drafts[queue.i] : null;
   const setS = (d: Draft | null) => {
     if (!d) { setQueue(null); return; }
@@ -41,7 +43,14 @@ export function ImportImaging({ admissionId }: { admissionId: string }) {
     const otherName = row.name && p && similarity(nameKey(row.name), nameKey(store.patientOf(p).name)) < 0.6 ? row.name : undefined;
     setQueue({ drafts, i: 0, original: rec.merged.complementares ?? '', otherName });
   };
-  const load = (text: string, origin: Draft['origin'], fileName?: string, tables?: string[][][]) => {
+  const load = async (text: string, origin: Draft['origin'], fileName?: string, tables?: string[][][], files?: File[]) => {
+    // PDF do laudo: o arquivo original fica guardado junto do exame (abrir depois em "PDF")
+    let pdf: AttachedFile | undefined;
+    let pdfNote: string | undefined;
+    const pdfs = (files ?? []).filter((f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name));
+    if (pdfs.length === 1) {
+      try { pdf = await readPdfFile(pdfs[0]); } catch (e) { pdfNote = `${e instanceof PdfFileError ? e.message : 'Não foi possível guardar o PDF.'} O texto do laudo foi importado; o arquivo não será guardado.`; }
+    } else if (pdfs.length > 1) pdfNote = 'Vários PDFs: o texto foi importado; para guardar o arquivo, anexe o PDF em cada laudo (Editar → Anexar PDF).';
     setCensusNote('');
     const crows = censusRowsOf(text, origin, tables);
     if (crows.length) {
@@ -55,7 +64,7 @@ export function ImportImaging({ admissionId }: { admissionId: string }) {
     const found = reportPatientName(text);
     const otherName = found && p && similarity(nameKey(found), nameKey(store.patientOf(p).name)) < 0.6 ? found : undefined;
     const drafts = splitImagingReports(text).map((part) => ({ ...summarizeImaging(part), text: cleanImagingReport(part), origin, fileName }));
-    setQueue({ drafts, i: 0, original: text, otherName });
+    setQueue({ drafts, i: 0, original: text, otherName, pdf, pdfNote });
   };
   const [showFull, setShowFull] = useState(false);
   const [link, setLink] = useState('');
@@ -68,8 +77,8 @@ export function ImportImaging({ admissionId }: { admissionId: string }) {
     const l = safeLink(link);
     if (link.trim() && !l) { toast('Link inválido: use um endereço http(s)'); return; }
     if (!queue) return;
-    const docId = queue.docId ?? store.addDoc({ admissionId, kind: 'imagem', origin: s.origin, text: queue.original, fileName: s.fileName }).id;
-    store.addImaging({ admissionId, kind: s.kind, title: s.title.toUpperCase(), date: s.date, summary: s.summary.toUpperCase(), conclusion: s.conclusion, fullText: s.text, link: l, sourceDocId: docId, reviewed: true });
+    const docId = queue.docId ?? store.addDoc({ admissionId, kind: 'imagem', origin: s.origin, text: queue.original, fileName: s.fileName, file: queue.pdf }).id;
+    store.addImaging({ admissionId, kind: s.kind, title: s.title.toUpperCase(), date: s.date, summary: s.summary.toUpperCase(), conclusion: s.conclusion, fullText: s.text, link: l, sourceDocId: docId, pdfDocId: queue.pdf ? docId : undefined, reviewed: true });
     if (queue.i + 1 < queue.drafts.length) {
       toast(`Laudo incorporado · confira o próximo (${queue.i + 2} de ${queue.drafts.length})`);
       setQueue({ ...queue, i: queue.i + 1, docId });
@@ -88,7 +97,7 @@ export function ImportImaging({ admissionId }: { admissionId: string }) {
         <div className="card tight"><b>{store.patientOf(a).name}</b></div>
         {censusNote && <div className="warn-note"><Icon name="scan" size={16} />{censusNote}</div>}
         {censusSel ? <CensusRowPicker rows={censusSel.rows} what="os exames de imagem" onPick={(i) => fromCensus(censusSel.rows, i, censusSel.origin, censusSel.fileName)} /> : (
-        <SourcePicker ocr="texto" tables tableFilter={isCensusTable} onText={(text, origin, fileName, x) => load(text, origin, fileName, x?.tables)} hint="PDF do laudo, foto ou texto: tomografia, ultrassonografia, radiografia, ressonância, colangiorressonância, endoscopia ou anatomopatológico. Cabeçalho e rodapé de cada página são ignorados; um PDF com mais de um exame vira um laudo para cada. O resumo usa apenas frases do próprio laudo. Foto do censo: são lidos os exames de imagem e endoscopia escritos nele." />
+        <SourcePicker ocr="texto" tables tableFilter={isCensusTable} onText={(text, origin, fileName, x) => void load(text, origin, fileName, x?.tables, x?.files)} hint="PDF do laudo, foto ou texto: tomografia, ultrassonografia, radiografia, ressonância, colangiorressonância, endoscopia ou anatomopatológico. Cabeçalho e rodapé de cada página são ignorados; um PDF com mais de um exame vira um laudo para cada. O resumo usa apenas frases do próprio laudo. Foto do censo: são lidos os exames de imagem e endoscopia escritos nele." />
         )}
       </div>
     );
@@ -98,6 +107,8 @@ export function ImportImaging({ admissionId }: { admissionId: string }) {
       <NavBar title="Conferir laudo" back="Voltar" onBack={() => setS(null)} right={<button className="navbtn bold" onClick={save}>Salvar</button>} />
       {censusNote && <div className="warn-note"><Icon name="scan" size={16} />{censusNote}</div>}
       <AiNote>Resumo extrativo gerado pelo Ronda AI: não acrescenta diagnósticos. Revise e edite antes de salvar.</AiNote>
+      {queue?.pdf && <div className="card tight small"><Icon name="doc" size={15} /> PDF original será guardado junto do exame: <b>{queue.pdf.name}</b> ({pdfSizeText(queue.pdf.size)}){queue.drafts.length > 1 ? ` · vale para os ${queue.drafts.length} laudos deste arquivo` : ''}</div>}
+      {queue?.pdfNote && <div className="warn-note">{queue.pdfNote}</div>}
       {queue?.otherName && <div className="err-note">Atenção: o laudo parece ser de outro paciente ({queue.otherName}). Confira antes de salvar em {store.patientOf(a).name}.</div>}
       {queue && queue.drafts.length > 1 && <div className="warn-note">Este documento tem {queue.drafts.length} exames: conferindo o {queue.i + 1}º ({queue.drafts.map((d) => d.title).join(' · ')}).</div>}
       <div className="grid2">

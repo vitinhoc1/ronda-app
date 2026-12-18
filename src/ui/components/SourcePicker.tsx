@@ -28,7 +28,7 @@ function ensurePasteListener() {
 }
 
 /** Seleção de origem: câmera, arquivos (PDF/imagens, vários) ou texto colado. */
-export function SourcePicker({ onText, hint, allowText = true, tables, looseTables, tableFilter, ocr }: { onText: (text: string, origin: Origin, fileName?: string, extra?: { pdfPages?: PdfTextItem[][]; tables?: string[][][] } & OcrExtra) => void; hint?: string; allowText?: boolean; /** Lê imagens com grade (censo) célula por célula. */ tables?: boolean; /** Também tabelas sem divisórias verticais (print de tela do sistema). */ looseTables?: boolean; /** Aceita a tabela só se passar no filtro (senão, leitura da imagem inteira). */ tableFilter?: (t: string[][]) => boolean; /** Tipo de documento, para o OCR (tabela, colunas ou texto corrido). */ ocr?: OcrMode }) {
+export function SourcePicker({ onText, hint, allowText = true, tables, looseTables, tableFilter, ocr }: { onText: (text: string, origin: Origin, fileName?: string, extra?: { pdfPages?: PdfTextItem[][]; tables?: string[][][]; /** Arquivos escolhidos (ex.: guardar o PDF original). */ files?: File[] } & OcrExtra) => void; hint?: string; allowText?: boolean; /** Lê imagens com grade (censo) célula por célula. */ tables?: boolean; /** Também tabelas sem divisórias verticais (print de tela do sistema). */ looseTables?: boolean; /** Aceita a tabela só se passar no filtro (senão, leitura da imagem inteira). */ tableFilter?: (t: string[][]) => boolean; /** Tipo de documento, para o OCR (tabela, colunas ou texto corrido). */ ocr?: OcrMode }) {
   const store = useStore();
   const [mode, setMode] = useState<'menu' | 'text'>('menu');
   const [text, setText] = useState('');
@@ -46,7 +46,7 @@ export function SourcePicker({ onText, hint, allowText = true, tables, looseTabl
       const rules = [...(s.ocrFixes ?? []), ...activeRules(s.ocrPairs)];
       const r = await textFromFiles([...list], setBusy, { tables, looseTables, tableFilter, ocr, rules });
       if (!r.text.trim()) throw new Error('Nenhum texto reconhecido. Tente uma foto mais nítida, com boa iluminação e enquadrada.');
-      onText(r.text, r.origin, r.names, { pdfPages: r.pdfPages, tables: r.tables, lowConf: r.lowConf, ocrFixes: r.ocrFixes });
+      onText(r.text, r.origin, r.names, { pdfPages: r.pdfPages, tables: r.tables, lowConf: r.lowConf, ocrFixes: r.ocrFixes, files: [...list] });
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {

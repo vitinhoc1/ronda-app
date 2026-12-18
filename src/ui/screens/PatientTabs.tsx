@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { PdfFileError, openPdf, pdfSizeText, readPdfFile } from '../../services/pdfFile';
 import type { Admission, ImagingReport, LabResult, PostOpDay } from '../../core/types';
 import { OUTCOME_LABEL } from '../../core/types';
 import { useApp, useStore } from '../ctx';
@@ -229,6 +230,7 @@ export function ImagingTab({ a }: { a: Admission }) {
           {full.has(r.id) && <div className="card tight pre small" style={{ marginTop: 8, background: 'var(--fill)', boxShadow: 'none' }}>{r.fullText}</div>}
           <div className="flex wrap" style={{ gap: 6, marginTop: 8 }}>
             {r.link && <a className="btn sm primary" href={r.link} target="_blank" rel="noopener noreferrer"><Icon name="image" size={15} /> Abrir exame</a>}
+            {(() => { const f = r.pdfDocId ? store.docs.get(r.pdfDocId)?.file : undefined; return f && <button className="btn sm primary" onClick={() => openPdf(f)} aria-label={`Abrir PDF do laudo ${r.title}`}><Icon name="doc" size={15} /> PDF do laudo</button>; })()}
             <button className="btn sm" onClick={() => setFull((f) => { const n = new Set(f); if (n.has(r.id)) n.delete(r.id); else n.add(r.id); return n; })}><Icon name="doc" size={15} /> {full.has(r.id) ? 'Ocultar laudo completo' : 'Ver laudo completo'}</button>
             <button className="btn sm" onClick={() => setOpen(r)}><Icon name="edit" size={15} /> Editar</button>
             <CopyBtn text={`${formatImagingHeader(r.title, r.date)}\n${r.summary}`} />
@@ -260,9 +262,50 @@ function ImagingDetail({ r, onClose }: { r: ImagingReport; onClose: () => void }
       <Field label="Data"><input type="date" className="input" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
       <Field label="Resumo (revisado pelo médico)"><AutoText value={summary} onChange={setSummary} upper minRows={5} /></Field>
       <LinkField value={link} onChange={setLink} />
+      <PdfAttach r={r} />
       <Field label="Laudo completo"><AutoText value={fullText} onChange={setFullText} minRows={8} dictation={false} /></Field>
       {store.can('deleteRecords') && <button className="btn danger block" onClick={() => { store.deleteImaging(r.id); onClose(); }}><Icon name="trash" size={16} /> Excluir</button>}
     </Sheet>
+  );
+}
+
+/** PDF do laudo: anexar, abrir, trocar ou retirar (o arquivo fica cifrado no cofre). */
+function PdfAttach({ r }: { r: ImagingReport }) {
+  const store = useStore();
+  const { toast } = useApp();
+  const input = useRef<HTMLInputElement>(null);
+  // estado local: a ficha de edição não é redesenhada a cada mudança do armazenamento
+  const [docId, setDocId] = useState(r.pdfDocId);
+  const doc = docId ? store.docs.get(docId) : undefined;
+  const file = doc?.file;
+  /** Documento só do anexo (sem texto) e sem outro laudo usando: pode ser apagado. */
+  const dropOld = () => {
+    if (!doc || doc.text.trim() || [...store.imaging.values()].some((x) => x.id !== r.id && (x.pdfDocId === doc.id || x.sourceDocId === doc.id))) return;
+    store.removeDoc(doc.id);
+  };
+  const attach = async (f?: File) => {
+    if (!f) return;
+    try {
+      const pdf = await readPdfFile(f);
+      const d = store.addDoc({ admissionId: r.admissionId, kind: 'imagem', origin: 'pdf', text: '', fileName: pdf.name, file: pdf });
+      dropOld();
+      store.updateImaging(r.id, { pdfDocId: d.id });
+      setDocId(d.id);
+      toast('PDF anexado ao laudo');
+    } catch (e) { toast(e instanceof PdfFileError ? e.message : 'Não foi possível ler o PDF'); }
+  };
+  return (
+    <Field label="PDF do laudo" hint="Guardado cifrado no aparelho e na sincronização da equipe (até 3 MB).">
+      {file ? (
+        <div className="flex wrap" style={{ gap: 6, alignItems: 'center' }}>
+          <button className="btn sm primary" onClick={() => openPdf(file)}><Icon name="doc" size={15} /> Abrir {file.name}</button>
+          <span className="tiny faint">{pdfSizeText(file.size)}</span>
+          <button className="btn sm" onClick={() => input.current?.click()}>Trocar</button>
+          <button className="btn sm danger" onClick={() => { dropOld(); store.updateImaging(r.id, { pdfDocId: undefined }); setDocId(undefined); toast('PDF retirado do laudo'); }}>Retirar</button>
+        </div>
+      ) : <button className="btn sm" onClick={() => input.current?.click()}><Icon name="plus" size={15} /> Anexar PDF</button>}
+      <input ref={input} type="file" accept="application/pdf,.pdf" hidden onChange={(e) => { void attach(e.target.files?.[0]); e.target.value = ''; }} aria-label="Escolher PDF do laudo" />
+    </Field>
   );
 }
 

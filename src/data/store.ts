@@ -563,10 +563,20 @@ export class Store {
     if (!r) return;
     this.imaging.delete(id);
     this.markDeleted(id);
+    // PDF anexado só a este laudo (documento sem texto): sai junto
+    const d = r.pdfDocId ? this.docs.get(r.pdfDocId) : undefined;
+    if (d && !d.text.trim() && ![...this.imaging.values()].some((x) => x.pdfDocId === d.id || x.sourceDocId === d.id)) { this.docs.delete(d.id); this.markDeleted(d.id); }
     this.log('Exame de imagem excluído', r.title, r.admissionId);
     this.emit();
   }
 
+  /** Remove um documento de origem (ex.: PDF anexado a um laudo que foi trocado ou retirado). */
+  removeDoc(id: string) {
+    if (!this.docs.has(id)) return;
+    this.docs.delete(id);
+    this.markDeleted(id);
+    this.emit();
+  }
   addDoc(d: Omit<SourceDocument, 'id' | 'importedAt'>): SourceDocument {
     const full: SourceDocument = { ...d, id: uid('d_'), importedAt: new Date().toISOString() };
     this.docs.set(full.id, full);
