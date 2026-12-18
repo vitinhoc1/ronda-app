@@ -6,6 +6,7 @@ import { SourcePicker } from '../components/SourcePicker';
 import { comparePrescriptions, formatPrescription, itemName, KIND_LABEL, KIND_ORDER, parsePrescription, type ItemChange, classifyItem } from '../../core/prescription';
 import { isMVPrescription, isMVPrescriptionText, parseMVPrescription, parseMVPrescriptionText } from '../../core/prescriptionMV';
 import { foldSameLength } from '../../core/labs/parse';
+import { prescriptionAntibiotics, syncAntibiotics, type AtbSync } from '../../core/antibiotics';
 import type { Admission, ISODate, Prescription, PrescriptionItem, PrescriptionKind } from '../../core/types';
 import { fmtBR, uid, upper } from '../../core/util';
 
@@ -322,7 +323,12 @@ export function ImportPrescription({ admissionId }: { admissionId: string }) {
     }
     const doc = store.addDoc({ admissionId, kind: 'prescricao', origin: d.origin, text: d.text, fileName: d.fileName });
     store.addPrescription({ admissionId, date: d.date, items, sourceDocId: doc.id });
-    toast(`Prescrição de ${fmtBR(d.date)} salva (${items.length} itens)${replaced ? ' · substituiu a provisória do censo' : ''}`);
+    // antibióticos da prescrição → ANTIBIOTICOTERAPIA (só acrescenta/completa; nunca encerra)
+    let atb: AtbSync = { added: [], updated: [] };
+    store.updateAdmission(admissionId, (adm) => { atb = syncAntibiotics(adm, items, d.date, () => uid('ab_')); });
+    if (atb.added.length || atb.updated.length) store.log('Antibióticos da prescrição', [...atb.added.map((x) => `+ ${x.drug}`), ...atb.updated.map((x) => `${x.drug}: ${x.what}`)].join(' · '), admissionId);
+    const atbMsg = atb.added.length ? ` · ${atb.added.length} antibiótico(s) na antibioticoterapia` : atb.updated.length ? ' · antibioticoterapia completada' : '';
+    toast(`Prescrição de ${fmtBR(d.date)} salva (${items.length} itens)${replaced ? ' · substituiu a provisória do censo' : ''}${atbMsg}`);
     pop();
   };
 
@@ -330,6 +336,15 @@ export function ImportPrescription({ admissionId }: { admissionId: string }) {
     <div className="screen with-nav">
       <NavBar title="Conferir prescrição" back="Voltar" onBack={() => setD(null)} right={<button className="navbtn bold" onClick={() => void save()}>Salvar</button>} />
       <AiNote>Ronda AI separou {d.items.length} item(ns){d.mv ? ' lendo as colunas da prescrição do sistema MV (quantidade, via, frequência, horários e aprazamento)' : ''}. Confira com a prescrição original antes de salvar.</AiNote>
+      {(() => {
+        const ab = d.date ? prescriptionAntibiotics(d.items.filter((i) => i.include), d.date) : [];
+        return ab.length > 0 && (
+          <div className="card tight small" aria-label="Antibióticos da prescrição">
+            <b>💊 Antibióticos → Antibioticoterapia:</b> {ab.map((x) => `${x.drug}${x.start ? ` (início ${fmtBR(x.start)}${x.day ? `, D${x.day}${x.plannedDays ? `/${x.plannedDays}` : ''}` : ''})` : ' (início não informado)'}`).join('; ')}.
+            <div className="tiny faint">Entram ao salvar; os já cadastrados só têm início/dias completados se estiverem em branco. Nenhum é encerrado sozinho.</div>
+          </div>
+        );
+      })()}
       {d.patientName && !samePerson(d.patientName, store.patientOf(a).name) && (
         <div className="err-note" style={{ marginBottom: 8 }}><b>Atenção:</b> esta prescrição parece ser de outro paciente ({d.patientName}{d.bed ? ` · leito ${d.bed}` : ''}). Confira antes de salvar em {store.patientOf(a).name}.</div>
       )}
