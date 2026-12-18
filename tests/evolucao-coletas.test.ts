@@ -33,3 +33,24 @@ describe('evolução colada: exames laboratoriais separados por data', () => {
     expect(img.map((e) => [e.kind, e.date])).toEqual([['USG', '2026-12-15'], ['TC', '2026-12-15']]);
   });
 });
+
+describe('evolução colada: antecedentes "DPE" e "MEU" fora da HPMA', () => {
+  const s = parseRecord(txt).blocks[0].sections;
+  it('DPE → antecedentes pessoais; MEU → medicações de uso contínuo', () => {
+    expect(s.ap).toBe('HAS');
+    expect(s.meds).toContain('OLMESARTANA 20MG');
+    expect(s.cirurgicos).toBe('NEGA');
+    expect(s.alergias).toBe('AZITROMICINA E BUSCOPAM');
+  });
+  it('HPMA e evolução sem antecedentes nem sobras de título', () => {
+    expect(s.hpma).not.toMatch(/DPE|MEU|OLMESARTANA|ANTECEDENTES/);
+    expect(s.evolucao).not.toMatch(/\bAO\s*$/);
+    expect(s.exameFisico).toContain('REGULAR ESTADO GERAL');
+  });
+  it('"ANTECEDENTES CIRÚRGICOS" continua indo para cirúrgicos', () => {
+    const r = parseRecord('# ANTECEDENTES CIRÚRGICOS: COLECISTECTOMIA\n# ANTECEDENTES: DM2\nMEU: METFORMINA 850MG');
+    expect(r.blocks[0].sections.cirurgicos).toBe('COLECISTECTOMIA');
+    expect(r.blocks[0].sections.ap).toBe('DM2');
+    expect(r.blocks[0].sections.meds).toBe('METFORMINA 850MG');
+  });
+});

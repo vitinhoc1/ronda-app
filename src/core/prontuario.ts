@@ -14,11 +14,11 @@ const HEADERS: [RegExp, SectionKey][] = [
   [/^IDENTIFICA[CÇ][AÃ]O|^ID\b/, 'identificacao'],
   [/^DIH\b|^DIA DE INTERNA[CÇ][AÃ]O|^DATA DE INTERNA[CÇ][AÃ]O|^D\.?I\.?H\.?\b/, 'dih'],
   [/^HD\b|^H\.D\.|^HIP[OÓ]TESES? DIAGN[OÓ]STICAS?|^DIAGN[OÓ]STICOS?\b/, 'hd'],
-  [/^AP\b|^A\.P\.|^ANTECEDENTES PESSOAIS|^COMORBIDADES/, 'ap'],
+  [/^AP\b|^A\.P\.|^ANTECEDENTES PESSOAIS|^COMORBIDADES|^DPE?\b|^DOEN[CÇ]AS (PR[EÉ]VIAS|PR[EÉ]-?EXISTENTES|DE BASE)|^PATOLOGIAS (PR[EÉ]VIAS|DE BASE)|^ANTECEDENTES(?! (CIR|FAM))\b/, 'ap'],
   [/^ANTECEDENTES CIR[UÚ]RGICOS|^AC\b|^CIRURGIAS PR[EÉ]VIAS/, 'cirurgicos'],
   [/^ANTECEDENTES FAMILIARES|^AF\b/, 'familiares'],
   [/^H[AÁ]BITOS( E V[IÍ]CIOS)?|^HV\b|^TABAGISMO|^ETILISMO/, 'habitos'],
-  [/^MUC\b|^MEDICA[CÇ][OÕ]ES (DE USO CONT[IÍ]NUO|EM USO|DOMICILIARES)|^MEDICAMENTOS EM USO|^USO CONT[IÍ]NUO/, 'meds'],
+  [/^MEU\b|^MUC\b|^MUD\b|^MEDICA[CÇ][OÕ]ES (DE USO CONT[IÍ]NUO|EM USO|DOMICILIARES)|^MEDICAMENTOS EM USO|^USO CONT[IÍ]NUO/, 'meds'],
   [/^ALERGIAS?\b/, 'alergias'],
   [/^HPMA\b|^HMA\b|^HDA\b|^H\.D\.A\.|^H\.?M\.?A\.?\b|^HIST[OÓ]RIA (PREGRESSA )?DA MOL[EÉ]STIA ATUAL|^HIST[OÓ]RIA CL[IÍ]NICA|^QP\b|^QUEIXA PRINCIPAL/, 'hpma'],
   [/^PROCEDIMENTOS?( CIR[UÚ]RGICOS?)?\b|^CIRURGIAS?( REALIZADAS?)?\b|^PO\b/, 'procedimentos'],
@@ -26,7 +26,7 @@ const HEADERS: [RegExp, SectionKey][] = [
   [/^DISPOSITIVOS?\b|^DRENOS?\b|^ACESSOS?\b/, 'dispositivos'],
   [/^EVOLU[CÇ][AÃ]O\b(?!.*(DIURNA|NOTURNA|M[EÉ]DICA))|^S\b|^SUBJETIVO/, 'evolucao'],
   [/^SSVV|^SINAIS VITAIS|^SV\b|^DADOS VITAIS|^CONTROLES?\b/, 'sinaisVitais'],
-  [/^EF\b|^E\.F\.|^EXAME F[IÍ]SICO|^O\b|^OBJETIVO/, 'exameFisico'],
+  [/^EF\b|^E\.F\.|^(AO )?EXAME F[IÍ]SICO|^O\b|^OBJETIVO/, 'exameFisico'],
   [/^LABS?\b|^LABORAT[OÓ]RIO|^EXAMES LABORATORIAIS|^EXAMES DE LABORAT/, 'labs'],
   [/^EXAMES COMPLEMENTARES|^EXAMES DE IMAGEM|^IMAGEM|^COMPLEMENTARES/, 'complementares'],
   [/^(CD|CONDUTAS?)( (ORIENTADA|DISCUTIDA|DEFINIDA|PROPOSTA|DISCUTIDO|ORIENTADO)S?\b[^:]{0,60}(?=:|$))?|^PLANO\b|^P\b/, 'condutas'],
@@ -105,7 +105,7 @@ export function splitEvolutions(text: string): ParsedEvolutionBlock[] {
 const LEAD_MARK = /^[\s#•*>●▪◦·º°]+|^-\s*(?=[A-Z0-9À-Ú])/;
 const TRAIL_MARK = /\s*#+\s*$/;
 /** Cabeçalhos que costumam vir no meio da linha ("CIRURGIAS PRÉVIAS: NEGA HÁBITOS E VÍCIOS: NEGA"). */
-const INLINE_HEADER = /(?:^|[\s|•;])(?=(H[AÁ]BITOS( E V[IÍ]CIOS)?|ALERGIAS?|MEDICA[CÇ][OÕ]ES (EM USO|DE USO CONT[IÍ]NUO)|MUC|CIRURGIAS PR[EÉ]VIAS|ANTECEDENTES (CIR[UÚ]RGICOS|FAMILIARES|PESSOAIS)|COMORBIDADES|HDA|HPMA|HD|CD|EXAME F[IÍ]SICO|SSVV|SINAIS VITAIS)\s*:)/g;
+const INLINE_HEADER = /(?:^|[\s|•;])(?=(H[AÁ]BITOS( E V[IÍ]CIOS)?|ALERGIAS?|MEDICA[CÇ][OÕ]ES (EM USO|DE USO CONT[IÍ]NUO)|MUC|MEU|DPE|CIRURGIAS PR[EÉ]VIAS|ANTECEDENTES (CIR[UÚ]RGICOS|FAMILIARES|PESSOAIS)|COMORBIDADES|HDA|HPMA|HD|CD|EXAME F[IÍ]SICO|SSVV|SINAIS VITAIS)\s*:)/g;
 
 /** Quebra a linha antes de cabeçalhos no meio dela. */
 function splitInline(line: string): string[] {
@@ -115,7 +115,8 @@ function splitInline(line: string): string[] {
   let m: RegExpExecArray | null;
   while ((m = INLINE_HEADER.exec(f))) {
     const at = m.index + m[0].length;
-    if (at > 0) cuts.push(at);
+    // "AO EXAME FÍSICO:" é um título só (não corta depois de "AO")
+    if (at > 0 && !/(^|\s)AO\s$/.test(f.slice(Math.max(0, at - 4), at))) cuts.push(at);
     if (m[0].length === 0) INLINE_HEADER.lastIndex++;
   }
   if (!cuts.length) return [line];
