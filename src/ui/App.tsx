@@ -2,8 +2,8 @@ import { PERM_LABEL } from '../core/perms';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LockScreen } from './Lock';
 import { Store } from '../data/store';
-import type { Vault } from '../data/vault';
 import { seedDemo } from '../data/demo';
+import type { Vault } from '../data/vault';
 import { endSharedSession, startSync } from '../data/sync';
 import { Ctx, type ActionItem, type AppCtx, type Route, type TabId, type ToastMsg } from './ctx';
 import { Icon } from './components/Icon';
@@ -11,23 +11,48 @@ import { todayISO } from '../core/util';
 import { setHaptics, tap } from '../services/haptics';
 import { taskCounts } from '../core/tasks';
 import { VisitHome } from './screens/VisitHome';
-import { PatientScreen } from './screens/Patient';
-import { PatientForm } from './screens/PatientForm';
-import { ImportList } from './screens/ImportList';
-import { ImportLabs } from './screens/ImportLabs';
-import { ImportImaging } from './screens/ImportImaging';
-import { ImportPrescription } from './screens/Prescription';
-import { ImportRecord } from './screens/ImportRecord';
-import { EvolutionEditor } from './screens/Evolution';
-import { VisitMode } from './screens/VisitMode';
-import { Handoff } from './screens/Handoff';
-import { ChartsScreen } from './screens/Charts';
-import { TasksAll } from './screens/TasksAll';
-import { ExamsScreen } from './screens/Exams';
-import { HistoryScreen, ArchivedAdmission, AuditScreen } from './screens/History';
-import { SettingsScreen, SectorsSettings, LabSettings, SecuritySettings, TextSettings } from './screens/Settings';
-import { SyncSettings } from './screens/SyncSettings';
-import { LogbookScreen } from './screens/Logbook';
+import { lazy, Suspense, type ComponentType } from 'react';
+// Telas carregadas sob demanda: o pacote inicial fica menor e a lista da visita abre mais rápido.
+function lz<M, K extends keyof M>(load: () => Promise<M>, name: K) {
+  return lazy(() => load().then(m => ({ default: m[name] as unknown as ComponentType<any> })));
+}
+const loadPatient = () => import('./screens/Patient');
+const loadPatientForm = () => import('./screens/PatientForm');
+const loadEvolution = () => import('./screens/Evolution');
+const loadImportList = () => import('./screens/ImportList');
+const loadPrescription = () => import('./screens/Prescription');
+const loadImportLabs = () => import('./screens/ImportLabs');
+const loadVisit = () => import('./screens/VisitMode');
+const PatientScreen = lz(loadPatient, 'PatientScreen');
+const PatientForm = lz(loadPatientForm, 'PatientForm');
+const ImportList = lz(loadImportList, 'ImportList');
+const ImportLabs = lz(loadImportLabs, 'ImportLabs');
+const ImportImaging = lz(() => import('./screens/ImportImaging'), 'ImportImaging');
+const ImportPrescription = lz(loadPrescription, 'ImportPrescription');
+const ImportRecord = lz(() => import('./screens/ImportRecord'), 'ImportRecord');
+const EvolutionEditor = lz(loadEvolution, 'EvolutionEditor');
+const VisitMode = lz(loadVisit, 'VisitMode');
+const Handoff = lz(() => import('./screens/Handoff'), 'Handoff');
+const ChartsScreen = lz(() => import('./screens/Charts'), 'ChartsScreen');
+const TasksAll = lz(() => import('./screens/TasksAll'), 'TasksAll');
+const ExamsScreen = lz(() => import('./screens/Exams'), 'ExamsScreen');
+const loadHistory = () => import('./screens/History');
+const HistoryScreen = lz(loadHistory, 'HistoryScreen');
+const ArchivedAdmission = lz(loadHistory, 'ArchivedAdmission');
+const AuditScreen = lz(loadHistory, 'AuditScreen');
+const loadSettings = () => import('./screens/Settings');
+const SettingsScreen = lz(loadSettings, 'SettingsScreen');
+const SectorsSettings = lz(loadSettings, 'SectorsSettings');
+const LabSettings = lz(loadSettings, 'LabSettings');
+const SecuritySettings = lz(loadSettings, 'SecuritySettings');
+const TextSettings = lz(loadSettings, 'TextSettings');
+const SyncSettings = lz(() => import('./screens/SyncSettings'), 'SyncSettings');
+const LogbookScreen = lz(() => import('./screens/Logbook'), 'LogbookScreen');
+/** Enquanto a tela de PIN está aberta, baixa em segundo plano as telas mais usadas (abrem sem espera e funcionam offline). */
+function prefetchCommon() {
+  const run = () => { for (const f of [loadPatient, loadEvolution, loadPrescription, loadImportList, loadImportLabs, loadPatientForm, loadVisit]) void f().catch(() => undefined); };
+  setTimeout(run, 150); // logo após a primeira pintura: a pessoa ainda vai digitar o PIN
+}
 import { Sheet } from './components/ui';
 import { ReminderBanner, useReminders } from './components/Reminders';
 import { useLabPolling } from './useLabPolling';
@@ -41,6 +66,7 @@ const ROOT: Record<TabId, Route> = {
 };
 
 export function App() {
+  useEffect(() => { prefetchCommon(); }, []);
   const [vault, setVault] = useState<Vault | null>(null);
   const [store, setStore] = useState<Store | null>(null);
   const [lockNote, setLockNote] = useState<string | undefined>();
@@ -194,7 +220,9 @@ function Shell({ store, env, onLock }: { store: Store; env: 'demo' | 'prod'; onL
       {env === 'demo' && <div className="demo-banner" title="Ambiente de demonstração" />}
       <div className="app">
         <div className="screen-host" style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }} key={`${tab}-${stacks[tab].length}-${route.r}`}>
-          {renderRoute(route)}
+          <Suspense fallback={<div className="screen-loading" role="status">Carregando…</div>}>
+            {renderRoute(route)}
+          </Suspense>
         </div>
         <nav className="tabbar" aria-label="Navegação principal">
           {([

@@ -367,3 +367,5 @@ a.btn { text-decoration: none; }
 /* OCR: palavra lida com pouca confiança / linha a conferir */
 mark.ocr-low { background: rgba(255, 204, 0, 0.45); color: inherit; border-radius: 3px; padding: 0 1px; }
 .row.ocr-low, .ocr-low-row { background: rgba(255, 204, 0, 0.16); }
+
+.screen-loading { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--text-2, #888); font-size: 15px; opacity: 0; animation: fade .2s ease .25s forwards; }

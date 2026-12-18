@@ -410,13 +410,15 @@ export class Vault {
     const out: { id: string; kind: Kind; value: unknown }[] = [];
     const legacy: { id: string; kind: Kind; value: unknown }[] = [];
     this.rejected = 0;
-    for (const r of rows) {
-      if (!r.a && this.meta.aad) { this.rejected++; continue; } // formato antigo depois da migração: não confiável
-      try {
-        const value = await openJSON(this.key, r, recordAad(r.id, r.kind));
-        out.push({ id: r.id, kind: r.kind, value });
-        if (!r.a) legacy.push({ id: r.id, kind: r.kind, value });
-      } catch { this.rejected++; }
+    // decifra em paralelo (o WebCrypto atende várias de uma vez): bem mais rápido que uma a uma
+    const opened = await Promise.all(rows.map(async (r) => {
+      if (!r.a && this.meta.aad) return undefined; // formato antigo depois da migração: não confiável
+      try { return { r, value: await openJSON(this.key, r, recordAad(r.id, r.kind)) as unknown }; } catch { return undefined; }
+    }));
+    for (const o of opened) {
+      if (!o) { this.rejected++; continue; }
+      out.push({ id: o.r.id, kind: o.r.kind, value: o.value });
+      if (!o.r.a) legacy.push({ id: o.r.id, kind: o.r.kind, value: o.value });
     }
     // migração: recifra com id e tipo como dados associados e passa a recusar o formato antigo
     if (!this.meta.aad && !this.rejected) {
