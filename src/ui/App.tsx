@@ -241,7 +241,7 @@ function renderRoute(r: Route) {
     case 'importList': return <ImportList />;
     case 'importLabs': return <ImportLabs admissionId={r.id} integration={r.integration} />;
     case 'importImaging': return <ImportImaging admissionId={r.id} />;
-    case 'importPrescription': return <ImportPrescription admissionId={r.id} />;
+    case 'importPrescription': return <ImportPrescription admissionId={r.id} mergeInto={r.mergeInto} />;
     case 'importRecord': return <ImportRecord admissionId={r.id} />;
     case 'evolution': return <EvolutionEditor admissionId={r.id} evoId={r.evoId} />;
     case 'visit': return <VisitMode />;

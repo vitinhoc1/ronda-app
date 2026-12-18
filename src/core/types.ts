@@ -423,6 +423,8 @@ export interface PrescriptionItem {
   obs?: string;
   /** Seção da prescrição (DIETA, SOROTERAPIA, MEDICAMENTOS…). */
   section?: string;
+  /** Item digitado à mão no Ronda (não veio de documento enviado). */
+  manual?: boolean;
 }
 
 export interface Prescription {
@@ -432,6 +434,8 @@ export interface Prescription {
   date: ISODate;
   items: PrescriptionItem[];
   sourceDocId?: string;
+  /** Documentos de prescrições juntadas a esta (complementar do mesmo dia). */
+  extraDocIds?: string[];
   importedAt: ISODateTime;
   /** 'censo' = prescrição resumida do censo, provisória: substituída quando chega a prescrição completa (MV). */
   provisional?: 'censo';

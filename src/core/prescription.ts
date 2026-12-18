@@ -139,6 +139,27 @@ const norm = (s: string) => foldSameLength(s.toUpperCase()).replace(/HOR[AÁ]RIO
 /** Chave de comparação: texto + quantidade, via e frequência (leitura estruturada). */
 const key = (i: PrescriptionItem) => norm(i.text) + '|' + norm([i.dose, i.route, i.frequency].filter(Boolean).join(' '));
 
+/**
+ * Junta itens de outra prescrição (complementar) aos já existentes: o que já está lá
+ * (mesmo texto, quantidade, via e frequência) não é repetido.
+ */
+export function mergePrescriptionItems(existing: PrescriptionItem[], incoming: PrescriptionItem[]): { items: PrescriptionItem[]; added: number; repeated: number } {
+  // mesmo conteúdo, escrito em ordem/campos diferentes ("CEFTRIAXONA 1G EV" + 12/12H = "CEFTRIAXONA 1G EV 12/12H")
+  const tokens = (i: PrescriptionItem) => [...new Set(foldSameLength(upper([i.text, i.dose, i.route, i.frequency].filter(Boolean).join(' '))).split(/[^A-Z0-9%/,.]+/).filter(Boolean))].sort().join(' ') + `|${i.kind}`;
+  const have = new Set(existing.flatMap((i) => [key(i), tokens(i)]));
+  const items = [...existing];
+  let added = 0, repeated = 0;
+  for (const i of incoming) {
+    if (have.has(tokens(i))) { repeated++; continue; }
+    const k = key(i);
+    if (have.has(k)) { repeated++; continue; }
+    have.add(k); have.add(tokens(i));
+    items.push(i);
+    added++;
+  }
+  return { items, added, repeated };
+}
+
 /** Linha completa do item: texto + quantidade, via, frequência, horários e condição (quando lidos separadamente). */
 export function itemLine(i: PrescriptionItem): string {
   if (!i.dose && !i.route && !i.atbDay && !i.diluent) return i.text; // leitura em texto livre: o texto já traz tudo

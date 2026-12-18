@@ -3,7 +3,7 @@ import { useApp, useStore } from '../ctx';
 import { AiNote, AutoText, CopyBtn, Empty, Field, NavBar, Sheet } from '../components/ui';
 import { Icon } from '../components/Icon';
 import { SourcePicker } from '../components/SourcePicker';
-import { comparePrescriptions, formatPrescription, itemName, KIND_LABEL, KIND_ORDER, parsePrescription, type ItemChange, classifyItem } from '../../core/prescription';
+import { comparePrescriptions, formatPrescription, itemName, mergePrescriptionItems, KIND_LABEL, KIND_ORDER, parsePrescription, type ItemChange, classifyItem } from '../../core/prescription';
 import { isMVPrescription, isMVPrescriptionText, parseMVPrescription, parseMVPrescriptionText } from '../../core/prescriptionMV';
 import { foldSameLength } from '../../core/labs/parse';
 import { prescriptionAntibiotics, syncAntibiotics, type AtbSync } from '../../core/antibiotics';
@@ -36,7 +36,7 @@ function ItemRow({ it, change, onClick }: { it: PrescriptionItem; change?: ItemC
   return (
     <button className="row" style={{ alignItems: 'flex-start', textAlign: 'left' }} onClick={onClick}>
       <div className="grow" style={{ minWidth: 0 }}>
-        <div className="small" style={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{it.text}</div>
+        <div className="small" style={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{it.text}{it.manual && <span className="tag" style={{ marginLeft: 6 }} title="Digitado à mão no Ronda">manual</span>}</div>
         <ItemDetails it={it} tag={tag} />
       </div>
     </button>
@@ -73,6 +73,7 @@ export function PrescriptionTab({ a }: { a: Admission }) {
   const defaultSel = (list.find((p) => p.date <= visitDate) ?? list[0])?.id;
   const [selId, setSelId] = useState<string | undefined>(defaultSel);
   const [editing, setEditing] = useState<PrescriptionItem | null>(null);
+  const [adding, setAdding] = useState(false);
   const [showDoc, setShowDoc] = useState(false);
   const sel = list.find((p) => p.id === selId) ?? list.find((p) => p.id === defaultSel);
   const prev = sel ? previousOf(list, sel.date, sel.id) : undefined;
@@ -92,6 +93,10 @@ export function PrescriptionTab({ a }: { a: Admission }) {
       <button className="btn primary block" onClick={() => push({ r: 'importPrescription', id: a.id })} style={{ marginBottom: 10 }}>
         <Icon name="upload" size={18} /> Enviar prescrição (PDF, foto ou texto)
       </button>
+      <div className="flex wrap" style={{ gap: 6, marginBottom: 10 }}>
+        {sel && <button className="btn sm" onClick={() => push({ r: 'importPrescription', id: a.id, mergeInto: sel.id })}><Icon name="plus" size={15} /> Juntar outra prescrição à de {fmtBR(sel.date).slice(0, 5)}</button>}
+        <button className="btn sm" onClick={() => setAdding(true)}><Icon name="edit" size={15} /> Adicionar item manual{sel ? '' : ` (${fmtBR(visitDate).slice(0, 5)})`}</button>
+      </div>
       {!sel ? (
         <div className="card"><Empty>Nenhuma prescrição enviada. Envie o PDF da prescrição do dia: cada item é organizado em horário ou se necessário, e o histórico é montado dia a dia.</Empty></div>
       ) : (
@@ -165,6 +170,23 @@ export function PrescriptionTab({ a }: { a: Admission }) {
           </div>
         </>
       )}
+      {adding && (
+        <ItemEditor
+          isNew
+          item={{ id: uid('rx_'), text: '', name: '', kind: 'horario', category: 'medicamento' }}
+          onClose={() => setAdding(false)}
+          onSave={(it) => {
+            if (sel) store.updatePrescription(sel.id, { items: [...sel.items, it] });
+            else { const p = store.addPrescription({ admissionId: a.id, date: visitDate, items: [it] }); setSelId(p.id); }
+            store.log('Item manual na prescrição', `${sel?.date ?? visitDate} · ${it.text}`, a.id);
+            let added = 0;
+            store.updateAdmission(a.id, (adm) => { added = syncAntibiotics(adm, [it], sel?.date ?? visitDate, () => uid('ab_')).added.length; });
+            toast(`Item adicionado à prescrição de ${fmtBR(sel?.date ?? visitDate)}${added ? ' · antibiótico na antibioticoterapia' : ''}`);
+            setAdding(false);
+          }}
+          onDelete={() => setAdding(false)}
+        />
+      )}
       {editing && sel && (
         <ItemEditor
           item={editing}
@@ -188,10 +210,11 @@ function parseTimes(s: string): string[] {
   return s.trim().split(/[\s,;]+/).filter(Boolean).map((h) => (/^\d{1,2}h?$/i.test(h) ? h.replace(/h$/i, '').padStart(2, '0') + 'h' : h.toLowerCase()));
 }
 
-function ItemEditor({ item, onClose, onSave, onDelete }: { item: PrescriptionItem; onClose: () => void; onSave: (it: PrescriptionItem) => void; onDelete: () => void }) {
+function ItemEditor({ item, isNew, onClose, onSave, onDelete }: { item: PrescriptionItem; /** Item manual novo: classificado pelo texto, campos opcionais. */ isNew?: boolean; onClose: () => void; onSave: (it: PrescriptionItem) => void; onDelete: () => void }) {
   const [text, setText] = useState(item.text);
   const [kind, setKind] = useState(item.kind);
-  const structured = !!(item.dose || item.route || item.frequency || item.atbDay);
+  const [kindTouched, setKindTouched] = useState(false);
+  const structured = isNew || !!(item.dose || item.route || item.frequency || item.atbDay);
   const [dose, setDose] = useState(item.dose ?? '');
   const [route, setRoute] = useState(item.route ?? '');
   const [freq, setFreq] = useState(item.frequency ?? '');
@@ -200,6 +223,18 @@ function ItemEditor({ item, onClose, onSave, onDelete }: { item: PrescriptionIte
   const once = kind !== 'continuo' && kind !== 'sn' && ONCE.test(foldSameLength(upper(freq.trim())));
   const save = () => {
     const t = upper(text.trim());
+    if (isNew) {
+      if (!t) return onClose();
+      // classificado pelo texto; o que foi preenchido nos campos vale mais
+      const base = classifyItem(t);
+      const tms = kind !== 'continuo' && kind !== 'sn' && times.trim() ? parseTimes(times) : undefined;
+      const k = kindTouched ? kind : upper(freq.trim()) === 'CONTÍNUO' ? 'continuo' : base.kind;
+      return onSave({
+        ...item, ...base, text: t, name: base.category === 'dieta' ? 'DIETA' : itemName(t), kind: k, manual: true,
+        dose: upper(dose.trim()) || undefined, route: upper(route.trim()) || base.route, frequency: upper(freq.trim()) || base.frequency,
+        times: k === 'continuo' || k === 'sn' ? undefined : tms ?? base.times, condition: upper(cond.trim()) || base.condition,
+      });
+    }
     if (!t) return onDelete();
     const freqEdited = upper(freq.trim()) !== (item.frequency ?? '');
     const timesEdited = times.trim() !== (item.times ?? []).join(' ');
@@ -216,9 +251,10 @@ function ItemEditor({ item, onClose, onSave, onDelete }: { item: PrescriptionIte
     onSave({ ...item, ...c, ...extra, text: t, name: item.category === 'dieta' ? 'DIETA' : itemName(t), kind });
   };
   return (
-    <Sheet title="Item da prescrição" onClose={onClose} right={<button className="navbtn bold" onClick={save}>Salvar</button>}>
-      <Field label="Tipo"><KindChips value={kind} onChange={(k) => { setKind(k); if (k === 'continuo' && !freq.trim()) setFreq('CONTÍNUO'); }} /></Field>
-      <Field label="Texto do item"><AutoText value={text} onChange={setText} upper minRows={3} dictation={false} /></Field>
+    <Sheet title={isNew ? 'Novo item (manual)' : 'Item da prescrição'} onClose={onClose} right={<button className="navbtn bold" onClick={save}>Salvar</button>}>
+      {isNew && <div className="tiny faint" style={{ marginBottom: 8 }}>Transcreva o item como está na prescrição do sistema. O Ronda só organiza: não prescreve.</div>}
+      <Field label="Tipo"><KindChips value={kind} onChange={(k) => { setKind(k); setKindTouched(true); if (k === 'continuo' && !freq.trim()) setFreq('CONTÍNUO'); }} /></Field>
+      <Field label="Texto do item"><AutoText value={text} onChange={setText} upper minRows={isNew ? 2 : 3} dictation={false} placeholder={isNew ? 'EX.: CEFTRIAXONA 1G EV 12/12H' : undefined} /></Field>
       {structured && (
         <>
           <div className="flex" style={{ gap: 8 }}>
@@ -234,7 +270,7 @@ function ItemEditor({ item, onClose, onSave, onDelete }: { item: PrescriptionIte
           {FREQ_CHIPS.map((f) => (
             <button key={f} type="button" className={`chip ${upper(freq.trim()).startsWith(f) ? 'on' : ''}`} onClick={() => {
               setFreq(f);
-              if (f === 'CONTÍNUO') { setKind('continuo'); setTimes(''); } else if (f === 'S/N') setKind('sn'); else if (kind === 'continuo' || kind === 'sn') setKind('horario');
+              if (f === 'CONTÍNUO') { setKind('continuo'); setTimes(''); setKindTouched(true); } else if (f === 'S/N') { setKind('sn'); setKindTouched(true); } else if (kind === 'continuo' || kind === 'sn') setKind('horario');
               if (f === '1X/DIA' && times.trim().split(/[\s,;]+/).length > 1) setTimes(''); // escolher um horário abaixo
             }}>{f === 'CONTÍNUO' ? 'Contínuo' : f}</button>
           ))}
@@ -248,7 +284,7 @@ function ItemEditor({ item, onClose, onSave, onDelete }: { item: PrescriptionIte
         </Field>
       )}
       {kind !== 'continuo' && kind !== 'sn' && <Field label={once ? 'Outro horário' : 'Horários'}><input className="input" placeholder={once ? '09' : '06 14 22'} value={times} onChange={(e) => setTimes(e.target.value)} /></Field>}
-      <button className="btn danger block" onClick={onDelete}><Icon name="trash" size={16} /> Remover item</button>
+      {!isNew && <button className="btn danger block" onClick={onDelete}><Icon name="trash" size={16} /> Remover item</button>}
     </Sheet>
   );
 }
@@ -256,7 +292,7 @@ function ItemEditor({ item, onClose, onSave, onDelete }: { item: PrescriptionIte
 // ---------------- Importação ----------------
 interface Draft { date: string; items: (PrescriptionItem & { include: boolean })[]; skipped: string[]; text: string; origin: 'texto' | 'pdf' | 'imagem'; fileName?: string; mv?: boolean; patientName?: string; bed?: string }
 
-export function ImportPrescription({ admissionId }: { admissionId: string }) {
+export function ImportPrescription({ admissionId, mergeInto }: { admissionId: string; /** Juntar os itens a esta prescrição (complementar), sem criar outra. */ mergeInto?: string }) {
   const store = useStore();
   const { pop, toast, ask } = useApp();
   const [d, setD] = useState<Draft | null>(null);
@@ -264,12 +300,15 @@ export function ImportPrescription({ admissionId }: { admissionId: string }) {
   const a = store.admissions.get(admissionId);
   if (!a) return null;
   const list = store.prescriptionsOf(admissionId);
+  const target = mergeInto ? list.find((p) => p.id === mergeInto) : undefined;
+  const mergeNote = target && <div className="card tight small" style={{ border: '1.5px solid var(--blue)' }}><Icon name="plus" size={14} /> Os itens serão <b>juntados à prescrição de {fmtBR(target.date)}</b> ({target.items.length} itens); os que já estão lá não se repetem.</div>;
 
   if (!d) {
     return (
       <div className="screen with-nav">
-        <NavBar title="Enviar prescrição" />
+        <NavBar title={target ? 'Juntar prescrição' : 'Enviar prescrição'} />
         <div className="card tight"><b>{store.patientOf(a).name}</b></div>
+        {mergeNote}
         <SourcePicker
           ocr="tabela"
           onText={(text, origin, fileName, extra) => {
@@ -302,10 +341,33 @@ export function ImportPrescription({ admissionId }: { admissionId: string }) {
   const cmp = comparePrescriptions(d.items.filter((i) => i.include), prev);
   const setItem = (id: string, patch: Partial<PrescriptionItem & { include: boolean }>) => setD({ ...d, items: d.items.map((i) => (i.id === id ? { ...i, ...patch } : i)) });
 
+  /** Junta os itens a uma prescrição já salva (mesmo dia: complementar, corrigida…). */
+  const mergeTo = (t: Prescription, items: PrescriptionItem[]) => {
+    const doc = store.addDoc({ admissionId, kind: 'prescricao', origin: d.origin, text: d.text, fileName: d.fileName });
+    const r = mergePrescriptionItems(t.items, items);
+    store.updatePrescription(t.id, { items: r.items, extraDocIds: [...(t.extraDocIds ?? []), doc.id] });
+    store.log('Prescrição juntada', `${t.date} · +${r.added} item(ns)${r.repeated ? `, ${r.repeated} já existiam` : ''}`, admissionId);
+    return r;
+  };
+  const syncAtb = (items: PrescriptionItem[], date: ISODate) => {
+    // antibióticos da prescrição → ANTIBIOTICOTERAPIA (só acrescenta/completa; nunca encerra)
+    let atb: AtbSync = { added: [], updated: [] };
+    store.updateAdmission(admissionId, (adm) => { atb = syncAntibiotics(adm, items, date, () => uid('ab_')); });
+    if (atb.added.length || atb.updated.length) store.log('Antibióticos da prescrição', [...atb.added.map((x) => `+ ${x.drug}`), ...atb.updated.map((x) => `${x.drug}: ${x.what}`)].join(' · '), admissionId);
+    return atb.added.length ? ` · ${atb.added.length} antibiótico(s) na antibioticoterapia` : atb.updated.length ? ' · antibioticoterapia completada' : '';
+  };
+
   const save = async () => {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) { toast('Informe a data da prescrição'); return; }
     const items = d.items.filter((i) => i.include && i.text.trim()).map(({ include: _include, ...rest }) => ({ ...rest, text: upper(rest.text.trim()) }));
     if (!items.length) { toast('Nenhum item selecionado'); return; }
+    if (target) {
+      const r = mergeTo(target, items);
+      const atbMsg = syncAtb(items, target.date);
+      toast(`Juntado à prescrição de ${fmtBR(target.date)}: ${r.added} item(ns) novo(s)${r.repeated ? `, ${r.repeated} já existia(m)` : ''}${atbMsg}`);
+      pop();
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) { toast('Informe a data da prescrição'); return; }
     // prescrição provisória do censo: a prescrição completa (MV) a substitui
     let replaced = 0;
     for (const p of list.filter((x) => x.provisional && x.date === d.date)) { store.deletePrescription(p.id); replaced++; }
@@ -317,17 +379,20 @@ export function ImportPrescription({ admissionId }: { admissionId: string }) {
     }
     const same = list.find((p) => p.date === d.date && !p.provisional);
     if (same) {
-      const choice = await ask(`Já existe prescrição de ${fmtBR(d.date)}`, [{ label: 'Substituir a anterior', value: 'replace' as const, danger: true }, { label: 'Manter as duas', value: 'both' as const }], 'Ex.: prescrição complementar ou corrigida no mesmo dia.');
+      const choice = await ask(`Já existe prescrição de ${fmtBR(d.date)}`, [{ label: 'Juntar com a existente', value: 'merge' as const }, { label: 'Substituir a anterior', value: 'replace' as const, danger: true }, { label: 'Manter as duas separadas', value: 'both' as const }], 'Juntar: os itens novos entram na prescrição já salva (complementar do mesmo dia); os repetidos não duplicam.');
       if (!choice) return;
+      if (choice === 'merge') {
+        const r = mergeTo(same, items);
+        const atbMsg = syncAtb(items, d.date);
+        toast(`Juntado à prescrição de ${fmtBR(d.date)}: ${r.added} item(ns) novo(s)${r.repeated ? `, ${r.repeated} já existia(m)` : ''}${atbMsg}`);
+        pop();
+        return;
+      }
       if (choice === 'replace') store.deletePrescription(same.id);
     }
     const doc = store.addDoc({ admissionId, kind: 'prescricao', origin: d.origin, text: d.text, fileName: d.fileName });
     store.addPrescription({ admissionId, date: d.date, items, sourceDocId: doc.id });
-    // antibióticos da prescrição → ANTIBIOTICOTERAPIA (só acrescenta/completa; nunca encerra)
-    let atb: AtbSync = { added: [], updated: [] };
-    store.updateAdmission(admissionId, (adm) => { atb = syncAntibiotics(adm, items, d.date, () => uid('ab_')); });
-    if (atb.added.length || atb.updated.length) store.log('Antibióticos da prescrição', [...atb.added.map((x) => `+ ${x.drug}`), ...atb.updated.map((x) => `${x.drug}: ${x.what}`)].join(' · '), admissionId);
-    const atbMsg = atb.added.length ? ` · ${atb.added.length} antibiótico(s) na antibioticoterapia` : atb.updated.length ? ' · antibioticoterapia completada' : '';
+    const atbMsg = syncAtb(items, d.date);
     toast(`Prescrição de ${fmtBR(d.date)} salva (${items.length} itens)${replaced ? ' · substituiu a provisória do censo' : ''}${atbMsg}`);
     pop();
   };
@@ -335,6 +400,7 @@ export function ImportPrescription({ admissionId }: { admissionId: string }) {
   return (
     <div className="screen with-nav">
       <NavBar title="Conferir prescrição" back="Voltar" onBack={() => setD(null)} right={<button className="navbtn bold" onClick={() => void save()}>Salvar</button>} />
+      {mergeNote}
       <AiNote>Ronda AI separou {d.items.length} item(ns){d.mv ? ' lendo as colunas da prescrição do sistema MV (quantidade, via, frequência, horários e aprazamento)' : ''}. Confira com a prescrição original antes de salvar.</AiNote>
       {(() => {
         const ab = d.date ? prescriptionAntibiotics(d.items.filter((i) => i.include), d.date) : [];
@@ -348,10 +414,10 @@ export function ImportPrescription({ admissionId }: { admissionId: string }) {
       {d.patientName && !samePerson(d.patientName, store.patientOf(a).name) && (
         <div className="err-note" style={{ marginBottom: 8 }}><b>Atenção:</b> esta prescrição parece ser de outro paciente ({d.patientName}{d.bed ? ` · leito ${d.bed}` : ''}). Confira antes de salvar em {store.patientOf(a).name}.</div>
       )}
-      <Field label="Data da prescrição" hint={d.date ? undefined : 'Data não encontrada no documento: informe.'}>
+      {!target && <Field label="Data da prescrição" hint={d.date ? undefined : 'Data não encontrada no documento: informe.'}>
         <input type="date" className="input" value={d.date} onChange={(e) => setD({ ...d, date: e.target.value })} />
-      </Field>
-      {prev && <div className="tiny muted" style={{ marginBottom: 6 }}>Comparando com a prescrição de {fmtBR(prev.date)}: {[...cmp.changes.values()].filter((x) => x === 'novo').length} novo(s), {[...cmp.changes.values()].filter((x) => x === 'alterado').length} alterado(s), {cmp.suspended.length} suspenso(s).</div>}
+      </Field>}
+      {prev && !target && <div className="tiny muted" style={{ marginBottom: 6 }}>Comparando com a prescrição de {fmtBR(prev.date)}: {[...cmp.changes.values()].filter((x) => x === 'novo').length} novo(s), {[...cmp.changes.values()].filter((x) => x === 'alterado').length} alterado(s), {cmp.suspended.length} suspenso(s).</div>}
       {d.items.map((it) => {
         const ch = cmp.changes.get(it.id);
         const tag = ch ? CHANGE_TAG[ch] : undefined;

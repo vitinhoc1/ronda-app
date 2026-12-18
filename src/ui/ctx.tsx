@@ -12,7 +12,7 @@ export type Route =
   | { r: 'importList' }
   | { r: 'importLabs'; id?: string; integration?: boolean }
   | { r: 'importImaging'; id: string }
-  | { r: 'importPrescription'; id: string }
+  | { r: 'importPrescription'; id: string; mergeInto?: string }
   | { r: 'importRecord'; id?: string }
   | { r: 'evolution'; id: string; evoId?: string }
   | { r: 'visit' }
