@@ -478,7 +478,9 @@ export class SyncEngine {
       const t1 = Date.now();
       const server = Date.parse(res[0]?.updated_at ?? '');
       if (!Number.isFinite(server)) return undefined;
-      st.skewMs = Math.round(server - (t0 + t1) / 2);
+      const skew = Math.round(server - (t0 + t1) / 2);
+      // abaixo de 1 s é ruído da latência da rede: não compensa
+      st.skewMs = Math.abs(skew) < 1000 ? 0 : skew;
       const min = Math.round(Math.abs(st.skewMs) / 60_000);
       this.clockNote = Math.abs(st.skewMs) >= SKEW_WARN_MS ? `O relógio deste aparelho está ${min} min ${st.skewMs > 0 ? 'atrasado' : 'adiantado'} em relação ao servidor; o app compensa, mas vale acertar a hora.` : undefined;
       return st.skewMs;

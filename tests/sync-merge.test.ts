@@ -47,6 +47,7 @@ describe('mescla com lápides', () => {
 
     // celular tira "cobrar AP" da lista; computador só muda o leito
     phone.s.updateAdmission(a.id, (x) => { x.tasks = x.tasks.filter((t) => t.text !== 'cobrar AP'); });
+    await new Promise((r) => setTimeout(r, 15));
     pc.s.moveBed(a.id, 'E1|1311');
     await ePhone.syncNow(); await ePc.syncNow(); await ePhone.syncNow();
     for (const d of [phone, pc]) {
@@ -56,6 +57,7 @@ describe('mescla com lápides', () => {
 
     // celular esvazia a lista; computador mexe no paciente de novo
     phone.s.updateAdmission(a.id, (x) => { x.tasks = []; });
+    await new Promise((r) => setTimeout(r, 15));
     pc.s.moveBed(a.id, 'E1|1312');
     await ePhone.syncNow(); await ePc.syncNow(); await ePhone.syncNow();
     for (const d of [phone, pc]) expect(tasksOf(d.s, a.id)).toHaveLength(0);
