@@ -402,6 +402,8 @@ export interface Prescription {
   items: PrescriptionItem[];
   sourceDocId?: string;
   importedAt: ISODateTime;
+  /** 'censo' = prescrição resumida do censo, provisória: substituída quando chega a prescrição completa (MV). */
+  provisional?: 'censo';
 }
 
 /** Débito de um dispositivo (SNG, SVD, dreno) em um dia. */

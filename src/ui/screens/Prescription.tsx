@@ -97,9 +97,10 @@ export function PrescriptionTab({ a }: { a: Admission }) {
         <>
           <div className="card">
             <div className="flex between">
-              <h3 style={{ margin: 0 }}><Icon name="pill" size={15} /> Prescrição de {fmtBR(sel.date)}</h3>
+              <h3 style={{ margin: 0 }}><Icon name="pill" size={15} /> Prescrição de {fmtBR(sel.date)}{sel.provisional && <span className="tag orange" style={{ marginLeft: 6 }}>provisória (censo)</span>}</h3>
               <CopyBtn text={() => formatPrescription(sel)} />
             </div>
+            {sel.provisional && <div className="small" style={{ color: 'var(--orange)', marginTop: 4 }}>Resumo da coluna de prescrição do censo. Envie a prescrição do MV desta data para substituí-la.</div>}
             <div className="tiny muted" style={{ marginTop: 4 }}>
               {sel.items.length} itens
               {prev && cmp && <> · comparada com {fmtBR(prev.date)}: {[...cmp.changes.values()].filter((x) => x === 'novo').length} novo(s), {[...cmp.changes.values()].filter((x) => x === 'alterado').length} alterado(s), {cmp.suspended.length} suspenso(s)</>}
@@ -150,7 +151,7 @@ export function PrescriptionTab({ a }: { a: Admission }) {
               return (
                 <button key={p.id} className="row" onClick={() => { setSelId(p.id); setShowDoc(false); }}>
                   <div className="grow">
-                    <b>{fmtBR(p.date)}</b>{p.id === sel?.id && <span className="tag blue" style={{ marginLeft: 6 }}>Aberta</span>}
+                    <b>{fmtBR(p.date)}</b>{p.provisional && <span className="tag orange" style={{ marginLeft: 6 }}>provisória</span>}{p.id === sel?.id && <span className="tag blue" style={{ marginLeft: 6 }}>Aberta</span>}
                     <div className="tiny muted">
                       {p.items.filter((i) => i.kind === 'horario').length} horário · {p.items.filter((i) => i.kind === 'sn').length} se necessário{p.items.some((i) => i.kind === 'acm') ? ` · ${p.items.filter((i) => i.kind === 'acm').length} ACM` : ''} · {p.items.length} itens
                       {c && ` · +${c.novo} novo(s), ${c.alterado} alterado(s), −${c.suspenso} suspenso(s)`}
@@ -270,7 +271,16 @@ export function ImportPrescription({ admissionId }: { admissionId: string }) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) { toast('Informe a data da prescrição'); return; }
     const items = d.items.filter((i) => i.include && i.text.trim()).map(({ include: _include, ...rest }) => ({ ...rest, text: upper(rest.text.trim()) }));
     if (!items.length) { toast('Nenhum item selecionado'); return; }
-    const same = list.find((p) => p.date === d.date);
+    // prescrição provisória do censo: a prescrição completa (MV) a substitui
+    let replaced = 0;
+    for (const p of list.filter((x) => x.provisional && x.date === d.date)) { store.deletePrescription(p.id); replaced++; }
+    const olderProv = list.filter((x) => x.provisional && x.date < d.date && !list.some((y) => !y.provisional && y.date >= x.date && y.date <= d.date));
+    if (olderProv.length) {
+      const choice = await ask(`Há prescrição provisória do censo de ${olderProv.map((x) => fmtBR(x.date)).join(', ')}`, [{ label: 'Substituir pela que estou enviando', value: 'replace' as const, danger: true }, { label: 'Manter as duas', value: 'keep' as const }], `A prescrição enviada é de ${fmtBR(d.date)}. Substituir apaga a resumida do censo; manter deixa a provisória no histórico.`);
+      if (!choice) return;
+      if (choice === 'replace') for (const p of olderProv) { store.deletePrescription(p.id); replaced++; }
+    }
+    const same = list.find((p) => p.date === d.date && !p.provisional);
     if (same) {
       const choice = await ask(`Já existe prescrição de ${fmtBR(d.date)}`, [{ label: 'Substituir a anterior', value: 'replace' as const, danger: true }, { label: 'Manter as duas', value: 'both' as const }], 'Ex.: prescrição complementar ou corrigida no mesmo dia.');
       if (!choice) return;
@@ -278,7 +288,7 @@ export function ImportPrescription({ admissionId }: { admissionId: string }) {
     }
     const doc = store.addDoc({ admissionId, kind: 'prescricao', origin: d.origin, text: d.text, fileName: d.fileName });
     store.addPrescription({ admissionId, date: d.date, items, sourceDocId: doc.id });
-    toast(`Prescrição de ${fmtBR(d.date)} salva (${items.length} itens)`);
+    toast(`Prescrição de ${fmtBR(d.date)} salva (${items.length} itens)${replaced ? ' · substituiu a provisória do censo' : ''}`);
     pop();
   };
 
