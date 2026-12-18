@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { censusRows, censusToRecord, parseTSV, reflow } from '../src/core/census';
 import { detectGrid } from '../src/services/tableOcr';
 import { parseLabText } from '../src/core/labs/parse';
+import { splitImagingList } from '../src/core/imaging';
+import { censusProcedureExams, parseCensusExams } from '../src/core/census';
 
 const fx = JSON.parse(readFileSync(new URL('./fixtures/censo-linha.json', import.meta.url), 'utf8')) as { cells: string[]; header: string[] };
 
@@ -42,7 +44,10 @@ describe('censo (print de planilha) → prontuário', () => {
     const by = (d: string) => p.results.filter((x) => x.collectedDate === d && x.code === 'HB').map((x) => x.display);
     expect(by('2026-12-10')).toEqual(['5,9', '5,1']);
     expect(p.results.find((x) => x.code === 'PLAQ' && x.collectedDate === '2026-12-08')?.value).toBe(254000);
-    expect(s.complementares).toBe('16/12 - TC ABDOME C/C: COLEÇÃO PÉLVICA DE 3 CM');
+    // TC da coluna EXAMES + EDA intraoperatória escrita junto ao procedimento de 16/12 (só o texto do censo)
+    expect(s.complementares).toBe('16/12 - TC ABDOME C/C: COLEÇÃO PÉLVICA DE 3 CM\n16/12/2026 - EDA INTRAOP: ULCERA FORREST 3 EM GASTROENTEROANASTOMOSE');
+    const img = splitImagingList(s.complementares!, '2026-12-17');
+    expect(img.map((e) => [e.kind, e.date])).toEqual([['TC', '2026-12-16'], ['ENDOSCOPIA', '2026-12-16']]);
     expect(s.evolucao).toContain('DIA 11/12 RECEBEU 2CH');
     expect(s.evolucao).toContain('15/12: AGUARDO COLETAR HEMOGRAMA');
     expect(r.census.events).toEqual([{ date: '2026-12-11', label: 'Transfusão: 2CH' }]);
@@ -126,5 +131,26 @@ describe('identificação: leito com letra e "#" lido como "*"', () => {
     expect(r.admitDate).toBe('2026-12-12');
     expect(r.census.procedures).toEqual([{ name: 'COLECISTECTOMIA VLP', date: '2026-12-14' }]);
     expect(r.census.atb[0]).toMatchObject({ drug: 'CEFTRIAXONA', day: 3, planned: 7 });
+  });
+});
+
+describe('censo: coluna EXAMES com gasometria e leitura imperfeita do OCR', () => {
+  it('SAT 02, GUC, PO235, LACT, GL e CO2T reconhecidos na data escrita', () => {
+    const ex = parseCensusExams('- 08/12: HB 7,0 | GASOA PH 7,37 | PCO2 37 | PO235 |\nHCO3 21,4 | BE -3,6 | CO2T 22,5 | SAT 02 65% | LACT 1,3 | GUC 71 | MG 2,0\n\n- 15/12: HB 8,5 | URE 41 |\nGL 123', undefined, '2026-12-17');
+    expect(ex.labs).toHaveLength(2);
+    const p = parseLabText(ex.labs.join('\n'), { refDate: '2026-12-17' });
+    const v = (d: string, c: string) => p.results.find((x) => x.collectedDate === d && x.code === c)?.value;
+    expect(v('2026-12-08', 'PO2')).toBe(35);
+    expect(v('2026-12-08', 'SATO2')).toBe(65);
+    expect(v('2026-12-08', 'LACT')).toBe(1.3);
+    expect(v('2026-12-08', 'GLIC')).toBe(71);
+    expect(v('2026-12-08', 'CO2T')).toBe(22.5);
+    expect(v('2026-12-08', 'BE')).toBe(-3.6);
+    expect(v('2026-12-15', 'GLIC')).toBe(123);
+  });
+
+  it('exame junto a procedimento: só com a parte "+ EXAME"; procedimento sem exame não gera nada', () => {
+    expect(censusProcedureExams([{ name: 'LAPAROTOMIA EXPLORADORA', date: '2026-11-20' }])).toEqual([]);
+    expect(censusProcedureExams([{ name: 'GASTROSTOMIA + EDA', date: '2026-12-01' }])).toEqual(['01/12/2026 - EDA: realizada (sem descrição no censo)']);
   });
 });

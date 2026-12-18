@@ -2,7 +2,9 @@ import { useState } from 'react';
 import { useApp, useStore } from '../ctx';
 import { AiNote, AutoText, Field, NavBar } from '../components/ui';
 import { SourcePicker } from '../components/SourcePicker';
-import { cleanImagingReport, composeImagingSummary, reportPatientName, splitImagingReports, summarizeImaging, type ImagingSentence, type ImagingSummary } from '../../core/imaging';
+import { censusToRecord, type CensusRow } from '../../core/census';
+import { CensusRowPicker, censusRowFor, censusRowsOf, isCensusTable } from '../components/CensusPick';
+import { imagingEntryReport, splitImagingList, cleanImagingReport, composeImagingSummary, reportPatientName, splitImagingReports, summarizeImaging, type ImagingSentence, type ImagingSummary } from '../../core/imaging';
 import { similarity } from '../../core/patientList';
 import { nameKey } from '../../core/util';
 import type { ImagingKind } from '../../core/types';
@@ -11,7 +13,7 @@ import { safeLink } from '../../core/util';
 
 export function ImportImaging({ admissionId }: { admissionId: string }) {
   const store = useStore();
-  const { pop, toast } = useApp();
+  const { pop, toast, visitDate } = useApp();
   type Draft = ImagingSummary & { text: string; origin: 'texto' | 'pdf' | 'imagem'; fileName?: string };
   // Um PDF pode ter mais de um exame (ex.: RM de abdome + colangiorressonância): conferidos um a um
   const [queue, setQueue] = useState<{ drafts: Draft[]; i: number; original: string; docId?: string; otherName?: string } | null>(null);
@@ -20,7 +22,35 @@ export function ImportImaging({ admissionId }: { admissionId: string }) {
     if (!d) { setQueue(null); return; }
     setQueue((q) => (q ? { ...q, drafts: q.drafts.map((x, j) => (j === q.i ? d : x)) } : q));
   };
-  const load = (text: string, origin: Draft['origin'], fileName?: string) => {
+  /** Foto do censo: exames da coluna EXAMES e os feitos junto a procedimentos (EDA intraop), um a um. */
+  const [censusSel, setCensusSel] = useState<{ rows: CensusRow[]; origin: Draft['origin']; fileName?: string } | null>(null);
+  const [censusNote, setCensusNote] = useState('');
+  const fromCensus = (rows: CensusRow[], i: number, origin: Draft['origin'], fileName?: string) => {
+    setCensusSel(null);
+    const row = rows[i];
+    const rec = censusToRecord(row, visitDate, { abbrev: store.settings.medAbbrev });
+    const entries = splitImagingList(rec.merged.complementares ?? '');
+    const who = row.name ? ` (${row.name}${row.bed ? ` · leito ${row.bed}` : ''})` : '';
+    if (!entries.length) { setCensusNote(`Censo reconhecido${who}: nenhum exame de imagem ou endoscopia escrito para este paciente.`); return; }
+    setCensusNote(`Censo reconhecido${who}: ${entries.length} exame(s) de imagem/endoscopia.`);
+    const drafts = entries.map((e) => {
+      const text = imagingEntryReport(e);
+      return { ...summarizeImaging(text), kind: e.kind, title: e.label, date: e.date, text, origin, fileName };
+    });
+    const p = store.admissions.get(admissionId);
+    const otherName = row.name && p && similarity(nameKey(row.name), nameKey(store.patientOf(p).name)) < 0.6 ? row.name : undefined;
+    setQueue({ drafts, i: 0, original: rec.merged.complementares ?? '', otherName });
+  };
+  const load = (text: string, origin: Draft['origin'], fileName?: string, tables?: string[][][]) => {
+    setCensusNote('');
+    const crows = censusRowsOf(text, origin, tables);
+    if (crows.length) {
+      const cur = store.admissions.get(admissionId);
+      const i = censusRowFor(crows, cur ? store.patientOf(cur).name : undefined);
+      if (i < 0) { setCensusSel({ rows: crows, origin, fileName }); return; }
+      fromCensus(crows, i, origin, fileName);
+      return;
+    }
     const p = store.admissions.get(admissionId);
     const found = reportPatientName(text);
     const otherName = found && p && similarity(nameKey(found), nameKey(store.patientOf(p).name)) < 0.6 ? found : undefined;
@@ -56,13 +86,17 @@ export function ImportImaging({ admissionId }: { admissionId: string }) {
       <div className="screen with-nav">
         <NavBar title="Importar laudo" />
         <div className="card tight"><b>{store.patientOf(a).name}</b></div>
-        <SourcePicker ocr="texto" onText={(text, origin, fileName) => load(text, origin, fileName)} hint="PDF do laudo, foto ou texto: tomografia, ultrassonografia, radiografia, ressonância, colangiorressonância, endoscopia ou anatomopatológico. Cabeçalho e rodapé de cada página são ignorados; um PDF com mais de um exame vira um laudo para cada. O resumo usa apenas frases do próprio laudo." />
+        {censusNote && <div className="warn-note"><Icon name="scan" size={16} />{censusNote}</div>}
+        {censusSel ? <CensusRowPicker rows={censusSel.rows} what="os exames de imagem" onPick={(i) => fromCensus(censusSel.rows, i, censusSel.origin, censusSel.fileName)} /> : (
+        <SourcePicker ocr="texto" tables tableFilter={isCensusTable} onText={(text, origin, fileName, x) => load(text, origin, fileName, x?.tables)} hint="PDF do laudo, foto ou texto: tomografia, ultrassonografia, radiografia, ressonância, colangiorressonância, endoscopia ou anatomopatológico. Cabeçalho e rodapé de cada página são ignorados; um PDF com mais de um exame vira um laudo para cada. O resumo usa apenas frases do próprio laudo. Foto do censo: são lidos os exames de imagem e endoscopia escritos nele." />
+        )}
       </div>
     );
   }
   return (
     <div className="screen with-nav">
       <NavBar title="Conferir laudo" back="Voltar" onBack={() => setS(null)} right={<button className="navbtn bold" onClick={save}>Salvar</button>} />
+      {censusNote && <div className="warn-note"><Icon name="scan" size={16} />{censusNote}</div>}
       <AiNote>Resumo extrativo gerado pelo Ronda AI: não acrescenta diagnósticos. Revise e edite antes de salvar.</AiNote>
       {queue?.otherName && <div className="err-note">Atenção: o laudo parece ser de outro paciente ({queue.otherName}). Confira antes de salvar em {store.patientOf(a).name}.</div>}
       {queue && queue.drafts.length > 1 && <div className="warn-note">Este documento tem {queue.drafts.length} exames: conferindo o {queue.i + 1}º ({queue.drafts.map((d) => d.title).join(' · ')}).</div>}

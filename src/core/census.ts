@@ -324,7 +324,11 @@ export function parseCensusExams(text: string | undefined, vocab?: Set<string>, 
     if (section === 'cir' && !dm) { out.surgeries.push(item); continue; }
     if (dm && body) {
       // OCR junta sigla e valor: "K4,2" → "K 4,2"
-      const lab = body.replace(/(^|[|(]\s*)(K|NA|MG|CA|CL|P|PH|HB|HT|INR|RNI|TP|PCR|URE|UREIA|CREAT|GLI)(\d)/gi, '$1$2 $3');
+      const lab = body.replace(/(^|[|(]\s*)(K|NA|MG|CA|CL|P|PH|HB|HT|INR|RNI|TP|PCR|URE|UREIA|CREAT|GLI|GLIC|GL|GUC|LACT)(\d)/gi, '$1$2 $3')
+        // OCR: "SAT 02" (zero no lugar do O), "GUC" (LI lido como U), "PO235" (pO2 colado ao valor)
+        .replace(/\bSAT\s*0\s?2\b/gi, 'SAT O2')
+        // glicose: na coluna EXAMES "GLIC/GLI/GL" é do laboratório (glicemia capilar fica nos controles)
+        .replace(/\b(?:GUC|GLIC|GLI|GL)\b\s*(?=\d)/g, 'GLICOSE ').replace(/\b(P[O0]2)(\d{2,3})\b/g, 'PO2 $2');
       const n = parseLabText(`${dm[1]}: ${lab}`, { refDate: ref }).results.length;
       if (n >= 2) { out.labs.push(`- ${dm[1]}: ${lab}`); section = undefined; continue; }
       const tx = fb.match(/RECEB\w*\s+(\d+\s*(?:CH|CONCENTRADOS?(?: DE HEMACIAS)?|BOLSAS?|PFC|CRIO\w*|PLAQUETAS?|CP))\b/);
@@ -364,6 +368,30 @@ export function censusProcedures(texts: string[], vocab?: Set<string>, ref?: ISO
   return out;
 }
 
+/** Exame de imagem/endoscopia: nome do exame (+ "INTRAOP") e o que vem depois são os achados escritos. */
+const IMG_HEAD = /^((?:RX|RAIO-?X|TC|TCMD|TOMOGRAFIA|USG?|ULTRA\S*|RM|RNM|COLANGIO\S*|CPRE|EDA|ENDOSCOPIA(?: DIGESTIVA ALTA)?|COLONOSCOPIA|RETOSSIGMOIDOSCOPIA)(?:\s+INTRA[- ]?OP\S*)?)\s*[:\-–]?\s*/;
+
+/**
+ * Exames feitos junto com um procedimento datado ("16/12 PO DE AMPUTAÇÃO … + EDA INTRAOP ULCERA
+ * FORREST 3 EM GEA"): viram exame complementar com a data do procedimento e só o texto escrito.
+ */
+export function censusProcedureExams(procs: { name: string; date: ISODate }[]): string[] {
+  const out: string[] = [];
+  for (const p of procs) {
+    p.name.split(/\s+\+\s+/).slice(1).forEach((part) => {
+      const f = fold(part);
+      const m = f.match(IMG_HEAD);
+      if (!m) return;
+      const head = part.slice(0, m[1].length).trim();
+      const rest = part.slice(m[0].length).replace(/[.\s]+$/, '').trim();
+      const d = p.date.split('-').reverse().join('/');
+      const line = `${d} - ${head}: ${rest || 'realizada (sem descrição no censo)'}`;
+      if (!out.includes(line)) out.push(line);
+    });
+  }
+  return out;
+}
+
 export interface CensusExtras {
   atb: CensusAtb[];
   /** Prescrição resumida (coluna DIETA | ANALGESIA | ATB | CONTROLES | DÉBITO) → aba Prescrição. */
@@ -395,7 +423,7 @@ export function censusToRecord(row: CensusRow, ref: ISODate = todayISO(), opts: 
   if (c.antecedentes && !['ap', 'meds', 'alergias', 'habitos', 'familiares', 'cirurgicos'].some((k) => ante[k as SectionKey])) put('ap', c.antecedentes);
   put('cirurgicos', ex.surgeries.join('\n'));
   put('labs', ex.labs.join('\n'));
-  put('complementares', ex.imaging.join('\n'));
+
   put('atb', pr.atb.map((a) => a.text).join('\n'));
   put('condutas', compact(c.conduta));
   put('sinaisVitais', pr.vitalsText);
@@ -404,6 +432,13 @@ export function censusToRecord(row: CensusRow, ref: ISODate = todayISO(), opts: 
   ].filter(Boolean).join('\n\n');
   put('evolucao', evo);
   const procedures = censusProcedures([c.caso ?? '', id.hd ?? ''], vocab, ref);
+  // exames da coluna EXAMES + os feitos junto a um procedimento datado (ex.: EDA intraoperatória)
+  // (sem repetir o que a coluna EXAMES já traz: mesmo exame na mesma data)
+  const procExams = censusProcedureExams(procedures).filter((l) => {
+    const [, dd, mm, word] = l.match(/^(\d\d)\/(\d\d)\/\d{4} - (\S+)/) ?? [];
+    return !ex.imaging.some((x) => { const fx = fold(x); return fx.includes(fold(word)) && new RegExp(`\\b0?${+dd}\\/0?${+mm}\\b`).test(fx); });
+  });
+  put('complementares', [...ex.imaging, ...procExams].join('\n'));
   if (procedures.length) put('procedimentos', procedures.map((p) => `${p.name} (${p.date.split('-').reverse().join('/')})`).join('\n'));
   const raw = (Object.keys(CENSUS_ROLE_LABEL) as CensusRole[]).filter((k) => c[k]).map((k) => `# ${CENSUS_ROLE_LABEL[k].toUpperCase()}\n${c[k]}`).join('\n\n');
   const block = { sections, raw, title: 'Censo (importado)' };

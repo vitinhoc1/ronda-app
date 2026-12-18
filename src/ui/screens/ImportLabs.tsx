@@ -14,6 +14,8 @@ import { fmtBR, nameKey, norm, todayISO } from '../../core/util';
 import { similarity } from '../../core/patientList';
 import type { LabResult } from '../../core/types';
 import { Icon } from '../components/Icon';
+import { censusToRecord, type CensusRow } from '../../core/census';
+import { CensusRowPicker, censusRowFor, censusRowsOf, isCensusTable } from '../components/CensusPick';
 import { tap } from '../../services/haptics';
 
 interface Row { p: ParsedLab; include: boolean; kind: MergeKind; existingId?: string; date: string; display: string }
@@ -33,6 +35,10 @@ export function ImportLabs({ admissionId, integration }: { admissionId?: string;
   const [suggest, setSuggest] = useState<string | undefined>();
   const [showRaw, setShowRaw] = useState(false);
   const [ocr, setOcr] = useState<OcrExtra>({});
+  /** Foto do censo: só a coluna EXAMES é lida (as outras colunas não se misturam aos resultados). */
+  const [censusSel, setCensusSel] = useState<{ rows: CensusRow[]; origin: 'texto' | 'pdf' | 'imagem'; fileName?: string; x?: OcrExtra } | null>(null);
+  const [censusNote, setCensusNote] = useState('');
+  const [censusName, setCensusName] = useState('');
 
   const build = (results: ParsedLab[], id: string) => {
     const decisions = compareWithExisting(results, store.labsOf(id));
@@ -46,16 +52,43 @@ export function ImportLabs({ admissionId, integration }: { admissionId?: string;
     })));
   };
 
-  const fromText = (text: string, origin: 'texto' | 'pdf' | 'imagem', fileName?: string, x?: OcrExtra) => {
+  const fromText = (text: string, origin: 'texto' | 'pdf' | 'imagem', fileName?: string, x?: OcrExtra & { tables?: string[][][] }) => {
+    setCensusNote('');
+    setCensusName('');
+    const crows = censusRowsOf(text, origin, x?.tables);
+    if (crows.length) {
+      const cur = admId ? store.admissions.get(admId) : undefined;
+      const i = censusRowFor(crows, cur ? store.patientOf(cur).name : undefined);
+      if (i < 0) { setOcr(x ?? {}); setCensusSel({ rows: crows, origin, fileName, x }); return; }
+      fromCensus(crows, i, origin, fileName, x);
+      return;
+    }
+    parseText(text, origin, fileName, x);
+  };
+
+  /** Linha do censo → exames laboratoriais da coluna EXAMES, cada um com a data escrita ("08/12: HB 7,0 | …"). */
+  const fromCensus = (crows: CensusRow[], i: number, origin: 'texto' | 'pdf' | 'imagem', fileName?: string, x?: OcrExtra) => {
+    setCensusSel(null);
+    const row = crows[i];
+    const rec = censusToRecord(row, visitDate, { abbrev: store.settings.medAbbrev });
+    const labs = rec.merged.labs ?? '';
+    setCensusName(row.name ?? '');
+    setCensusNote(`Censo reconhecido${row.name ? ` (${row.name}${row.bed ? ` · leito ${row.bed}` : ''})` : ''}: lida só a coluna EXAMES.${labs ? '' : ' Nenhum exame laboratorial com data foi encontrado nela.'}`);
+    // paciente sugerido pelo nome da linha (nunca escolhido sozinho se já houver um selecionado)
+    const byName = row.name ? store.activeAdmissions().find((ad) => similarity(nameKey(store.patientOf(ad).name), nameKey(row.name!)) >= 0.6) : undefined;
+    parseText(labs, origin, fileName, x, byName?.id);
+  };
+
+  const parseText = (text: string, origin: 'texto' | 'pdf' | 'imagem', fileName?: string, x?: OcrExtra, byName?: string) => {
     setOcr(x ?? {});
-    const r0 = parseLabText(text, { aliases: store.settings.labAliases });
+    const r0 = parseLabText(text, { aliases: store.settings.labAliases, refDate: visitDate });
     // valor fora do possível ("HB 95") fica duvidoso: desmarcado e destacado, nunca aceito sozinho
     const r = { ...r0, results: flagImplausible(r0.results) };
     setWarnings(r.warnings);
     setSrc({ text: r.cleanText, origin, fileName });
     // Sugestão de paciente pelo texto (nome/atendimento), nunca automática
     const t = norm(text);
-    const cand = store.activeAdmissions().find((a) => (a.atendimento && t.includes(a.atendimento)) || (store.patientOf(a).prontuario && t.includes(store.patientOf(a).prontuario!)))
+    const cand = (byName ? store.admissions.get(byName) : undefined) ?? store.activeAdmissions().find((a) => (a.atendimento && t.includes(a.atendimento)) || (store.patientOf(a).prontuario && t.includes(store.patientOf(a).prontuario!)))
       ?? store.activeAdmissions().find((a) => { const nk = nameKey(store.patientOf(a).name); return nk.length > 8 && t.includes(nk); });
     setSuggest(cand?.id);
     if (!admId && cand) setAdmId(cand.id);
@@ -73,11 +106,12 @@ export function ImportLabs({ admissionId, integration }: { admissionId?: string;
   const a = admId ? store.admissions.get(admId) : undefined;
   const textMismatch = useMemo(() => {
     if (!a || !src) return false;
-    const t = norm(src.text);
     const p = store.patientOf(a);
+    if (censusName) return similarity(nameKey(censusName), nameKey(p.name)) < 0.6;
+    const t = norm(src.text);
     const nameIn = t.match(/(?:PACIENTE|NOME)\s*:?\s*([A-Z ]{6,60})/) ?? t.match(/\bRA:?\s*\d+\s*-\s*([A-Z ]{6,60}?)\s*-/);
     return !!nameIn && similarity(nameKey(nameIn[1].trim()), nameKey(p.name)) < 0.6;
-  }, [a, src, store]);
+  }, [a, src, store, censusName]);
 
   const update = (i: number, patch: Partial<Row>) => setRows((l) => l!.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const finalRows = (rows ?? []).map((r) => ({ ...r, date: r.date || defaultDate }));
@@ -117,14 +151,16 @@ export function ImportLabs({ admissionId, integration }: { admissionId?: string;
       <div className="screen with-nav">
         <NavBar title="Importar exames" />
         {a && <div className="card tight"><b>{store.patientOf(a).name}</b> <span className="muted small">· {bedLabel(a.bedKey, store.settings.sectors, a.bedRaw)}</span></div>}
-        <SourcePicker ocr="tabela" onText={(t, o, n, x) => fromText(t, o, n, x)} hint="Cole o texto do sistema do laboratório (HTML aceito), importe o PDF (inclusive com resultados anteriores) ou fotografe a tela. Os resultados serão separados por data e conferidos antes de entrar no prontuário." />
+        {censusSel ? <CensusRowPicker rows={censusSel.rows} what="os exames laboratoriais" onPick={(i) => fromCensus(censusSel.rows, i, censusSel.origin, censusSel.fileName, censusSel.x)} /> : (
+        <SourcePicker ocr="tabela" tables tableFilter={isCensusTable} onText={(t, o, n, x) => fromText(t, o, n, x)} hint="Cole o texto do sistema do laboratório (HTML aceito), importe o PDF (inclusive com resultados anteriores) ou fotografe a tela. Os resultados serão separados por data e conferidos antes de entrar no prontuário. Foto do censo: só a coluna EXAMES é lida." />
+        )}
       </div>
     );
   }
 
   return (
     <div className="screen with-nav">
-      <NavBar title="Conferir exames" back="Voltar" onBack={() => { setRows(null); setSrc(null); }} right={<button className="navbtn bold" disabled={!a || !included.length} onClick={confirm}>Incorporar</button>} />
+      <NavBar title="Conferir exames" back="Voltar" onBack={() => { setRows(null); setSrc(null); setCensusNote(''); }} right={<button className="navbtn bold" disabled={!a || !included.length} onClick={confirm}>Incorporar</button>} />
       {src?.origin === 'demo' && <div className="warn-note">MODO DEMONSTRAÇÃO: resultados fictícios gerados pelo provedor de teste.</div>}
       <AiNote>Ronda AI identificou {rows.length} resultado(s) em {[...byDate.keys()].filter((d) => d !== '?').length} data(s). Revise antes de incorporar.</AiNote>
       {!a ? (
@@ -138,6 +174,7 @@ export function ImportLabs({ admissionId, integration }: { admissionId?: string;
           {!admissionId && <button className="btn sm" onClick={() => setAdmId(undefined)}>Trocar</button>}
         </div>
       )}
+      {censusNote && <div className="warn-note"><Icon name="scan" size={16} />{censusNote}</div>}
       {textMismatch && <div className="err-note">Atenção: o nome encontrado no documento parece diferente do paciente selecionado. Confirme para evitar troca de pacientes.</div>}
       {warnings.map((w, i) => <div key={i} className="warn-note"><Icon name="alert" size={16} />{w}</div>)}
       {rows.some((r) => !r.p.collectedDate) && (

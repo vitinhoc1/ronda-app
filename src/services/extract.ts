@@ -15,6 +15,8 @@ export function tableText(t: string[][]): string {
 export interface ExtractOptions {
   /** Imagens com grade (print de planilha, como o censo) são lidas célula por célula. */
   tables?: boolean;
+  /** Só aceita a tabela se ela passar no filtro (ex.: só o censo); senão a imagem é lida inteira. */
+  tableFilter?: (t: string[][]) => boolean;
   /** Segmentação do Tesseract para o tipo de documento. */
   ocr?: OcrMode;
   /** Trocas aprendidas ("OCR leu X → era Y"), aplicadas antes do dicionário. */
@@ -57,8 +59,10 @@ export async function textFromFiles(files: File[], onProgress?: (msg: string) =>
     } else {
       if (opts.tables) {
         onProgress?.(`Procurando tabela em ${f.name}…`);
-        const t = await ocrTable(f, onProgress, lowConf).catch(() => undefined);
-        if (t) {
+        const low: OcrWord[] = [];
+        const t = await ocrTable(f, onProgress, low).catch(() => undefined);
+        if (t && (!opts.tableFilter || opts.tableFilter(t))) {
+          lowConf.push(...low);
           const fixed = t.map((r) => r.map((c) => correctOcr(c, opts, ocrFixes)));
           tables.push(fixed); parts.push(tableText(fixed)); continue;
         }

@@ -79,7 +79,7 @@ export const LAB_DEFS: LabDef[] = [
   { code: 'GGT', label: 'Gama-GT', patterns: P('GAMA ?-?GT', 'GAMA GLUTAMIL', 'GGT'), unit: 'U/L', ref: [8, 61], chart: true },
   { code: 'AMIL', label: 'Amilase', patterns: P('AMILASE', 'AMI\\b', 'AMIL\\b'), unit: 'U/L', ref: [28, 100], chart: true },
   { code: 'LIP', label: 'Lipase', patterns: P('LIPASE'), unit: 'U/L', ref: [13, 60], chart: true },
-  { code: 'LACT', label: 'Lactato', patterns: P('LACTATO', 'ACIDO LATICO'), unit: 'mmol/L', ref: [0.5, 2.2], critical: { high: 4 }, chart: true },
+  { code: 'LACT', label: 'Lactato', patterns: P('LACTATO', 'ACIDO LATICO', 'LACT\\b'), unit: 'mmol/L', ref: [0.5, 2.2], critical: { high: 4 }, chart: true },
   { code: 'GLIC', label: 'Glicose', patterns: P('GLICOSE', 'GLICEMIA'), unit: 'mg/dL', ref: [70, 99], critical: { low: 40, high: 500 }, chart: true },
   { code: 'CAI', label: 'Cálcio iônico', patterns: P('CALCIO IONICO', 'CALCIO IONIZADO', 'CALCIO IONIZAVEL', 'CA IONICO', 'CAI\\b'), unit: 'mmol/L', critical: { low: 0.8, high: 1.6 } },
   { code: 'CA', label: 'Cálcio total', patterns: P('CALCIO'), unit: 'mg/dL', ref: [8.6, 10.3], critical: { low: 6, high: 13 } },
@@ -95,6 +95,7 @@ export const LAB_DEFS: LabDef[] = [
   { code: 'PO2', label: 'pO2', patterns: P('P ?O2', 'PRESSAO PARCIAL DE O2'), unit: 'mmHg' },
   { code: 'HCO3', label: 'Bicarbonato', patterns: P('HCO3', 'BICARBONATO'), unit: 'mEq/L', ref: [22, 26] },
   { code: 'BE', label: 'Excesso de base', patterns: P('BE\\b', 'EXCESSO DE BASES?', 'BASE EXCESS'), unit: 'mEq/L' },
+  { code: 'CO2T', label: 'CO2 total', patterns: P('CO2 ?T(?:OTAL)?\\b', 'CT ?CO2'), unit: 'mmol/L' },
   { code: 'SATO2', label: 'SatO2', patterns: P('SAT ?O2', 'SATURACAO'), unit: '%' },
   { code: 'HEM', label: 'Hemácias', patterns: P('HEMACIAS', 'ERITROCITOS', 'RBC\\b'), unit: 'milhões/mm³' },
 ];
@@ -102,7 +103,7 @@ export const LAB_DEFS: LabDef[] = [
 export const LAB_BY_CODE = new Map(LAB_DEFS.map((d) => [d.code, d]));
 
 /** Códigos ocultados da linha resumida (índices hematimétricos etc.). */
-export const HIDDEN_FROM_LINE = new Set(['HCM', 'CHCM', 'VCM', 'RDW', 'HEM', 'CREAT_U', 'CLCR', 'MONO', 'EOS', 'BASO', 'SATO2', 'PO2', 'BE', 'FIB']);
+export const HIDDEN_FROM_LINE = new Set(['HCM', 'CHCM', 'VCM', 'RDW', 'HEM', 'CREAT_U', 'CLCR', 'MONO', 'EOS', 'BASO', 'SATO2', 'PO2', 'BE', 'CO2T', 'FIB']);
 
 export function findLabDef(name: string, extra: { pattern: string; code: string }[] = []): LabDef | undefined {
   const n = name

@@ -13,7 +13,7 @@ describe('laudo evolutivo em PDF', () => {
   it('separa por data: atual (Recebido) e anteriores', () => {
     const dates = [...new Set(r.results.map((x) => x.collectedDate))].sort();
     expect(dates).toEqual(['2026-12-10', '2026-12-11', '2026-12-12', '2026-12-13', '2026-12-14', '2026-12-15', '2026-12-16']);
-    expect(r.results.length).toBe(126);
+    expect(r.results.length).toBe(130); // inclui CO2 total
   });
 
   it('hemograma (linha de pedidos e de datas separadas por "Adulto - Masculino")', () => {
