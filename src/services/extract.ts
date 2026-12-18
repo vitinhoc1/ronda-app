@@ -3,7 +3,7 @@ import { pdfToImages, pdfToText, type PdfTextItem } from './pdf';
 import { recognizeImagesDetailed, type OcrMode, type OcrWord } from './ocr';
 import { fixOcrText, type OcrFix } from '../core/ocrFix';
 import { applyFixes } from '../core/abbrev';
-import { ocrTable } from './tableOcr';
+import { ocrLooseTable, ocrTable } from './tableOcr';
 
 export type Origin = 'texto' | 'pdf' | 'imagem';
 
@@ -17,6 +17,8 @@ export interface ExtractOptions {
   tables?: boolean;
   /** Só aceita a tabela se ela passar no filtro (ex.: só o censo); senão a imagem é lida inteira. */
   tableFilter?: (t: string[][]) => boolean;
+  /** Também tenta tabela sem divisórias verticais (tela de sistema: linhas claras, colunas por espaço). */
+  looseTables?: boolean;
   /** Segmentação do Tesseract para o tipo de documento. */
   ocr?: OcrMode;
   /** Trocas aprendidas ("OCR leu X → era Y"), aplicadas antes do dicionário. */
@@ -65,6 +67,14 @@ export async function textFromFiles(files: File[], onProgress?: (msg: string) =>
           lowConf.push(...low);
           const fixed = t.map((r) => r.map((c) => correctOcr(c, opts, ocrFixes)));
           tables.push(fixed); parts.push(tableText(fixed)); continue;
+        }
+        if (opts.looseTables) {
+          const low2: OcrWord[] = [];
+          const t2 = await ocrLooseTable(f, onProgress, low2).catch(() => undefined);
+          if (t2 && (!opts.tableFilter || opts.tableFilter(t2))) {
+            lowConf.push(...low2);
+            tables.push(t2); parts.push(tableText(t2)); continue;
+          }
         }
       }
       images.push(f);

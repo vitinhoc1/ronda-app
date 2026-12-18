@@ -70,6 +70,47 @@ export function parseVitalsTable(text: string): VitalPoint[] {
   }).filter((p) => Object.keys(p.v).length > 0);
 }
 
+/**
+ * Mesma tabela lida do print (OCR célula a célula): linha do cabeçalho com as datas/horas, uma linha
+ * por sinal. O valor de cada célula fica preso à coluna da sua data/hora. "0,0" ou célula vazia = não aferido.
+ */
+/** Faixa possível de cada sinal: fora dela é erro de leitura (fica em branco para conferir). */
+const PLAUSIBLE: Record<VitalKey, [number, number]> = { temp: [30, 45], fc: [20, 250], fr: [4, 80], pas: [40, 300], pad: [15, 200], pam: [20, 250], sat: [40, 100], glic: [10, 1000] };
+
+export function parseVitalsCells(rows: string[][], dropped?: string[]): VitalPoint[] {
+  const DTi = new RegExp(DT.source, 'i');
+  const dates = (r: string[]) => r.filter((c) => DTi.test(c.replace(/\s+/g, ' '))).length;
+  const hi = rows.findIndex((r) => dates(r) >= 2 || (dates(r) >= 1 && /SINAL/i.test(r.join(' '))));
+  if (hi < 0) return [];
+  const cols = new Map<number, ISODateTime>();
+  rows[hi].forEach((c, i) => {
+    const m = DTi.exec(c.replace(/\s+/g, ' '));
+    if (m) cols.set(i, `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}T${m[4].padStart(2, '0')}:${m[5]}:00`);
+  });
+  // coluna do nome do sinal com data ou com valor = colunas misturadas na leitura: não usa a tabela
+  if (cols.has(0)) return [];
+  const pts = new Map<number, VitalSigns>([...cols.keys()].map((i) => [i, {}]));
+  let signs = 0;
+  for (const r of rows.slice(hi + 1)) {
+    const label = fold((r[0] ?? '').replace(/\s+/g, ' ').trim());
+    const sign = SIGNS.find(([re]) => re.test(label))?.[1];
+    if (!sign) continue;
+    if (/\d{2,3}[.,]\d/.test(label.replace(/\([^)]*\)?/g, ' '))) return [];
+    signs++;
+    for (const [i, v] of pts) {
+      const cell = (r[i] ?? '').replace(/\([^)]*\)?/g, ' ');
+      const m = cell.match(/(?:^|[^\d])(\d{1,3}[.,]\d)(?!\d)/) ?? cell.match(/(?:^|[^\d])(\d{1,3})(?![\d.,])/);
+      const n = toNum(m?.[1]);
+      if (!(n > 0)) continue; // 0,0 ou vazio = não aferido
+      const [lo, hi2] = PLAUSIBLE[sign];
+      if (n < lo || n > hi2) { dropped?.push(`${VITAL_LABEL[sign]} ${fmtNum(n)} (${cols.get(i)!.slice(8, 10)}/${cols.get(i)!.slice(5, 7)} ${cols.get(i)!.slice(11, 16)})`); continue; }
+      v[sign] = fmtNum(n);
+    }
+  }
+  if (!signs) return [];
+  return [...cols].map(([i, at]) => ({ at, v: pts.get(i)! })).filter((p) => Object.keys(p.v).length > 0).sort((a, b) => (a.at < b.at ? -1 : 1));
+}
+
 export interface VitalRange { key: VitalKey; min: number; max: number; minAt: ISODateTime; maxAt: ISODateTime; n: number }
 
 export function vitalRanges(points: VitalPoint[]): VitalRange[] {

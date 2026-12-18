@@ -10,7 +10,7 @@ import { useApp, useStore } from '../ctx';
 import { fmtBR, fmtDateTime, poDay, poLabel, uid, upper } from '../../core/util';
 import { suggestTasksFromConduct } from '../../core/tasks';
 import { parseVitals } from '../../core/prontuario';
-import { alertsText, mergeVitalSeries, parseVitalsTable, vitalAlerts, vitalsPeriod, vitalsSummary, type VitalPoint } from '../../core/vitals';
+import { VITAL_LABEL, VITAL_ORDER, alertsText, mergeVitalSeries, parseVitalsCells, parseVitalsTable, vitalAlerts, vitalsPeriod, vitalsSummary, type VitalPoint } from '../../core/vitals';
 import { Icon } from '../components/Icon';
 
 export function ProcedureEditor({ a, proc, onClose, initialTab = 'dados' }: { a: Admission; proc?: Procedure; onClose: () => void; initialTab?: 'dados' | 'descricao' }) {
@@ -204,6 +204,29 @@ export function VitalsExamEditor({ a, onClose }: { a: Admission; onClose: () => 
   const [e, setE] = useState<Partial<PhysicalExam>>(existingE ?? {});
   const [quick, setQuick] = useState('');
   const [table, setTable] = useState<VitalPoint[] | null>(null);
+  const [fromImage, setFromImage] = useState(false);
+  const [pick, setPick] = useState(false);
+  const [imgErr, setImgErr] = useState('');
+  const [droppedVals, setDroppedVals] = useState<string[]>([]);
+  const { toast } = useApp();
+  /** Print/foto da tabela de sinais vitais: cada valor fica na coluna da sua data/hora. */
+  const fromPicture = (text: string, _o: Origin, _n?: string, extra?: { tables?: string[][][] }) => {
+    const dropped: string[] = [];
+    const pts = (extra?.tables ?? []).flatMap((t) => parseVitalsCells(t, dropped));
+    setDroppedVals(dropped);
+    const all = pts.length ? pts : parseVitalsTable(text);
+    if (!all.length) { setImgErr('Não encontrei a tabela de sinais vitais (cabeçalho com data/hora e uma linha por sinal). Tente um print só da tabela.'); return; }
+    const byAt = new Map<string, VitalPoint>();
+    for (const p of all) byAt.set(p.at, { at: p.at, v: { ...byAt.get(p.at)?.v, ...p.v } });
+    setTable([...byAt.values()].sort((x, y) => (x.at < y.at ? -1 : 1)));
+    setFromImage(true); setPick(false); setImgErr('');
+    toast(`${byAt.size} aferição(ões) lidas — confira com o print`);
+  };
+  const editCell = (i: number, k: keyof VitalSigns, val: string) => {
+    if (!table) return;
+    const next = table.map((p, j) => (j === i ? { ...p, v: { ...p.v, [k]: val.trim() || undefined } } : p));
+    setTable(next);
+  };
   const fill = () => {
     const t = parseVitalsTable(quick);
     if (t.length) { setTable(t); return; } // tabela do sistema (várias aferições)
@@ -213,7 +236,9 @@ export function VitalsExamEditor({ a, onClose }: { a: Admission; onClose: () => 
   };
   const addTable = () => {
     if (!table) return;
-    store.updateAdmission(a.id, (adm) => { adm.vitalSeries = mergeVitalSeries(adm.vitalSeries, table, uid('vs_')); }, `Sinais vitais importados (${table.length} aferições)`);
+    const clean = table.map((p) => ({ at: p.at, v: Object.fromEntries(Object.entries(p.v).filter(([, x]) => x && Number((x as string).replace(',', '.')) > 0)) as VitalSigns })).filter((p) => Object.keys(p.v).length);
+    if (!clean.length) return;
+    store.updateAdmission(a.id, (adm) => { adm.vitalSeries = mergeVitalSeries(adm.vitalSeries, clean, uid('vs_')); }, `Sinais vitais importados (${table.length} aferições)`);
     onClose();
   };
   const last = [...a.physicalExams].filter((x) => x.date < visitDate).sort((x, y) => (x.at < y.at ? 1 : -1))[0];
@@ -239,14 +264,43 @@ export function VitalsExamEditor({ a, onClose }: { a: Admission; onClose: () => 
     <Sheet title={`SSVV e exame físico · ${fmtBR(visitDate)}`} onClose={onClose} full right={<button className="navbtn bold" onClick={save}>Salvar</button>}>
       <Field label="Colar/ditar sinais vitais" hint="Ex.: PA 120x80 FC 88 FR 16 TAX 36,4 SAT 97% HGT 132 — ou cole a tabela de sinais vitais do sistema (várias datas/horas)">
         <textarea className="textarea small" style={{ minHeight: 60 }} value={quick} onChange={(ev) => { setQuick(ev.target.value); setTable(null); }} aria-label="Colar sinais vitais" />
-        <button className="btn sm" style={{ marginTop: 6 }} disabled={!quick.trim()} onClick={fill}>Ler</button>
+        <div className="flex" style={{ marginTop: 6 }}>
+          <button className="btn sm" disabled={!quick.trim()} onClick={() => { setFromImage(false); fill(); }}>Ler</button>
+          <button className="btn sm" onClick={() => { setPick(!pick); setImgErr(''); }}><Icon name="image" size={16} /> Print / foto da tabela</button>
+        </div>
       </Field>
+      {pick && (
+        <div className="card tight">
+          <SourcePicker allowText={false} tables looseTables ocr="tabela" tableFilter={(t) => parseVitalsCells(t).length > 0} onText={fromPicture} hint="Print (captura de tela) ou foto da tabela de sinais vitais do sistema, com o cabeçalho das datas/horas. Cole com Ctrl+V / Cmd+V ou use Colar print." />
+          {imgErr && <div className="err-note">{imgErr}</div>}
+        </div>
+      )}
       {table && (
         <div className="card tight" style={{ borderLeft: '3px solid var(--accent)' }}>
           <div className="small bold">Tabela: {table.length} aferições · {vitalsPeriod(table)}</div>
           <div className="small mono" style={{ marginTop: 4 }}>{vitalsSummary(table)}</div>
           {vitalAlerts(table).length > 0 && <div className="small" style={{ marginTop: 4, color: 'var(--red)', fontWeight: 600 }}>ALTERAÇÕES: {alertsText(vitalAlerts(table))}</div>}
           <div className="tiny faint" style={{ marginTop: 4 }}>"0,0" = não aferido (fica fora do resumo e dos alertas).</div>
+          {fromImage && (() => {
+            const keys = VITAL_ORDER.filter((k) => table.some((p) => p.v[k]) || ['temp', 'fc', 'fr', 'pas', 'pad', 'sat', 'glic'].includes(k));
+            return (
+              <div style={{ overflowX: 'auto', marginTop: 8 }}>
+                <div className="tiny" style={{ color: 'var(--orange)', fontWeight: 600, marginBottom: 4 }}>Lido do print pelo OCR: confira cada valor com a imagem e corrija se preciso. Em branco = não aferido.</div>
+                {droppedVals.length > 0 && <div className="tiny" style={{ color: 'var(--red)', fontWeight: 600, marginBottom: 4 }}>Fora da faixa possível, deixado em branco (provável erro de leitura — confira no print): {droppedVals.join('; ')}</div>}
+                <table className="small" style={{ borderCollapse: 'collapse', width: '100%' }} aria-label="Conferir sinais vitais lidos">
+                  <thead><tr><th style={{ textAlign: 'left' }}>Sinal</th>{table.map((p) => <th key={p.at} className="mono" style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{fmtDateTime(p.at).replace(/\/\d{4}/, '')}</th>)}</tr></thead>
+                  <tbody>
+                    {keys.map((k) => (
+                      <tr key={k}>
+                        <td className="bold">{VITAL_LABEL[k]}</td>
+                        {table.map((p, i) => <td key={p.at} style={{ padding: 2 }}><input className="input" style={{ minWidth: 56, padding: '4px 6px', textAlign: 'center' }} inputMode="decimal" value={p.v[k] ?? ''} onChange={(ev) => editCell(i, k, ev.target.value)} aria-label={`${VITAL_LABEL[k]} ${fmtDateTime(p.at)}`} /></td>)}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+          })()}
           <button className="btn primary block" style={{ marginTop: 8 }} onClick={addTable}><Icon name="plus" size={16} /> Adicionar ao prontuário</button>
         </div>
       )}
