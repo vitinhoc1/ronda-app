@@ -48,12 +48,14 @@ describe('censo (print de planilha) → prontuário', () => {
     expect(r.census.events).toEqual([{ date: '2026-12-11', label: 'Transfusão: 2CH' }]);
   });
 
-  it('prescrição resumida, ATB com o dia e procedimentos datados; sem sinais vitais inventados', () => {
+  it('prescrição resumida, ATB com o dia, SSVV alterado e procedimentos datados; sem exame físico inventado', () => {
     expect(r.census.atb.map((x) => [x.drug, x.day, x.planned])).toEqual([['VANCO', 10, 10], ['MERO', 10, 10]]);
-    expect(s.evolucao).toContain('DIETA | ANALGESIA | ATB | CONTROLES:\nGERAL');
-    expect(s.evolucao).toContain('FC ATE 105');
-    expect(s.sinaisVitais).toBeUndefined();
-    expect(r.vitals).toBeUndefined();
+    // a coluna DIETA | ANALGESIA | ATB | CONTROLES é a prescrição resumida; SSVV é o sinal vital alterado
+    expect(r.census.prescription.map((i) => i.text)).toContain('GERAL');
+    expect(r.census.prescription.some((i) => /FC|SSVV/.test(i.text))).toBe(false);
+    expect(s.evolucao ?? '').not.toContain('GERAL');
+    expect(s.sinaisVitais).toBe('FC ATE 105');
+    expect(r.vitals).toEqual({ fc: 'até 105' });
     expect(s.exameFisico).toBeUndefined();
     expect(r.census.procedures).toEqual([
       { name: 'AMPUTAÇÃO TRANSRADIAL DE MSD + EDA INTRAOP ULCERA FORREST 3 EM GASTROENTEROANASTOMOSE', date: '2026-12-16' },

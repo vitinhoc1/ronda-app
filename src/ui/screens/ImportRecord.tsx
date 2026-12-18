@@ -154,6 +154,7 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
     ap.imaging = list.length > 0;
     ap.conduct = !!r.latest?.sections.condutas;
     ap.exam = !!(r.latest?.sections.exameFisico || r.vitals);
+    ap.presc = !!r.census?.prescription.length;
     setApply(ap);
     setValues(vals);
     setOriginal(vals);
@@ -236,6 +237,12 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
         if (rec.vitals && !adm.vitals.some((v) => v.date === refDate)) adm.vitals.push({ ...rec.vitals, date: refDate, at });
       }
     }, 'Prontuário importado');
+    // Censo: a coluna DIETA | ANALGESIA | ATB | CONTROLES | DÉBITO é a prescrição resumida do dia
+    let rxN = 0;
+    if (apply.presc && rec.census?.prescription.length) {
+      if (store.prescriptionsOf(admId).some((x) => x.date === refDate)) toast(`Já existe prescrição de ${fmtBR(refDate)}: a resumida do censo não foi adicionada.`);
+      else { store.addPrescription({ admissionId: admId, date: refDate, items: rec.census.prescription.map((i) => ({ ...i, id: uid('ri_') })), sourceDocId: doc.id }); rxN = rec.census.prescription.length; }
+    }
     if (apply.labs) {
       for (const b of rec.blocks) {
         if (!b.sections.labs) continue;
@@ -263,7 +270,7 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
       if (learned.length) store.updateSettings({ ocrPairs: addPairs(store.settings.ocrPairs, learned) });
     }
     tap('success');
-    toast(`${rec.census ? 'Censo' : 'Prontuário'} importado${labsN ? ` · ${labsN} exame(s)` : ''}${imgN ? ` · ${imgN} imagem(ns)` : ''}`);
+    toast(`${rec.census ? 'Censo' : 'Prontuário'} importado${rxN ? ` · prescrição (${rxN} itens)` : ''}${labsN ? ` · ${labsN} exame(s)` : ''}${imgN ? ` · ${imgN} imagem(ns)` : ''}`);
     // Censo com outros pacientes ainda não importados: volta para a lista
     if (census && census.cur !== undefined && !admissionId) {
       const done = [...census.done, census.cur];
@@ -378,7 +385,8 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
         {single && (single.sections.evolucao || single.sections.condutas || single.sections.exameFisico) && check('evolutions', `${single.sections.hpma ? 'Admissão' : 'Evolução'} → histórico, com a data de referência (${refDate ? fmtBR(refDate) : 'escolha acima'})`, (single.sections.hd ? `HD: ${single.sections.hd}\n` : '') + (single.sections.evolucao ?? single.sections.condutas ?? single.sections.exameFisico ?? '').slice(0, 200))}
         {datedBlocks.length > 0 && check('evolutions', `Evoluções (${datedBlocks.length}) → histórico`, datedBlocks.map((b) => `${fmtBR(b.date)} ${b.time ?? ''} – ${(b.sections.evolucao ?? b.raw).slice(0, 80)}`).join('\n'))}
         {rec.latest?.sections.condutas && check('conduct', `Última conduta (${fmtBR(refDate)})`, rec.latest.sections.condutas)}
-        {(rec.latest?.sections.exameFisico || rec.vitals) && check('exam', `Exame físico / SSVV de ${fmtBR(refDate)} (não serão usados como atuais em outras datas)`, [rec.vitals ? formatVitals(rec.vitals) : '', rec.latest?.sections.exameFisico ?? ''].filter(Boolean).join('\n'))}
+        {!!rec.census?.prescription.length && check('presc', `Prescrição resumida${refDate ? ` de ${fmtBR(refDate)}` : ''} → aba Prescrição`, rec.census.prescription.map((i) => `${i.text}${i.name !== i.text && !i.text.startsWith(i.name) ? ` (${i.name})` : ''}`).join('\n'))}
+        {(rec.latest?.sections.exameFisico || rec.vitals) && check('exam', rec.census ? `SSVV alterado no censo${refDate ? ` de ${fmtBR(refDate)}` : ' (informe a data do censo)'} → sinais vitais desse dia` : `Exame físico / SSVV de ${fmtBR(refDate)} (não serão usados como atuais em outras datas)`, [rec.vitals ? formatVitals(rec.vitals) : '', rec.latest?.sections.exameFisico ?? ''].filter(Boolean).join('\n'))}
         {rec.merged.procedimentos && check('procedures', 'Procedimentos cirúrgicos', procsOf(rec).map((p) => `${p.name}${p.date ? ` (${fmtBR(p.date)})` : ' (sem data)'}`).join('\n'))}
         {rec.merged.atb && check('atb', 'Antibioticoterapia', atbOf(rec, refDate).map((x) => `${x.drug}${x.note ? ` · ${x.note}` : ''}${x.start ? ` · início ${fmtBR(x.start)}` : ''}${rec.census && !refDate ? ' · informe a data do censo acima' : ''}`).join('\n'))}
         {!!rec.census?.events.length && check('events', 'Eventos → marcadores das curvas', rec.census.events.map((e) => `${fmtBR(e.date)} ${e.label}`).join('\n'))}

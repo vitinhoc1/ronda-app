@@ -1,12 +1,12 @@
 // Censo da enfermaria (planilha com uma linha por paciente) → prontuário do Ronda.
 // Colunas típicas: IDENTIFICAÇÃO | CASO | ANTECEDENTES | EXAMES | DIETA/ANALGESIA/ATB/CONTROLES | CONDUTA.
 // Nada é inventado: cada coluna vai para o campo correspondente, como está escrita.
-import type { ISODate } from './types';
+import type { ISODate, PrescriptionCategory, PrescriptionItem, PrescriptionKind, VitalSigns } from './types';
 import { foldSameLength } from './labs/parse';
 import { parseLabText } from './labs/parse';
 import { splitSections, type ParsedRecord, type SectionKey } from './prontuario';
 import { parseBRDate, todayISO } from './util';
-import { abbrevsOf, type Abbrev } from './abbrev';
+import { abbrevsOf, lookup, type Abbrev } from './abbrev';
 
 export type CensusRole = 'ident' | 'caso' | 'antecedentes' | 'exames' | 'prescricao' | 'conduta';
 
@@ -209,24 +209,94 @@ function startsWithAbbrev(f: string, keys: string[]): boolean {
   return !!w && keys.includes(w);
 }
 
-export function parseCensusPrescription(text: string | undefined, abbrev: Abbrev[] = []): { atb: CensusAtb[]; summary: string } {
+/** Item da prescrição resumida do censo (sem id: criado ao salvar). */
+export type CensusPrescItem = Omit<PrescriptionItem, 'id'>;
+
+const DIET = /^(GERAL|LIVRE|BRANDA|PASTOSA|LIQUIDA|LIQUIDA PASTOSA|LIQUIDA COMPLETA|LIQUIDA RESTRITA|LEVE|HIPOSSODICA|HIPOGLICIDICA|DIABETICA|ZERO|JEJUM|DIETA|NPT|NPP|NUTRICAO|SNE|SNG ABERTA|SUPLEMENTO|WHEY|DVO|VO)\b/;
+const CARE = /^(FISIO|CURATIVO|MUDANCA DE DECUBITO|MUDAR DECUBITO|DEAMBUL|CABECEIRA|BALANCO HIDRICO|BH\b|DIURESE|HGT|DX\b|GLICEMIA CAPILAR|ISOLAMENTO|PRECAUCAO|CONTROLE|SSVV|ORIENTAR|BANHO|MEIAS|COMPRESSOR|INCENTIVADOR|ESPIROMETRIA|OXIGENIO|O2\b|CATETER DE O2|DECUBITO)/;
+const HYDRA = /^(SF|SG|SGF|SORO|RINGER|RL\b|HV\b|HIDRATACAO|SOLUCAO FISIOLOGICA|SOLUCAO GLICOSADA)/;
+const FREQ = /\b(\d{1,2}\s?\/\s?\d{1,2}\s?H|\d\s?X\s?\/?\s?(?:D|DIA)\b|\d\s?X\s?AO\s?DIA|SN|S\/N|SE NECESSARIO|ACM|CONTINUO|DOSE UNICA|MANHA|NOITE|A NOITE)\b/;
+const DOSE = /\b(\d+(?:[.,]\d+)?\s?(?:MG|G|GR|ML|UI|MCG|GTS|GOTAS|CP|CPS|AMP|MEQ)\b|PLENO|PLENA|1\/2 CP|DOBRO)/;
+const VITAL_START = /^(FC|PA|PAS|PAD|PAM|FR|SAT|SATO2|SPO2|TAX|TEMP|T\b|TAX\.|DX|HGT|GLIC|DIURESE)\b/;
+
+/** Linha de sinal vital do censo: "FC ATÉ 105", "PA ATÉ 170X100", "TAX 38,2", "SAT 90%". */
+export function parseCensusVitals(ls: string[]): VitalSigns | undefined {
+  const v: VitalSigns = {};
+  for (const l of ls) {
+    const f = fold(l);
+    const pre = (m: string | undefined) => (m && /ATE|MAX|PICO/.test(m) ? 'até ' : m && /MIN/.test(m) ? 'mín. ' : '');
+    const q = '\\s*:?\\s*(ATE|MAX\\.?|MAXIMA|PICO|MIN\\.?|MINIMA)?\\s*:?\\s*';
+    let m: RegExpMatchArray | null;
+    if ((m = f.match(new RegExp('\\bFC' + q + '(\\d{2,3})')))) v.fc = pre(m[1]) + m[2];
+    if ((m = f.match(new RegExp('\\bFR' + q + '(\\d{1,2})')))) v.fr = pre(m[1]) + m[2];
+    if ((m = f.match(new RegExp('\\bPA' + q + '(\\d{2,3})\\s*[X/]\\s*(\\d{2,3})')))) { v.pas = pre(m[1]) + m[2]; v.pad = pre(m[1]) + m[3]; }
+    else if ((m = f.match(new RegExp('\\bPAS' + q + '(\\d{2,3})')))) v.pas = pre(m[1]) + m[2];
+    if ((m = f.match(new RegExp('\\bPAM' + q + '(\\d{2,3})')))) v.pam = pre(m[1]) + m[2];
+    if ((m = f.match(new RegExp('\\b(?:SAT|SATO2|SPO2)' + q + '(\\d{2,3})')))) v.sat = pre(m[1]) + m[2];
+    if ((m = f.match(new RegExp('\\b(?:TAX|TEMP|T)' + q + '(\\d{2}(?:[.,]\\d)?)')))) v.temp = pre(m[1]) + m[2].replace('.', ',');
+    if ((m = f.match(new RegExp('\\b(?:DX|HGT|GLIC)' + q + '(\\d{2,3})')))) v.glic = pre(m[1]) + m[2];
+  }
+  return Object.keys(v).length ? v : undefined;
+}
+
+/** Item resumido ("ENALAPRIL 10 2X/D", "VANCO D10/10", "DIP") → item de prescrição, sem inventar dose ou horário. */
+export function censusPrescItem(line: string, abbrev: Abbrev[] = [], atbKeys: string[] = []): CensusPrescItem {
+  const f = fold(line);
+  const atbM = f.match(/\bD\s?(\d{1,2})(?:\s*(?:\/|DE)\s*(\d{1,2}))?\b/);
+  const isAtb = ATB_NAMES.test(f) || startsWithAbbrev(f, atbKeys);
+  const freq = f.match(FREQ)?.[1];
+  const dose = f.match(DOSE)?.[1];
+  const category: PrescriptionCategory = DIET.test(f) ? 'dieta' : HYDRA.test(f) ? 'hidratacao' : CARE.test(f) ? 'cuidado' : 'medicamento';
+  // nome para comparar com outros dias: a sigla do glossário vira o nome por extenso (DIP → DIPIRONA)
+  const first = f.match(/^[A-Z0-9]+/)?.[0] ?? '';
+  const g = first ? lookup(first, abbrev) : undefined;
+  const expand = g && (g.cat === 'med' || g.cat === 'atb') ? foldSameLength(g.meaning.split(/[(/,;]/)[0].trim().toUpperCase()) : undefined;
+  const base = f.replace(isAtb && atbM ? atbM[0] : '', ' ').replace(FREQ, ' ').replace(DOSE, ' ').replace(/\b\d+(?:[.,]\d+)?\b/g, ' ').replace(/\s+/g, ' ').trim();
+  const name = expand && first === base.split(' ')[0] ? [expand, ...base.split(' ').slice(1)].join(' ') : base || f;
+  const kind: PrescriptionKind = category === 'cuidado' || category === 'dieta' ? 'cuidado' : freq && /^(SN|S\/N|SE NECESSARIO)$/.test(freq) ? 'sn' : freq === 'ACM' ? 'acm' : freq === 'CONTINUO' ? 'continuo' : 'horario';
+  return {
+    text: line.trim().toUpperCase(),
+    name,
+    kind,
+    category,
+    frequency: freq && kind === 'horario' ? freq.replace(/\s+/g, '') : undefined,
+    dose: dose && category === 'medicamento' ? dose : undefined,
+    atbDay: isAtb && atbM ? `D${atbM[1]}${atbM[2] ? `/${atbM[2]}` : ''}` : undefined,
+  };
+}
+
+/**
+ * Coluna DIETA | ANALGESIA | ATB | CONTROLES | DÉBITO: é a prescrição resumida do paciente.
+ * Antibióticos ("VANCO D10/10") também vão para a antibioticoterapia; o bloco "SSVV:" traz o
+ * sinal vital alterado ("FC ATÉ 105"), que fica separado da prescrição.
+ */
+export function parseCensusPrescription(text: string | undefined, abbrev: Abbrev[] = []): { atb: CensusAtb[]; summary: string; items: CensusPrescItem[]; vitals?: VitalSigns; vitalsText: string } {
   const atbKeys = abbrevsOf('atb', abbrev).filter((k) => k !== 'ATB');
   const atb: CensusAtb[] = [];
   const rest: string[] = [];
+  const items: CensusPrescItem[] = [];
+  const vit: string[] = [];
+  let inVitals = false;
   for (const raw of lines(text)) {
     if (!raw) continue;
     const l = stripMark(raw);
     const f = fold(l);
+    // "SSVV:" / "SINAIS VITAIS:" abre o bloco do sinal vital alterado (pode vir na mesma linha)
+    const hv = f.match(/^(SSVV|SINAIS VITAIS|SV|DADOS VITAIS)\b\s*:?\s*(.*)$/);
+    if (hv) { inVitals = true; if (hv[2].trim()) vit.push(l.slice(l.length - hv[2].length).trim()); continue; }
+    if (inVitals || (VITAL_START.test(f) && /\d/.test(f) && !/\b\d+\s?X\s?\/?\s?D/.test(f))) {
+      if (VITAL_START.test(f) || inVitals) { vit.push(l); inVitals = true; continue; }
+    }
     const d = f.match(/^(.{2,40}?)\s+D\s?(\d{1,2})(?:\s*(?:\/|DE)\s*(\d{1,2}))?\b/);
     if ((d && (ATB_NAMES.test(d[1]) || startsWithAbbrev(d[1], atbKeys))) || ((ATB_NAMES.test(f) || startsWithAbbrev(f, atbKeys)) && !/^ATB\s*:?\s*$/.test(f))) {
       const drug = (d ? l.slice(0, d[1].length) : l.replace(/\s+D\s?\d.*$/i, '')).replace(/^ATB\s*:?\s*/i, '').trim();
       atb.push({ drug, day: d ? +d[2] : undefined, planned: d?.[3] ? +d[3] : undefined, text: l });
-      rest.push(l);
-      continue;
     }
+    if (/^(DIETA|ANALGESIA|ATB|CONTROLES?|DEBITOS?)\s*:?\s*$/.test(f)) continue; // só o título
     rest.push(l);
+    items.push(censusPrescItem(l.replace(/^(DIETA|ANALGESIA|ATB)\s*:\s*/i, ''), abbrev, atbKeys));
   }
-  return { atb, summary: rest.join('\n') };
+  return { atb, summary: rest.join('\n'), items, vitals: parseCensusVitals(vit), vitalsText: vit.join('\n') };
 }
 
 export interface CensusExams { labs: string[]; imaging: string[]; surgeries: string[]; notes: string[]; events: { date: ISODate; label: string }[] }
@@ -296,6 +366,8 @@ export function censusProcedures(texts: string[], vocab?: Set<string>, ref?: ISO
 
 export interface CensusExtras {
   atb: CensusAtb[];
+  /** Prescrição resumida (coluna DIETA | ANALGESIA | ATB | CONTROLES | DÉBITO) → aba Prescrição. */
+  prescription: CensusPrescItem[];
   procedures: { name: string; date: ISODate }[];
   events: { date: ISODate; label: string }[];
   sector?: string;
@@ -303,8 +375,8 @@ export interface CensusExtras {
 
 /**
  * Uma linha do censo → registro no mesmo formato da importação do prontuário (um bloco, sem data:
- * a data de referência do censo é confirmada na tela). Exame físico e sinais vitais não são criados
- * (o censo não os traz; "FC ATÉ 105" é parâmetro de controle, não aferição).
+ * a data de referência do censo é confirmada na tela). Exame físico não é criado (o censo não traz);
+ * o bloco SSVV traz o sinal vital alterado ("FC ATÉ 105" → FC até 105 na data do censo).
  */
 export function censusToRecord(row: CensusRow, ref: ISODate = todayISO(), opts: { abbrev?: Abbrev[] } = {}): ParsedRecord & { census: CensusExtras } {
   const vocab = vocabOf(row);
@@ -326,8 +398,8 @@ export function censusToRecord(row: CensusRow, ref: ISODate = todayISO(), opts: 
   put('complementares', ex.imaging.join('\n'));
   put('atb', pr.atb.map((a) => a.text).join('\n'));
   put('condutas', compact(c.conduta));
+  put('sinaisVitais', pr.vitalsText);
   const evo = [
-    pr.summary ? `DIETA | ANALGESIA | ATB | CONTROLES:\n${pr.summary}` : '',
     ex.notes.length ? `OBSERVAÇÕES (EXAMES):\n${ex.notes.join('\n')}` : '',
   ].filter(Boolean).join('\n\n');
   put('evolucao', evo);
@@ -344,6 +416,7 @@ export function censusToRecord(row: CensusRow, ref: ISODate = todayISO(), opts: 
     latest: block,
     merged: { ...sections },
     warnings,
-    census: { atb: pr.atb, procedures, events: ex.events, sector: row.sector },
+    vitals: pr.vitals,
+    census: { atb: pr.atb, prescription: pr.items, procedures, events: ex.events, sector: row.sector },
   };
 }
