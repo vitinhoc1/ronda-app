@@ -163,6 +163,10 @@ export interface PostOpDay {
   evacuacao?: string;
   diurese?: string;
   diureseMl?: number;
+  /** Período da diurese medida (horas); sem valor = 24 h. */
+  diureseHoras?: 12 | 24;
+  /** Peso usado no cálculo de mL/kg/h desse dia (kg). */
+  pesoKg?: number;
   nauseasVomitos?: string;
   dor?: string;
   ferida?: string;
@@ -197,6 +201,8 @@ export interface Admission {
   patientId: string;
   atendimento?: string;
   admitDate?: ISODate;
+  /** Peso informado (kg), para diurese em mL/kg/h. Nunca estimado. */
+  pesoKg?: number;
   /** Chave "setorId|leito" quando reconhecida. */
   bedKey?: string;
   /** Texto bruto do leito quando não reconhecido. */

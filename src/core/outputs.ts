@@ -76,10 +76,18 @@ export function outputLines(a: Admission, date: ISODate): string[] {
 export const DIURESE_OPTS = ['Presente', 'Oligúria', 'Anúria'];
 
 /** Diurese e balanço hídrico do dia (guardados no registro diário do paciente). */
-export function fluidOn(a: Admission, date: ISODate): { diurese?: string; diureseMl?: number; balancoHidrico?: number } {
+export function fluidOn(a: Admission, date: ISODate): { diurese?: string; diureseMl?: number; diureseHoras: 12 | 24; pesoKg?: number; balancoHidrico?: number } {
   const d = a.postOp.find((x) => x.date === date);
-  return { diurese: d?.diurese === 'Ausente' ? 'Anúria' : d?.diurese, diureseMl: d?.diureseMl, balancoHidrico: d?.balancoHidrico };
+  return { diurese: d?.diurese === 'Ausente' ? 'Anúria' : d?.diurese, diureseMl: d?.diureseMl, diureseHoras: d?.diureseHoras ?? 24, pesoKg: d?.pesoKg, balancoHidrico: d?.balancoHidrico };
 }
+
+/** Débito urinário em mL/kg/h (2 casas); só com volume, período e peso informados. */
+export function diureseMlKgH(ml: number | undefined, horas: number, pesoKg: number | undefined): number | undefined {
+  if (ml === undefined || !pesoKg || pesoKg <= 0 || !horas) return undefined;
+  return Math.round((ml / pesoKg / horas) * 100) / 100;
+}
+
+export const fmtMlKgH = (v: number) => `${v.toFixed(2).replace('.', ',')} mL/kg/h`;
 
 export function fmtBH(v: number): string {
   return `${v > 0 ? '+' : ''}${v} ML`;
@@ -88,7 +96,8 @@ export function fmtBH(v: number): string {
 export function fluidLines(a: Admission, date: ISODate): string[] {
   const f = fluidOn(a, date);
   const l: string[] = [];
-  if (f.diurese || f.diureseMl !== undefined) l.push(`- DIURESE: ${[f.diurese ? upper(f.diurese) : '', f.diureseMl !== undefined ? `${f.diureseMl} ML` : ''].filter(Boolean).join(' ')}`);
+  const rate = diureseMlKgH(f.diureseMl, f.diureseHoras, f.pesoKg);
+  if (f.diurese || f.diureseMl !== undefined) l.push(`- DIURESE: ${[f.diurese ? upper(f.diurese) : '', f.diureseMl !== undefined ? `${f.diureseMl} ML/${f.diureseHoras}H` : '', rate !== undefined ? `(${fmtMlKgH(rate).toUpperCase()})` : ''].filter(Boolean).join(' ')}`);
   if (f.balancoHidrico !== undefined) l.push(`- BALANÇO HÍDRICO: ${fmtBH(f.balancoHidrico)}`);
   return l;
 }

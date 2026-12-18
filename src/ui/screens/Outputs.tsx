@@ -6,10 +6,12 @@ import { CopyBtn, Empty, Field } from '../components/ui';
 import { Icon } from '../components/Icon';
 import { LabChart } from '../components/Labs';
 import { DeviceEditor } from './editors';
-import { DIURESE_OPTS, fluidOn, fmtBH, ASPECTS, CATEGORY_LABEL, deviceDay, deviceLabel, formatOutput, outputCategory, outputDelta, outputDevices, outputOn, outputsOf, outputsText } from '../../core/outputs';
+import { DIURESE_OPTS, diureseMlKgH, fmtMlKgH, fluidOn, fmtBH, ASPECTS, CATEGORY_LABEL, deviceDay, deviceLabel, formatOutput, outputCategory, outputDelta, outputDevices, outputOn, outputsOf, outputsText } from '../../core/outputs';
 import { fmtBR, uid, upper } from '../../core/util';
 
 type Draft = { ml: string; aspecto?: string; notes: string };
+/** Diurese do dia: volume, período (12 ou 24 h), peso (kg) e balanço. */
+type Fluid = { diurese?: string; ml: string; horas: 12 | 24; peso: string; bh: string };
 
 export function OutputsTab({ a }: { a: Admission }) {
   const store = useStore();
@@ -21,15 +23,15 @@ export function OutputsTab({ a }: { a: Admission }) {
     return [d.id, { ml: r?.ml !== undefined ? String(r.ml) : '', aspecto: r?.aspecto, notes: r?.notes ?? '' }];
   }));
   const [draft, setDraft] = useState<Record<string, Draft>>(initial);
-  const fluidInit = () => { const f = fluidOn(a, date); return { diurese: f.diurese, ml: f.diureseMl !== undefined ? String(f.diureseMl) : '', bh: f.balancoHidrico !== undefined ? String(f.balancoHidrico) : '' }; };
-  const [fluid, setFluid] = useState<{ diurese?: string; ml: string; bh: string }>(fluidInit);
+  const fluidInit = (): Fluid => { const f = fluidOn(a, date); return { diurese: f.diurese, ml: f.diureseMl !== undefined ? String(f.diureseMl) : '', horas: f.diureseHoras, peso: String(f.pesoKg ?? a.pesoKg ?? '').replace('.', ','), bh: f.balancoHidrico !== undefined ? String(f.balancoHidrico) : '' }; };
+  const [fluid, setFluid] = useState<Fluid>(fluidInit);
   const [draftDate, setDraftDate] = useState(date);
   const [dev, setDev] = useState<string | null | undefined>(undefined);
   const [showRemoved, setShowRemoved] = useState(false);
   if (draftDate !== date) { setDraftDate(date); setDraft(initial()); setFluid(fluidInit()); }
 
   const f0 = fluidInit();
-  const fluidDirty = f0.diurese !== fluid.diurese || f0.ml !== fluid.ml.trim() || f0.bh !== fluid.bh.trim().replace(/^\+/, '');
+  const fluidDirty = f0.diurese !== fluid.diurese || f0.ml !== fluid.ml.trim() || f0.horas !== fluid.horas || f0.peso !== fluid.peso.trim() || f0.bh !== fluid.bh.trim().replace(/^\+/, '');
   const dirty = fluidDirty || active.some((d) => {
     const r = outputOn(a, d.id, date);
     const x = draft[d.id];
@@ -42,6 +44,8 @@ export function OutputsTab({ a }: { a: Admission }) {
       if (v && !/^\d+([.,]\d+)?$/.test(v)) { toast(`Débito inválido em ${deviceLabel(d)}: use só números (mL)`); return; }
     }
     if (fluid.ml.trim() && !/^\d+$/.test(fluid.ml.trim())) { toast('Diurese inválida: use só números (mL)'); return; }
+    const pesoRaw = fluid.peso.trim().replace(',', '.');
+    if (pesoRaw && (!/^\d+(\.\d+)?$/.test(pesoRaw) || +pesoRaw < 0.5 || +pesoRaw > 400)) { toast('Peso inválido: informe em kg (ex.: 70 ou 72,5)'); return; }
     const bhRaw = fluid.bh.trim().replace(/\s/g, '').replace(/^\+/, '').replace(/^[−–]/, '-');
     if (bhRaw && !/^-?\d+$/.test(bhRaw)) { toast('Balanço hídrico inválido: use números, com sinal de menos se negativo'); return; }
     store.updateAdmission(a.id, (adm) => {
@@ -59,9 +63,13 @@ export function OutputsTab({ a }: { a: Admission }) {
       if (fluidDirty) {
         const diureseMl = fluid.ml.trim() ? Number(fluid.ml.trim()) : undefined;
         const balancoHidrico = bhRaw ? Number(bhRaw) : undefined;
+        const pesoKg = pesoRaw ? Number(pesoRaw) : undefined;
+        // peso informado vale para a internação (próximos dias) e fica guardado no dia, para o histórico
+        if (pesoKg !== undefined) adm.pesoKg = pesoKg;
+        const diureseHoras = fluid.horas === 12 ? 12 as const : undefined;
         const day = adm.postOp.find((x) => x.date === date);
-        if (day) Object.assign(day, { diurese: fluid.diurese, diureseMl, balancoHidrico });
-        else if (fluid.diurese || diureseMl !== undefined || balancoHidrico !== undefined) adm.postOp.push({ id: uid('po_'), date, drenos: [], diurese: fluid.diurese, diureseMl, balancoHidrico });
+        if (day) Object.assign(day, { diurese: fluid.diurese, diureseMl, diureseHoras, pesoKg: diureseMl !== undefined ? pesoKg : undefined, balancoHidrico });
+        else if (fluid.diurese || diureseMl !== undefined || balancoHidrico !== undefined) adm.postOp.push({ id: uid('po_'), date, drenos: [], diurese: fluid.diurese, diureseMl, diureseHoras, pesoKg: diureseMl !== undefined ? pesoKg : undefined, balancoHidrico });
       }
     }, `Débitos de ${fmtBR(date)} registrados`);
     toast('Débitos salvos');
@@ -163,14 +171,16 @@ function History({ a, d, recs, open = false }: { a: Admission; d: Device; recs: 
   );
 }
 
-function FluidCard({ a, date, fluid, setFluid }: { a: Admission; date: ISODate; fluid: { diurese?: string; ml: string; bh: string }; setFluid: (f: { diurese?: string; ml: string; bh: string }) => void }) {
+function FluidCard({ a, date, fluid, setFluid }: { a: Admission; date: ISODate; fluid: Fluid; setFluid: (f: Fluid) => void }) {
   const prev = [...a.postOp].filter((x) => x.date < date && (x.diureseMl !== undefined || x.balancoHidrico !== undefined || x.diurese)).sort((x, y) => (x.date < y.date ? 1 : -1))[0];
   const svd = outputDevices(a).active.find((d) => outputCategory(d.kind) === 'svd');
   const svdToday = svd ? outputOn(a, svd.id, date) : undefined;
   const series = (pick: (d: Admission['postOp'][number]) => number | undefined, code: string): LabResult[] =>
     a.postOp.filter((d) => pick(d) !== undefined).sort((x, y) => (x.date < y.date ? -1 : 1))
       .map((d, i) => ({ id: `${code}${i}`, admissionId: a.id, code, name: code, value: pick(d)!, display: String(pick(d)), unit: 'mL', collectedDate: d.date, importedAt: '', status: 'final', source: 'manual' }));
-  const diu = series((d) => d.diureseMl, 'DIURESE');
+  // 12 h e 24 h não se comparam no mesmo gráfico (volumes de períodos diferentes)
+  const diu = series((d) => ((d.diureseHoras ?? 24) === 24 ? d.diureseMl : undefined), 'DIURESE 24 H');
+  const diu12 = series((d) => (d.diureseHoras === 12 ? d.diureseMl : undefined), 'DIURESE 12 H');
   const bh = series((d) => d.balancoHidrico, 'BALANÇO HÍDRICO');
   const [show, setShow] = useState(false);
   const bhNum = Number(fluid.bh.replace(/^\+/, '').replace(/^[−–]/, '-'));
@@ -182,10 +192,33 @@ function FluidCard({ a, date, fluid, setFluid }: { a: Admission; date: ISODate; 
           {DIURESE_OPTS.map((o) => <button key={o} className={`chip ${fluid.diurese === o ? 'on' : ''}`} onClick={() => setFluid({ ...fluid, diurese: fluid.diurese === o ? undefined : o })}>{o}</button>)}
         </div>
       </Field>
+      <Field label="Período da diurese">
+        <div className="chips">
+          {([24, 12] as const).map((h) => <button key={h} className={`chip ${fluid.horas === h ? 'on' : ''}`} onClick={() => setFluid({ ...fluid, horas: h })}>{h} h</button>)}
+        </div>
+      </Field>
       <div className="grid2">
-        <Field label="Diurese (mL/24 h)" hint={svdToday?.ml !== undefined ? `SVD hoje: ${svdToday.ml} mL` : prev?.diureseMl !== undefined ? `Anterior (${fmtBR(prev.date)}): ${prev.diureseMl} mL` : undefined}>
+        <Field label={`Diurese (mL/${fluid.horas} h)`} hint={svdToday?.ml !== undefined ? `SVD hoje: ${svdToday.ml} mL` : prev?.diureseMl !== undefined ? `Anterior (${fmtBR(prev.date)}): ${prev.diureseMl} mL` : undefined}>
           <input className="input" inputMode="numeric" aria-label="Diurese em mL" value={fluid.ml} onChange={(e) => setFluid({ ...fluid, ml: e.target.value })} placeholder="mL" />
         </Field>
+        <Field label="Peso (kg)" hint={a.pesoKg ? `Peso da internação: ${String(a.pesoKg).replace('.', ',')} kg` : 'Para calcular mL/kg/h'}>
+          <input className="input" inputMode="decimal" aria-label="Peso em kg" value={fluid.peso} onChange={(e) => setFluid({ ...fluid, peso: e.target.value })} placeholder="kg" />
+        </Field>
+      </div>
+      {(() => {
+        const ml = /^\d+$/.test(fluid.ml.trim()) ? Number(fluid.ml.trim()) : undefined;
+        const peso = Number(fluid.peso.trim().replace(',', '.'));
+        const rate = diureseMlKgH(ml, fluid.horas, Number.isFinite(peso) ? peso : undefined);
+        if (ml === undefined) return null;
+        if (rate === undefined) return <div className="small muted" style={{ marginBottom: 8 }}>Informe o peso para calcular a diurese em mL/kg/h.</div>;
+        return (
+          <div className="card tight" style={{ marginBottom: 8, background: 'var(--fill)' }} aria-label="Diurese em mL/kg/h">
+            <b style={{ fontSize: 17 }}>{fmtMlKgH(rate)}</b>{rate < 0.5 && <span className="tag red" style={{ marginLeft: 6 }}>abaixo de 0,5 mL/kg/h</span>}
+            <div className="tiny faint">{ml} mL ÷ {String(peso).replace('.', ',')} kg ÷ {fluid.horas} h</div>
+          </div>
+        );
+      })()}
+      <div className="grid2">
         <Field label="Balanço hídrico (mL)" hint={prev?.balancoHidrico !== undefined ? `Anterior (${fmtBR(prev.date)}): ${fmtBH(prev.balancoHidrico).replace(" ML", " mL")}` : 'Use – para negativo'}>
           <div className="flex" style={{ gap: 4 }}>
             <button type="button" className="btn sm" aria-label="Inverter sinal" onClick={() => { const v = fluid.bh.trim(); setFluid({ ...fluid, bh: v.startsWith('-') ? v.slice(1) : v ? '-' + v.replace(/^\+/, '') : '-' }); }}>±</button>
@@ -193,16 +226,17 @@ function FluidCard({ a, date, fluid, setFluid }: { a: Admission; date: ISODate; 
           </div>
         </Field>
       </div>
-      {(diu.length > 0 || bh.length > 0) && (
+      {(diu.length > 0 || diu12.length > 0 || bh.length > 0) && (
         <div style={{ marginTop: 4 }}>
           <button className="navbtn tiny" style={{ padding: 0, minHeight: 0 }} onClick={() => setShow(!show)}>{show ? 'Ocultar histórico' : 'Histórico de diurese e balanço'}</button>
           {show && (
             <>
-              {diu.length >= 2 && <LabChart results={diu} codes={['DIURESE']} />}
+              {diu.length >= 2 && <LabChart results={diu} codes={['DIURESE 24 H']} />}
+              {diu12.length >= 2 && <LabChart results={diu12} codes={['DIURESE 12 H']} />}
               {bh.length >= 2 && <LabChart results={bh} codes={['BALANÇO HÍDRICO']} />}
               <div className="small" style={{ marginTop: 4 }}>
                 {[...a.postOp].filter((d) => d.diurese || d.diureseMl !== undefined || d.balancoHidrico !== undefined).sort((x, y) => (x.date < y.date ? 1 : -1)).map((d) => (
-                  <div key={d.id} style={{ padding: '3px 0', borderTop: '0.5px solid var(--sep)' }}><b>{fmtBR(d.date)}</b> – {[d.diurese && `diurese ${(d.diurese === 'Ausente' ? 'Anúria' : d.diurese).toLowerCase()}`, d.diureseMl !== undefined && `${d.diureseMl} mL`, d.balancoHidrico !== undefined && `BH ${fmtBH(d.balancoHidrico).replace(" ML", " mL")}`].filter(Boolean).join(' · ')}</div>
+                  <div key={d.id} style={{ padding: '3px 0', borderTop: '0.5px solid var(--sep)' }}><b>{fmtBR(d.date)}</b> – {[d.diurese && `diurese ${(d.diurese === 'Ausente' ? 'Anúria' : d.diurese).toLowerCase()}`, d.diureseMl !== undefined && `${d.diureseMl} mL/${d.diureseHoras ?? 24} h${(() => { const r = diureseMlKgH(d.diureseMl, d.diureseHoras ?? 24, d.pesoKg); return r !== undefined ? ` (${fmtMlKgH(r)})` : ''; })()}`, d.balancoHidrico !== undefined && `BH ${fmtBH(d.balancoHidrico).replace(" ML", " mL")}`].filter(Boolean).join(' · ')}</div>
                 ))}
               </div>
             </>
