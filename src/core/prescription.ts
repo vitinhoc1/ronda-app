@@ -53,6 +53,18 @@ export function itemName(text: string): string {
   return base.split(' ').slice(0, 4).join(' ');
 }
 
+/**
+ * Frequência contínua ("CONTÍNUO", "CONTINUA", "EM BIC", "10 ML/H") → "CONTÍNUO" (ou "CONTÍNUA"),
+ * com a vazão quando escrita ("CONTÍNUO 10 ML/H"). A vazão nunca vira horário.
+ */
+export function continuousFrequency(text: string): string | undefined {
+  const f = foldSameLength(upper(text));
+  const fem = /\bCONTINUA\b/.test(f) && !/\bCONTINUO\b/.test(f);
+  if (!fem && !CONTINUOUS.test(f)) return undefined;
+  const rate = f.match(/(\d+(?:[.,]\d+)?)\s*ML\s*\/\s*H(?:ORA)?\b/);
+  return (fem ? 'CONTÍNUA' : 'CONTÍNUO') + (rate ? ` ${rate[1]} ML/H` : '');
+}
+
 export function classifyItem(text: string): Omit<PrescriptionItem, 'id' | 'text' | 'name'> {
   const t = upper(text);
   const f = foldSameLength(t);
@@ -63,7 +75,8 @@ export function classifyItem(text: string): Omit<PrescriptionItem, 'id' | 'text'
 
   const route = f.match(ROUTE)?.[1];
   const freqM = f.match(FREQ);
-  const frequency = freqM ? t.substr(freqM.index!, freqM[0].length).trim() : undefined;
+  const cont = (category === 'hidratacao' || category === 'medicamento') ? continuousFrequency(t) : undefined;
+  const frequency = freqM ? t.substr(freqM.index!, freqM[0].length).trim() : cont;
   const acm = ACM.test(f);
   const snM = acm ? null : f.match(SN);
   let condition: string | undefined;
@@ -75,7 +88,7 @@ export function classifyItem(text: string): Omit<PrescriptionItem, 'id' | 'text'
   let times: string[] | undefined;
   const hl = f.match(HOURS_LABEL);
   const th = hl ? undefined : (frequency || snM) ? f.match(TRAILING_HOURS) : undefined;
-  const raw = hl?.[1] ?? th?.[1];
+  const raw = cont && !freqM && !hl ? undefined : hl?.[1] ?? th?.[1]; // vazão (ML/H) não é horário
   if (raw) {
     const hs = raw.match(/(2[0-4]|[01]?\d)(?::(\d{2}))?/g);
     if (hs) times = hs.map((h) => { const [hh, mm] = h.split(':'); return `${hh.padStart(2, '0')}${mm ? ':' + mm : 'h'}`; });

@@ -3,7 +3,7 @@
 // Datas/Horários. Apenas organiza o que está escrito; nada é criado ou alterado.
 
 import type { ISODate, PrescriptionCategory, PrescriptionItem, PrescriptionKind } from './types';
-import { itemName } from './prescription';
+import { continuousFrequency, itemName } from './prescription';
 import { foldSameLength } from './labs/parse';
 import { parseBRDate, uid } from './util';
 
@@ -72,7 +72,8 @@ export function mvFrequency(raw: string): { frequency?: string; times?: string[]
     const m = f.match(/^(\S+(?:\s+-)?)\s*(.*)$/);
     if (m) { freq = m[1].replace(/\s*-$/, ''); rest = m[2]; }
   }
-  if (/^CONTINUA$/i.test(f)) return { frequency: 'CONTÍNUA' };
+  // "CONTÍNUO", "Contínua", "CONTINUO - CONTINUO", "CONTÍNUO 10 ML/H": sem horários (a vazão não é hora)
+  if (/^CONT[IÍ]NU[OA]\b/i.test(f)) return { frequency: continuousFrequency(f) };
   let times: string[] | undefined;
   const hs = rest.replace(/\bAS\b|\bE\b|\bH\b/gi, ' ').match(/\b(2[0-4]|[01]?\d)(?::(\d{2}))?H?\b/g);
   if (hs?.length) times = [...new Set(hs.map((h) => h.replace(/H$/i, '').padStart(2, '0').replace(/^(\d\d)$/, '$1h')))].sort();

@@ -176,6 +176,9 @@ export function PrescriptionTab({ a }: { a: Admission }) {
   );
 }
 
+/** Frequências comuns para tocar (o campo continua livre). */
+const FREQ_CHIPS = ['CONTÍNUO', '4/4H', '6/6H', '8/8H', '12/12H', '1X/DIA', 'S/N'];
+
 function ItemEditor({ item, onClose, onSave, onDelete }: { item: PrescriptionItem; onClose: () => void; onSave: (it: PrescriptionItem) => void; onDelete: () => void }) {
   const [text, setText] = useState(item.text);
   const [kind, setKind] = useState(item.kind);
@@ -188,17 +191,18 @@ function ItemEditor({ item, onClose, onSave, onDelete }: { item: PrescriptionIte
   const save = () => {
     const t = upper(text.trim());
     if (!t) return onDelete();
+    const freqEdited = upper(freq.trim()) !== (item.frequency ?? '');
     const c = t === item.text || structured ? {} : classifyItem(t);
     const extra = structured ? {
       dose: upper(dose.trim()) || undefined, route: upper(route.trim()) || undefined, frequency: upper(freq.trim()) || undefined,
-      times: times.trim() ? times.trim().split(/[\s,;]+/).map((h) => (/^\d{1,2}$/.test(h) ? h.padStart(2, '0') + 'h' : h.toLowerCase())) : undefined,
+      times: kind !== 'continuo' && times.trim() ? times.trim().split(/[\s,;]+/).map((h) => (/^\d{1,2}$/.test(h) ? h.padStart(2, '0') + 'h' : h.toLowerCase())) : undefined,
       condition: upper(cond.trim()) || undefined,
-    } : {};
+    } : freqEdited ? { frequency: upper(freq.trim()) || undefined, ...(kind === 'continuo' ? { times: undefined } : {}) } : {};
     onSave({ ...item, ...c, ...extra, text: t, name: item.category === 'dieta' ? 'DIETA' : itemName(t), kind });
   };
   return (
     <Sheet title="Item da prescrição" onClose={onClose} right={<button className="navbtn bold" onClick={save}>Salvar</button>}>
-      <Field label="Tipo"><KindChips value={kind} onChange={setKind} /></Field>
+      <Field label="Tipo"><KindChips value={kind} onChange={(k) => { setKind(k); if (k === 'continuo' && !freq.trim()) setFreq('CONTÍNUO'); }} /></Field>
       <Field label="Texto do item"><AutoText value={text} onChange={setText} upper minRows={3} dictation={false} /></Field>
       {structured && (
         <>
@@ -206,13 +210,21 @@ function ItemEditor({ item, onClose, onSave, onDelete }: { item: PrescriptionIte
             <Field label="Quantidade"><input className="input" value={dose} onChange={(e) => setDose(e.target.value)} /></Field>
             <Field label="Via"><input className="input" value={route} onChange={(e) => setRoute(e.target.value)} /></Field>
           </div>
-          <div className="flex" style={{ gap: 8 }}>
-            <Field label="Frequência"><input className="input" value={freq} onChange={(e) => setFreq(e.target.value)} /></Field>
-            <Field label="Horários"><input className="input" placeholder="06 14 22" value={times} onChange={(e) => setTimes(e.target.value)} /></Field>
-          </div>
+          {kind !== 'continuo' && <Field label="Horários"><input className="input" placeholder="06 14 22" value={times} onChange={(e) => setTimes(e.target.value)} /></Field>}
           {kind === 'sn' && <Field label="Condição (se necessário)"><input className="input" value={cond} onChange={(e) => setCond(e.target.value)} /></Field>}
         </>
       )}
+      <Field label="Frequência">
+        <input className="input" value={freq} onChange={(e) => setFreq(e.target.value)} placeholder="8/8H, CONTÍNUO 10 ML/H…" />
+        <div className="chips" style={{ flexWrap: 'wrap', marginTop: 6 }}>
+          {FREQ_CHIPS.map((f) => (
+            <button key={f} type="button" className={`chip ${upper(freq.trim()).startsWith(f) ? 'on' : ''}`} onClick={() => {
+              setFreq(f);
+              if (f === 'CONTÍNUO') { setKind('continuo'); setTimes(''); } else if (f === 'S/N') setKind('sn'); else if (kind === 'continuo' || kind === 'sn') setKind('horario');
+            }}>{f === 'CONTÍNUO' ? 'Contínuo' : f}</button>
+          ))}
+        </div>
+      </Field>
       <button className="btn danger block" onClick={onDelete}><Icon name="trash" size={16} /> Remover item</button>
     </Sheet>
   );
