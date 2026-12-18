@@ -17,7 +17,7 @@ import type { OcrExtra } from '../components/SourcePicker';
 import { LAB_DEFS } from '../../core/labs/catalog';
 import { Sheet } from '../components/ui';
 import type { ClinicalInfo, Sex } from '../../core/types';
-import { addDays, fmtBR, nameKey, todayISO, uid } from '../../core/util';
+import { addDays, ageFromBirth, fmtBR, nameKey, todayISO, uid } from '../../core/util';
 import { Icon } from '../components/Icon';
 import { tap } from '../../services/haptics';
 
@@ -68,7 +68,8 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
   const [original, setOriginal] = useState<Record<string, string>>({});
   const [teach, setTeach] = useState<{ abbr: string; meaning: string; cat: AbbrevCat } | null>(null);
   const [refDate, setRefDate] = useState('');
-  const [ident, setIdent] = useState({ name: '', age: '', sex: '' as Sex, bed: '', atendimento: '', prontuario: '', admitDate: '' });
+  const [ident, setIdent] = useState({ name: '', birthDate: '', age: '', sex: '' as Sex, bed: '', atendimento: '', prontuario: '', admitDate: '' });
+  const dnAge = ageFromBirth(ident.birthDate, todayISO());
   const [showRaw, setShowRaw] = useState(false);
   const [ocr, setOcr] = useState<OcrExtra>({});
   /** Palavras de confiança baixa presentes num campo (para destacar na conferência). */
@@ -161,7 +162,7 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
     setOriginal(vals);
     setRefDate(r.latest?.date ?? '');
     setIdent({
-      name: r.identification.name ?? '', age: r.identification.age?.toString() ?? '', sex: (r.identification.sex ?? '') as Sex,
+      name: r.identification.name ?? '', birthDate: r.identification.birthDate ?? '', age: (ageFromBirth(r.identification.birthDate, todayISO()) ?? r.identification.age)?.toString() ?? '', sex: (r.identification.sex ?? '') as Sex,
       bed: r.identification.bed ?? '', atendimento: r.identification.atendimento ?? '', prontuario: r.identification.prontuario ?? '', admitDate: r.admitDate ?? '',
     });
     setRec({ ...r, text, origin, census: r.census });
@@ -185,7 +186,7 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
       }
       if (!id) {
         const m = identifyBed(ident.bed, store.settings.sectors);
-        id = store.createPatientAdmission({ name: ident.name, age: ident.age ? +ident.age : undefined, sex: ident.sex, prontuario: ident.prontuario || undefined }, { bedKey: m?.key, bedRaw: m ? undefined : ident.bed || undefined, atendimento: ident.atendimento || undefined, admitDate: ident.admitDate || undefined }).id;
+        id = store.createPatientAdmission({ name: ident.name, birthDate: dnAge !== undefined ? ident.birthDate : undefined, age: dnAge ?? (ident.age ? +ident.age : undefined), sex: ident.sex, prontuario: ident.prontuario || undefined }, { bedKey: m?.key, bedRaw: m ? undefined : ident.bed || undefined, atendimento: ident.atendimento || undefined, admitDate: ident.admitDate || undefined }).id;
       }
     }
     const admId = id!;
@@ -350,8 +351,9 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
         <div className="card">
           <h3>Identificação (novo paciente)</h3>
           <Field label="Nome"><input className="input" value={ident.name} onChange={(e) => setIdent({ ...ident, name: e.target.value })} /></Field>
+          <Field label="Data de nascimento" hint={ident.birthDate && dnAge === undefined ? <span style={{ color: 'var(--red)' }}>Data inválida (no futuro ou incompleta)</span> : undefined}><input type="date" className="input" max={todayISO()} value={ident.birthDate} onChange={(e) => { const v = e.target.value; const n = ageFromBirth(v, todayISO()); setIdent({ ...ident, birthDate: v, age: n !== undefined ? String(n) : ident.age }); }} aria-label="Data de nascimento" /></Field>
           <div className="grid3">
-            <Field label="Idade"><input className="input" value={ident.age} onChange={(e) => setIdent({ ...ident, age: e.target.value })} /></Field>
+            <Field label={dnAge !== undefined ? 'Idade (pela DN)' : 'Idade'}><input className="input" inputMode="numeric" value={dnAge !== undefined ? String(dnAge) : ident.age} readOnly={dnAge !== undefined} onChange={(e) => setIdent({ ...ident, age: e.target.value.replace(/\D/g, '') })} aria-label="Idade" /></Field>
             <Field label="Sexo"><select className="select" value={ident.sex} onChange={(e) => setIdent({ ...ident, sex: e.target.value as Sex })}><option value="">–</option><option value="M">M</option><option value="F">F</option></select></Field>
             <Field label="Leito"><input className="input" value={ident.bed} onChange={(e) => setIdent({ ...ident, bed: e.target.value })} /></Field>
           </div>

@@ -118,6 +118,16 @@ export function ageFrom(birth: ISODate | undefined, ref: ISODate, fallback?: num
   return a;
 }
 
+/**
+ * Idade pela data de nascimento digitada (para preencher o campo Idade). undefined se a data
+ * estiver incompleta, no futuro ou antes de 1900 (data digitada errada).
+ */
+export function ageFromBirth(birth: string | undefined, ref: ISODate): number | undefined {
+  if (!birth || !/^\d{4}-\d{2}-\d{2}$/.test(birth) || +birth.slice(0, 4) < 1900 || birth > ref) return undefined;
+  const a = ageFrom(birth, ref);
+  return a !== undefined && a <= 130 ? a : undefined;
+}
+
 /** Converte número em texto com vírgula decimal preservando casas. */
 export function brNumber(n: number, decimals?: number): string {
   const s = decimals === undefined ? String(n) : n.toFixed(decimals);

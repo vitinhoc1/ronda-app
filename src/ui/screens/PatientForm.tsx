@@ -4,7 +4,7 @@ import { useApp, useStore } from '../ctx';
 import { AutoText, Field, NavBar, Toggle } from '../components/ui';
 import { Icon } from '../components/Icon';
 import { BED_LETTERS, bedDisplay, bedHasOwnLetter, bedLabel, identifyBed, splitBedKey } from '../../core/beds';
-import { fmtBR, nameKey, todayISO } from '../../core/util';
+import { ageFromBirth, fmtBR, nameKey, todayISO } from '../../core/util';
 
 export function PatientForm({ id }: { id?: string }) {
   const store = useStore();
@@ -19,6 +19,8 @@ export function PatientForm({ id }: { id?: string }) {
     expectedDischarge: a?.expectedDischarge ?? '', awaitingSurgery: a?.awaitingSurgery ?? false,
   }));
   const set = (k: keyof typeof f, v: unknown) => setF({ ...f, [k]: v });
+  /** Idade calculada pela data de nascimento (hoje). */
+  const dnAge = ageFromBirth(f.birthDate, todayISO());
   const sectors = store.settings.sectors;
   const match = f.bed ? identifyBed(f.bed, sectors) : undefined;
   const bedKey = f.bedKey && bedDisplay(f.bedKey) === f.bed ? f.bedKey : match?.key;
@@ -57,13 +59,13 @@ export function PatientForm({ id }: { id?: string }) {
         store.updateAdmission(created.id, (x) => { x.clinical = { ...x.clinical, ...Object.fromEntries(Object.entries(clinical).filter(([, v]) => v)) }; });
         toast('Nova internação vinculada ao paciente já cadastrado');
       } else {
-        created = store.createPatientAdmission({ name: f.name, birthDate: f.birthDate || undefined, age: f.age ? +f.age : undefined, sex: f.sex, prontuario: f.prontuario || undefined }, { ...admFields, clinical });
+        created = store.createPatientAdmission({ name: f.name, birthDate: f.birthDate || undefined, age: dnAge ?? (f.age ? +f.age : undefined), sex: f.sex, prontuario: f.prontuario || undefined }, { ...admFields, clinical });
       }
       replace({ r: 'patient', id: created.id });
       return;
     }
     const canId = store.can('patientEdit');
-    if (canId) store.updatePatient(a.patientId, { name: f.name.trim(), birthDate: f.birthDate || undefined, age: f.age ? +f.age : undefined, sex: f.sex, prontuario: f.prontuario || undefined });
+    if (canId) store.updatePatient(a.patientId, { name: f.name.trim(), birthDate: f.birthDate || undefined, age: dnAge ?? (f.age ? +f.age : undefined), sex: f.sex, prontuario: f.prontuario || undefined });
     if (store.can('bedChange') && (bedKey !== a.bedKey || (!bedKey && f.bed !== (a.bedRaw ?? '')))) store.moveBed(a.id, bedKey, bedKey ? undefined : f.bed || undefined);
     store.updateAdmission(a.id, (x) => {
       if (canId) x.atendimento = f.atendimento || undefined;
@@ -89,8 +91,12 @@ export function PatientForm({ id }: { id?: string }) {
         <h3>Identificação{a && !store.can('patientEdit') && <span className="small muted"> · sem permissão para alterar</span>}</h3>
         <Field label="Nome completo"><input className="input" value={f.name} onChange={(e) => set('name', e.target.value)} autoFocus={!a} autoComplete="off" /></Field>
         <div className="grid2">
-          <Field label="Data de nascimento"><input type="date" className="input" value={f.birthDate} onChange={(e) => set('birthDate', e.target.value)} /></Field>
-          <Field label="Idade (se sem DN)"><input className="input" inputMode="numeric" value={f.age} onChange={(e) => set('age', e.target.value.replace(/\D/g, ''))} /></Field>
+          <Field label="Data de nascimento" hint={f.birthDate && dnAge === undefined ? <span style={{ color: 'var(--red)' }}>Data inválida (no futuro ou incompleta)</span> : undefined}>
+            <input type="date" className="input" max={todayISO()} value={f.birthDate} onChange={(e) => { const v = e.target.value; const n = ageFromBirth(v, todayISO()); setF({ ...f, birthDate: v, age: n !== undefined ? String(n) : v ? f.age : f.age }); }} aria-label="Data de nascimento" />
+          </Field>
+          <Field label={dnAge !== undefined ? 'Idade (pela DN)' : 'Idade (se sem DN)'} hint={dnAge !== undefined ? 'Automática; muda no aniversário' : undefined}>
+            <input className="input" inputMode="numeric" value={dnAge !== undefined ? String(dnAge) : f.age} readOnly={dnAge !== undefined} style={dnAge !== undefined ? { background: 'var(--fill-2)' } : undefined} onChange={(e) => set('age', e.target.value.replace(/\D/g, ''))} aria-label="Idade" />
+          </Field>
         </div>
         <Field label="Sexo">
           <div className="flex">
