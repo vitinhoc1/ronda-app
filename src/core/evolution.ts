@@ -212,7 +212,7 @@ export function buildHandoff(items: Ctx[], ref: ISODate): string {
   return [`PASSAGEM DE PLANTÃO – CIRURGIA GERAL – ${fmtBR(ref)}`, ...blocks].join('\n\n');
 }
 
-/** Iniciais do nome ("ANA PAULA DA SILVA" → "A.P.S."), sem partículas. */
+/** Iniciais do nome ("MARIA FICTÍCIA DE SOUZA" → "M.F.S."), sem partículas. */
 export function initials(name: string): string {
   return name.trim().split(/\s+/).filter((w) => !/^(D[AEO]S?|E)$/i.test(w)).map((w) => `${w[0].toUpperCase()}.`).join('');
 }
