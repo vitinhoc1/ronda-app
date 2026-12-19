@@ -254,9 +254,9 @@ function FluidCard({ a, date, fluid, setFluid }: { a: Admission; date: ISODate; 
 }
 
 /** Histórico e curva de débitos, diurese e BH: cada um abre ao tocar (nada aparece direto). */
-export function OutputsHistoryPanel({ a }: { a: Admission }) {
+export function OutputsHistoryPanel({ a, initial = null }: { a: Admission; initial?: 'hist' | 'curva' | null }) {
   const { visitDate } = useApp();
-  const [open, setOpen] = useState<'hist' | 'curva' | null>(null);
+  const [open, setOpen] = useState<'hist' | 'curva' | null>(initial);
   const [all, setAll] = useState(false);
   const days = outputsHistory(a, visitDate);
   if (!days.length) return <div className="tiny faint">Sem registros ainda.</div>;

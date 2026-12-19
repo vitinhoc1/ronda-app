@@ -1,4 +1,5 @@
 import { LabCurves } from './Charts';
+import { OutputsHistoryPanel } from './Outputs';
 import { useRef, useState } from 'react';
 import { PdfFileError, openPdf, pdfSizeText, readPdfFile } from '../../services/pdfFile';
 import type { Admission, ImagingReport, LabResult, PostOpDay } from '../../core/types';
@@ -435,6 +436,7 @@ export function PatientHistoryTab({ a }: { a: Admission }) {
   const done = a.tasks.filter((t) => t.state === 'done' && !t.deletedAt).sort((x, y) => ((x.doneAt ?? '') < (y.doneAt ?? '') ? 1 : -1));
   const deleted = a.tasks.filter((t) => t.deletedAt);
   const events = store.audit.filter((e) => e.admissionId === a.id).slice(-60).reverse();
+  const [labView, setLabView] = useState<'linha' | 'curva'>('linha');
   return (
     <div>
       <div className="section-title">Evoluções anteriores</div>
@@ -451,10 +453,18 @@ export function PatientHistoryTab({ a }: { a: Admission }) {
         {a.conducts.length ? [...a.conducts].sort((x, y) => (x.at < y.at ? 1 : -1)).map((c) => <div key={c.id} style={{ padding: '6px 0', borderTop: '0.5px solid var(--sep)' }}><div className="tiny faint">{fmtDateTime(c.at)}</div><div className="pre small">{c.text}</div></div>) : <Empty>Nenhuma</Empty>}
       </div>
       <div className="section-title">Exames laboratoriais por data</div>
+      {labs.length > 0 && (
+        <div className="chips" role="group" aria-label="Ver exames como" style={{ marginBottom: 8 }}>
+          <button className={`chip ${labView === 'linha' ? 'on' : ''}`} onClick={() => setLabView('linha')}>Linhas</button>
+          <button className={`chip ${labView === 'curva' ? 'on' : ''}`} onClick={() => setLabView('curva')}><Icon name="chart" size={13} /> Curva</button>
+        </div>
+      )}
       <div className="card">
-        {[...new Set(labs.map((l) => l.collectedDate))].sort().reverse().map((d) => <div key={d} style={{ padding: '4px 0' }}><LabLine results={labs} date={d} /></div>)}
+        {labView === 'curva' && labs.length ? <LabCurves admissionId={a.id} inline /> : [...new Set(labs.map((l) => l.collectedDate))].sort().reverse().map((d) => <div key={d} style={{ padding: '4px 0' }}><LabLine results={labs} date={d} /></div>)}
         {!labs.length && <Empty>Nenhum</Empty>}
       </div>
+      <div className="section-title">Débitos, diurese e balanço</div>
+      <div className="card"><OutputsHistoryPanel a={a} initial="hist" /></div>
       <div className="section-title">Procedimentos</div>
       <div className="card">
         {a.procedures.length ? a.procedures.map((p) => <div key={p.id} className="small" style={{ padding: '4px 0' }}><b>{upper(p.name)}</b> {fmtBR(p.date)} · {p.status}{p.history.length ? <div className="tiny faint">{p.history.map((h) => `${fmtDateTime(h.at)}: ${h.summary}`).join(' · ')}</div> : null}</div>) : <Empty>Nenhum</Empty>}
