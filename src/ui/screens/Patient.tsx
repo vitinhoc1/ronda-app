@@ -1,7 +1,7 @@
 import { PrescriptionTab } from './Prescription';
 import { StatusCard, StatusIcons } from '../components/Status';
 import { OutputsTab } from './Outputs';
-import { outputDevices, outputOn } from '../../core/outputs';
+import { outputsSummary } from '../../core/outputsSummary';
 import { useState } from 'react';
 import type { Admission, AdmissionStatus } from '../../core/types';
 import { OUTCOME_LABEL } from '../../core/types';
@@ -170,7 +170,8 @@ function Overview({ a, onTab }: { a: Admission; onTab: (t: PatientTab) => void }
   const procs = procedureLines(a, visitDate, a.procedures.map((p) => p.id));
   const atb = antibioticLines(a, visitDate);
   const dev = deviceLines(a, visitDate);
-  const missing = outputDevices(a).active.filter((d) => !outputOn(a, d.id, visitDate)).length;
+  const flu = outputsSummary(a, visitDate);
+  const missing = flu.missing;
   const cd = lastConduct(a);
   const c = a.clinical;
   const img = store.imagingOf(a.id)[0];
@@ -209,10 +210,27 @@ function Overview({ a, onTab }: { a: Admission; onTab: (t: PatientTab) => void }
         </button>
       </div>
       <div className="spacer" />
-      {dev.length > 0 && (
+      {(flu.rows.length > 0 || dev.length > 0) && (
         <button className="card" style={{ width: '100%', textAlign: 'left', border: 0 }} onClick={() => onTab('debitos')}>
-          <div className="flex between"><h3 style={{ margin: 0 }}>Dispositivos e débitos</h3>{missing > 0 && <span className="tag orange">{missing} débito(s) de hoje sem registro</span>}</div>
-          <div className="small pre" style={{ marginTop: 4 }}>{dev.join('\n').replace(/^- /gm, '')}</div>
+          <div className="flex between" style={{ gap: 6 }}><h3 style={{ margin: 0 }}>Débitos, diurese e balanço</h3>{missing > 0 && <span className="tag orange">{missing} sem registro hoje</span>}</div>
+          {flu.rows.length > 0 ? (
+            <div className="small" style={{ marginTop: 4 }}>
+              {flu.rows.map((r, i) => (
+                <div key={i} style={{ padding: '4px 0', borderTop: i ? '0.5px solid var(--sep)' : undefined }}>
+                  <b>{r.label}:</b>{' '}
+                  {r.date ? (
+                    <>
+                      <span style={{ color: r.isToday ? undefined : 'var(--text-2)' }}>{r.value}</span>
+                      {r.delta !== undefined && r.delta !== 0 && <span className="tiny faint"> ({r.delta > 0 ? '+' : ''}{r.delta} mL)</span>}
+                      {!r.isToday && <span className="tiny faint"> · último registro {fmtBR(r.date).slice(0, 5)}, sem registro hoje</span>}
+                      {r.flag && <> <span className="tag orange">{r.flag}</span></>}
+                    </>
+                  ) : <span className="tiny faint">sem registro</span>}
+                </div>
+              ))}
+            </div>
+          ) : <div className="small" style={{ marginTop: 4 }}><Empty>Nenhum débito, diurese ou balanço registrado.</Empty></div>}
+          {dev.length > 0 && <div className="tiny faint pre" style={{ marginTop: 6 }}>{dev.join('\n').replace(/^- /gm, '').replace(/ – DÉBITO .*$/gm, '')}</div>}
         </button>
       )}
       <div className="card">
