@@ -77,3 +77,36 @@ RECEBEU 1 CP
     expect(txResponse(post, labs, [post])[0].after?.display).toBe('7,1');
   });
 });
+
+import { txChartPos, txGaps } from '../src/core/transfusion';
+
+describe('transfusão entre valores de HB na curva', () => {
+  const T = (k: string) => new Date(`${k}:00`).getTime();
+  const labs = [lab('HB', '2026-12-14', 7.4), lab('HB', '2026-12-15', 6.8, '06:00'), lab('HB', '2026-12-16', 8.9, '06:00'), lab('HB', '2026-12-17', 8.6)];
+
+  it('sem hora, no mesmo dia da coleta: fica no meio entre o valor de antes e o de depois', () => {
+    const t = tx('1', '2026-12-15', 'CH', 1);
+    const pos = txChartPos(t, labs, [t]);
+    expect(pos).toBeGreaterThan(T('2026-12-15T06:00'));
+    expect(pos).toBeLessThan(T('2026-12-16T06:00'));
+  });
+
+  it('lista os espaços e a escolha muda a posição e o controle (antes → depois)', () => {
+    const t = tx('1', '2026-12-15', 'CH', 1);
+    const gaps = txGaps(t, labs);
+    expect(gaps.map((g) => [g.before.display, g.next.display])).toEqual([['7,4', '6,8'], ['6,8', '8,9'], ['8,9', '8,6']]);
+    const chosen = { ...t, gapAfter: gaps[0].after };
+    const pos = txChartPos(chosen, labs, [chosen]);
+    expect(pos).toBeGreaterThan(T('2026-12-14T12:00'));
+    expect(pos).toBeLessThan(T('2026-12-15T06:00'));
+    const r = txResponse(chosen, labs, [chosen]);
+    expect([r[0].before?.display, r[0].after?.display]).toEqual(['7,4', '6,8']);
+  });
+
+  it('marcadores com posição quando há exames; agrupa só transfusões do mesmo espaço', () => {
+    const a1 = tx('1', '2026-12-15', 'CH', 1), a2 = { ...tx('2', '2026-12-15', 'CH', 1), gapAfter: '2026-12-14T12:00' };
+    const ev = txChartEvents([a1, a2], labs);
+    expect(ev).toHaveLength(2);
+    expect(ev.every((e) => typeof e.t === 'number')).toBe(true);
+  });
+});

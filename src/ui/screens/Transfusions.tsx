@@ -2,7 +2,7 @@
 // hematimétrico (valor antes → depois, medidos) e atalho para as curvas com os marcadores.
 import { useState } from 'react';
 import type { Admission, HemoComponent, LabResult, Transfusion } from '../../core/types';
-import { HEMO, HEMO_ORDER, txLabel, txResponse, type TxPick, type TxResponse } from '../../core/transfusion';
+import { HEMO, HEMO_ORDER, txGaps, txLabel, txResponse, type TxPick, type TxResponse } from '../../core/transfusion';
 import { DISPLAY_LABEL } from '../../core/labs/format';
 import { AutoText, Field, Sheet } from '../components/ui';
 import { Icon } from '../components/Icon';
@@ -147,6 +147,7 @@ export function TransfusionEditor({ a, tx, onClose }: { a: Admission; tx?: Trans
           </div>
         </Field>
       )}
+      <GapPicker a={a} x={x} onChange={(gapAfter) => setX({ ...x, gapAfter })} />
       <Field label="Observações"><AutoText value={x.notes ?? ''} onChange={(v) => setX({ ...x, notes: v })} minRows={1} placeholder="Ex.: indicação, intercorrência" /></Field>
       {tx && store.can('deleteRecords') && <button className="btn danger block" onClick={() => { store.updateAdmission(a.id, (adm) => { adm.transfusions = (adm.transfusions ?? []).filter((y) => y.id !== tx.id); }, 'Transfusão excluída'); onClose(); }}>Excluir registro</button>}
     </Sheet>
@@ -183,5 +184,30 @@ export function FoundTxReview({ picks, onChange, existing }: { picks: TxPick[]; 
         })}
       </div>
     </div>
+  );
+}
+
+/** Escolha do espaço da curva: entre quais coletas (do exame principal) a transfusão foi feita. */
+function GapPicker({ a, x, onChange }: { a: Admission; x: Transfusion; onChange: (gapAfter: string | undefined) => void }) {
+  const store = useStore();
+  const labs = store.labsOf(a.id);
+  const gaps = txGaps(x, labs);
+  const code = HEMO[x.component].codes.find((c) => labs.some((l) => l.code === c && l.value !== null));
+  const name = code ? DISPLAY_LABEL[code] ?? code : HEMO[x.component].codes.map((c) => DISPLAY_LABEL[c] ?? c).join('/');
+  const when = (r: LabResult) => `${fmtBR(r.collectedDate).slice(0, 5)}${r.collectedTime ? ` ${r.collectedTime}` : ''}`;
+  // escolha guardada que não aparece mais na lista (data mudou): continua visível para poder desfazer
+  const stale = x.gapAfter && !gaps.some((g) => g.after === x.gapAfter);
+  return (
+    <Field label={`Posição na curva de ${name}`} hint={gaps.length ? 'Entre quais valores a transfusão aparece. Também define o valor de antes e de depois no controle.' : `Sem coletas de ${name} perto de ${fmtBR(x.date)} para escolher.`}>
+      <div className="col" style={{ gap: 6 }} role="group" aria-label="Posição na curva">
+        <button type="button" className={`chip ${!x.gapAfter ? 'on' : ''}`} style={{ justifyContent: 'flex-start' }} onClick={() => onChange(undefined)}>Automática (pela data{x.time ? ' e hora' : ''})</button>
+        {gaps.map((g) => (
+          <button key={g.after} type="button" className={`chip ${x.gapAfter === g.after ? 'on' : ''}`} style={{ justifyContent: 'flex-start', height: 'auto', minHeight: 34, whiteSpace: 'normal', textAlign: 'left' }} onClick={() => onChange(g.after)}>
+            Entre {when(g.before)} ({name} {g.before.display}) e {when(g.next)} ({name} {g.next.display})
+          </button>
+        ))}
+        {stale && <button type="button" className="chip on" style={{ justifyContent: 'flex-start' }} onClick={() => onChange(undefined)}>Depois da coleta de {fmtBR(x.gapAfter!.slice(0, 10))} {x.gapAfter!.slice(11)} · tocar para voltar ao automático</button>}
+      </div>
+    </Field>
   );
 }

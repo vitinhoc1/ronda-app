@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { useApp, useStore } from '../ctx';
 import { NavBar, Empty } from '../components/ui';
 import { LabChart, type ChartEvent } from '../components/Labs';
-import { TxControl, YearFixCard } from './Transfusions';
+import { TransfusionEditor, TxControl, YearFixCard } from './Transfusions';
+import type { Transfusion } from '../../core/types';
 import { txChartEvents } from '../../core/transfusion';
 import { LAB_BY_CODE, STANDARD_ORDER, LAB_DEFS } from '../../core/labs/catalog';
 import { DISPLAY_LABEL } from '../../core/labs/format';
@@ -37,11 +38,12 @@ export function LabCurves({ admissionId, codes, inline = false }: { admissionId:
   const [sel, setSel] = useState<string[]>(() => (codes ?? DEFAULT).filter((c) => available.includes(c)).length ? (codes ?? DEFAULT).filter((c) => available.includes(c)) : available.slice(0, 2));
   const [period, setPeriod] = useState<'7' | '14' | '30' | 'all'>('all');
   const [overlay, setOverlay] = useState(false);
+  const [ed, setEd] = useState<Transfusion | undefined>();
   if (!a) return null;
   const from = period === 'all' ? undefined : addDays(visitDate, -+period);
   const units = new Set(sel.map((c) => labs.find((l) => l.code === c)?.unit ?? LAB_BY_CODE.get(c)?.unit));
   const events: ChartEvent[] = [
-    ...txChartEvents(a.transfusions),
+    ...txChartEvents(a.transfusions, labs),
     ...a.procedures.filter((p) => p.date && p.status === 'realizado').map((p) => ({ date: p.date!, label: p.name })),
     ...a.antibiotics.filter((x) => x.start).map((x) => ({ date: x.start!, label: `ATB ${x.drug}` })),
     ...a.events.filter((e) => !a.procedures.some((p) => p.date === e.date && p.name === e.label) && !e.label.startsWith('ATB ')),
@@ -68,7 +70,8 @@ export function LabCurves({ admissionId, codes, inline = false }: { admissionId:
             </div>
           )}
           <p className="tiny faint">Pontos ligados apenas entre coletas reais; não há valores interpolados. Faixa verde = referência. Linhas tracejadas roxas = eventos listados acima (cirurgia, ATB). Linhas vermelhas com rótulo = hemotransfusão (CH nas curvas de HB/HT, CP nas de plaquetas, PFC/CRIO nas de coagulação).</p>
-          {!inline && <TxControl a={a} labs={labs} from={from} />}
+          {!inline && <TxControl a={a} labs={labs} from={from} onEdit={(t) => setEd(t)} />}
+          {ed && <TransfusionEditor a={a} tx={ed} onClose={() => setEd(undefined)} />}
         </>
       )}
     </>

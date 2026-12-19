@@ -47,7 +47,7 @@ export function parseTransfusionText(text: string): { component: HemoComponent; 
 
 const tOf = (date: ISODate, time?: string) => `${date}T${time ?? '12:00'}`;
 /** Início da transfusão para comparar com as coletas (sem hora: meio-dia, ou 00:00 se foi antes das coletas do dia). */
-const txStart = (t: Pick<Transfusion, 'date' | 'time' | 'beforeLabs'>) => `${t.date}T${t.time ?? (t.beforeLabs ? '00:00' : '12:00')}`;
+const txStart = (t: Pick<Transfusion, 'date' | 'time' | 'beforeLabs' | 'gapAfter'>) => t.gapAfter ?? `${t.date}T${t.time ?? (t.beforeLabs ? '00:00' : '12:00')}`;
 
 export interface TxResponse { code: string; before?: LabResult; after?: LabResult; delta?: number }
 
@@ -68,11 +68,51 @@ export function txResponse(t: Transfusion, labs: LabResult[], all: Transfusion[]
   }).filter((r) => r.before || r.after);
 }
 
-/** Marcadores das curvas: um por dia e componente, só nas curvas dos exames ligados a ele. */
-export function txChartEvents(list: Transfusion[] | undefined): { date: ISODate; label: string; codes: string[]; kind: 'tx' }[] {
+/** Marcadores das curvas: um por dia e componente, só nas curvas dos exames ligados a ele.
+ * Com os exames, cada marcador ganha a posição `t` (ms) entre a coleta de antes e a de depois
+ * do exame principal (HB para CH, PLAQ para CP…), para não ficar em cima de um valor. */
+export function txChartEvents(list: Transfusion[] | undefined, labs?: LabResult[]): { date: ISODate; label: string; codes: string[]; kind: 'tx'; t?: number }[] {
   const by = new Map<string, Transfusion[]>();
-  for (const t of list ?? []) { const k = `${t.date}|${t.component}`; by.set(k, [...(by.get(k) ?? []), t]); }
-  return [...by.values()].map((g) => ({ date: g[0].date, label: txDayLabel(g), codes: HEMO[g[0].component].codes, kind: 'tx' as const }));
+  for (const t of list ?? []) { const k = `${t.date}|${t.component}|${t.gapAfter ?? ''}`; by.set(k, [...(by.get(k) ?? []), t]); }
+  return [...by.values()].map((g) => {
+    const ev = { date: g[0].date, label: txDayLabel(g), codes: HEMO[g[0].component].codes, kind: 'tx' as const };
+    return labs ? { ...ev, t: txChartPos(g[0], labs, list ?? []) } : ev;
+  });
+}
+
+const ms = (key: string) => new Date(`${key}:00`).getTime();
+const HOUR = 3600000;
+
+/** Posição da transfusão na curva: no dia dela, mas sempre entre a coleta de antes e a de depois. */
+export function txChartPos(t: Transfusion, labs: LabResult[], all: Transfusion[] = []): number {
+  const main = HEMO[t.component].codes;
+  const r = txResponse(t, labs.filter((x) => x.code === main.find((c) => labs.some((l) => l.code === c && l.value !== null))), all)[0];
+  const day = ms(t.time ? `${t.date}T${t.time}` : `${t.date}T12:00`);
+  const b = r?.before ? ms(tOf(r.before.collectedDate, r.before.collectedTime)) : undefined;
+  const a = r?.after ? ms(tOf(r.after.collectedDate, r.after.collectedTime)) : undefined;
+  if (b !== undefined && a !== undefined) {
+    const margin = (a - b) * 0.2;
+    return day > b + margin && day < a - margin ? day : (b + a) / 2;
+  }
+  if (b !== undefined) return Math.max(day, b + 8 * HOUR);
+  if (a !== undefined) return Math.min(day, a - 8 * HOUR);
+  return day;
+}
+
+/** Espaços entre coletas consecutivas do exame principal, para escolher onde fica a transfusão. */
+export function txGaps(t: Pick<Transfusion, 'component' | 'date'>, labs: LabResult[], days = 4): { after: string; before: LabResult; next: LabResult }[] {
+  const code = HEMO[t.component].codes.find((c) => labs.some((l) => l.code === c && l.value !== null));
+  if (!code) return [];
+  const rs = labs.filter((r) => r.code === code && r.value !== null).sort((x, y) => (tOf(x.collectedDate, x.collectedTime) < tOf(y.collectedDate, y.collectedTime) ? -1 : 1));
+  const d = ms(`${t.date}T12:00`);
+  const out: { after: string; before: LabResult; next: LabResult }[] = [];
+  for (let i = 0; i + 1 < rs.length; i++) {
+    const k0 = tOf(rs[i].collectedDate, rs[i].collectedTime), k1 = tOf(rs[i + 1].collectedDate, rs[i + 1].collectedTime);
+    if (k0 === k1) continue;
+    if (ms(k1) < d - days * 24 * HOUR || ms(k0) > d + days * 24 * HOUR) continue;
+    out.push({ after: k0, before: rs[i], next: rs[i + 1] });
+  }
+  return out;
 }
 
 /** Linha para o texto copiado: "HEMOTRANSFUSÕES: 15/12 2 CH; 16/12 1 CP". */

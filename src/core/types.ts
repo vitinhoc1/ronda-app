@@ -251,6 +251,8 @@ export interface Transfusion {
   units: number;
   /** Feita antes das coletas do mesmo dia ("PÓS 2 CH: HB 8,4"), quando não há hora. */
   beforeLabs?: boolean;
+  /** Escolhido na curva: a transfusão foi entre a coleta deste momento (YYYY-MM-DDTHH:MM) e a seguinte. */
+  gapAfter?: string;
   notes?: string;
   at: ISODateTime;
 }

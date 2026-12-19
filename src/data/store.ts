@@ -553,7 +553,8 @@ export class Store {
           const s = to.get(t.id);
           if (!s || t.date !== s.from) return t;
           nt++;
-          return { ...t, date: s.to };
+          // o espaço escolhido na curva é a coleta da data antiga: volta para o automático
+          return { ...t, date: s.to, gapAfter: undefined };
         });
       });
     }
