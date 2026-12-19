@@ -41,7 +41,7 @@ export function StatusCard({ a }: { a: Admission }) {
           );
         })}
       </div>
-      <div className="tiny faint" style={{ marginTop: 6 }}>💊 acende com a prescrição do dia importada; 🩸 também se ela tiver hemocomponente. Pendências também acendem o símbolo sozinhas: 🧪 🩻 🔦 🧑‍🧒 ©️ ao ficarem “solicitadas” ou serem concluídas no dia; 💊 ❌ ao concluir “prescrição” ou “alta”. ©️ fica até ser desmarcado.</div>
+      <div className="tiny faint" style={{ marginTop: 6 }}>💊 acende com a prescrição do dia importada; 🩸 também se ela tiver hemocomponente. Pendências também acendem o símbolo sozinhas: 🧪 🦴 🔦 🩺 ©️ ao ficarem “solicitadas” ou serem concluídas no dia; 💊 ❌ ao concluir “prescrição” ou “alta”. ©️ fica até ser desmarcado.</div>
     </div>
   );
 }

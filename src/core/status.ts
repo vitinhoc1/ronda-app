@@ -7,14 +7,14 @@ import { toISODate } from './util';
 export interface StatusDef { flag: StatusFlag; icon: string; label: string; /** vale só para o dia (false = fica até ser removido) */ daily: boolean }
 
 export const STATUS_DEFS: StatusDef[] = [
-  { flag: 'prescricao', icon: '💊', label: 'Prescrição do dia feita', daily: true },
-  { flag: 'labs', icon: '🧪', label: 'Exames laboratoriais solicitados', daily: true },
-  { flag: 'imagem', icon: '🩻', label: 'Exame de imagem solicitado', daily: true },
-  { flag: 'endoscopia', icon: '🔦', label: 'EDA / colonoscopia solicitada', daily: true },
-  { flag: 'interconsulta', icon: '🧑‍🧒', label: 'Interconsulta solicitada', daily: true },
-  { flag: 'transfusao', icon: '🩸', label: 'Transfusão prescrita', daily: true },
-  { flag: 'alta', icon: '❌', label: 'Alta', daily: true },
-  { flag: 'cross', icon: '©️', label: 'Inserido na regulação CROSS', daily: false },
+  { flag: 'prescricao', icon: '💊', label: 'PRESCRIÇÃO DO DIA', daily: true },
+  { flag: 'labs', icon: '🧪', label: 'EXAMES LABORATORIAIS', daily: true },
+  { flag: 'imagem', icon: '🦴', label: 'EXAMES DE IMAGEM', daily: true },
+  { flag: 'endoscopia', icon: '🔦', label: 'EDA | COLONO | CPRE', daily: true },
+  { flag: 'interconsulta', icon: '🩺', label: 'INTERCONSULTA', daily: true },
+  { flag: 'transfusao', icon: '🩸', label: 'TRANSFUSÃO', daily: true },
+  { flag: 'alta', icon: '❌', label: 'ALTA', daily: true },
+  { flag: 'cross', icon: '©️', label: 'CROSS', daily: false },
 ];
 export const STATUS_BY_FLAG = new Map(STATUS_DEFS.map((d) => [d.flag, d]));
 
