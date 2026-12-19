@@ -7,6 +7,7 @@ import { toISODate } from './util';
 export interface StatusDef { flag: StatusFlag; icon: string; label: string; /** vale só para o dia (false = fica até ser removido) */ daily: boolean }
 
 export const STATUS_DEFS: StatusDef[] = [
+  { flag: 'evolucao', icon: '✅', label: 'EVOLUÇÃO DO DIA', daily: true },
   { flag: 'prescricao', icon: '💊', label: 'PRESCRIÇÃO DO DIA', daily: true },
   { flag: 'labs', icon: '🧪', label: 'EXAMES LABORATORIAIS', daily: true },
   { flag: 'imagem', icon: '🩻', label: 'EXAMES DE IMAGEM', daily: true },

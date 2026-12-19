@@ -178,11 +178,17 @@ function Shell({ store, env, onLock }: { store: Store; env: 'demo' | 'prod'; onL
   // Na virada do dia, acompanha "hoje" (se o usuário estava no dia atual)
   const lastToday = useRef(todayISO());
   useEffect(() => {
-    const iv = setInterval(() => {
+    // depois das 23:59 a visita passa para o novo dia: os símbolos diários (✅ 💊 🧪…) ficam só no dia em que foram marcados
+    const roll = () => {
       const t = todayISO();
       if (t !== lastToday.current) { const prev = lastToday.current; setVisitDate((d) => (d === prev ? t : d)); lastToday.current = t; }
-    }, 60_000);
-    return () => clearInterval(iv);
+    };
+    const iv = setInterval(roll, 30_000);
+    // celular: o app parado em segundo plano não conta o tempo; confere ao voltar para a tela
+    const vis = () => { if (document.visibilityState === 'visible') roll(); };
+    document.addEventListener('visibilitychange', vis);
+    window.addEventListener('focus', roll);
+    return () => { clearInterval(iv); document.removeEventListener('visibilitychange', vis); window.removeEventListener('focus', roll); };
   }, []);
 
   const route = stacks[tab][stacks[tab].length - 1];

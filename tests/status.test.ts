@@ -80,3 +80,15 @@ describe('símbolos de status', () => {
     expect(statusIcons(a, '2026-12-17')).toBe('©️');
   });
 });
+
+describe('evolução do dia', () => {
+  it('✅ vale só no dia marcado; no dia seguinte começa desmarcado', async () => {
+    const { toggleMark, statusOf } = await import('../src/core/status');
+    const a = { statusMarks: [], tasks: [], status: 'active' } as unknown as import('../src/core/types').Admission;
+    toggleMark(a, 'evolucao', '2026-12-18');
+    expect(statusOf(a, '2026-12-18').map((s) => s.icon)).toEqual(['✅']);
+    expect(statusOf(a, '2026-12-19')).toEqual([]);
+    toggleMark(a, 'cross', '2026-12-18');
+    expect(statusOf(a, '2026-12-19').map((s) => s.flag)).toEqual(['cross']);
+  });
+});
