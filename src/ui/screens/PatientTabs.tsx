@@ -1,3 +1,4 @@
+import { LabCurves } from './Charts';
 import { useRef, useState } from 'react';
 import { PdfFileError, openPdf, pdfSizeText, readPdfFile } from '../../services/pdfFile';
 import type { Admission, ImagingReport, LabResult, PostOpDay } from '../../core/types';
@@ -55,7 +56,7 @@ export function LabsTab({ a }: { a: Admission }) {
   const [range, setRange] = useState<'hoje' | '24h' | '48h' | '7d' | 'tudo' | 'data'>('48h');
   const [date, setDate] = useState(visitDate);
   const [busy, setBusy] = useState(false);
-  const [view, setView] = useState<'linha' | 'tabela'>('linha');
+  const [view, setView] = useState<'linha' | 'tabela' | 'curva'>('linha');
   const [sel, setSel] = useState<LabResult | null>(null);
   const labs = store.labsOf(a.id);
   const cur = currentLabs(labs, visitDate);
@@ -127,13 +128,19 @@ export function LabsTab({ a }: { a: Admission }) {
 
       <TransfusionCard a={a} />
 
-      {hist.length > 0 && (
+      {dates.length > 0 && (
         <>
-          <div className="flex between">
-            <div className="section-title">Histórico de exames</div>
-            <div className="chips"><button className={`chip ${view === 'linha' ? 'on' : ''}`} onClick={() => setView('linha')}>Linhas</button><button className={`chip ${view === 'tabela' ? 'on' : ''}`} onClick={() => setView('tabela')}>Tabela</button></div>
+          <div className="section-title">Histórico de exames</div>
+          <div>
+            <div className="chips" role="group" aria-label="Ver histórico de exames como" style={{ marginBottom: 8 }}>
+              <button className={`chip ${view === 'linha' ? 'on' : ''}`} onClick={() => setView('linha')}>Linhas</button>
+              <button className={`chip ${view === 'tabela' ? 'on' : ''}`} onClick={() => setView('tabela')}>Tabela</button>
+              <button className={`chip ${view === 'curva' ? 'on' : ''}`} onClick={() => setView('curva')}><Icon name="chart" size={13} /> Curva</button>
+            </div>
           </div>
-          {view === 'linha' ? (
+          {view === 'curva' ? (
+            <div className="card"><LabCurves admissionId={a.id} inline /></div>
+          ) : view === 'linha' && hist.length > 0 ? (
             <div className="card">
               {hist.map((d) => (
                 <div key={d} className="flex" style={{ alignItems: 'flex-start', padding: '6px 0', borderTop: '0.5px solid var(--sep)' }}>
@@ -147,7 +154,6 @@ export function LabsTab({ a }: { a: Admission }) {
           )}
         </>
       )}
-      {view === 'linha' && dates.length > 0 && hist.length === 0 && <div className="card"><LabTable results={labs} dates={dates} onSelect={setSel} /></div>}
       <p className="tiny faint">Cores: <span style={{ color: 'var(--red)' }}>acima</span> · <span style={{ color: 'var(--accent)' }}>abaixo</span> da referência · <span style={{ background: 'var(--red)', color: '#fff', padding: '0 3px', borderRadius: 3 }}>crítico</span> · P = parcial. Toque em um valor na tabela para ver detalhes.</p>
       {sel && <LabDetail r={sel} onClose={() => setSel(null)} />}
     </div>

@@ -8,7 +8,7 @@ import { LabChart } from '../components/Labs';
 import { DeviceEditor } from './editors';
 import { DIURESE_OPTS, diureseMlKgH, outputHours, fmtMlKgH, fluidOn, fmtBH, ASPECTS, CATEGORY_LABEL, deviceDay, deviceLabel, formatOutput, outputCategory, outputDelta, outputDevices, outputOn, outputsOf, outputsText } from '../../core/outputs';
 import { addDays, fmtBR, uid, upper } from '../../core/util';
-import { outputSeries } from '../../core/outputsSummary';
+import { outputSeries, outputsHistory } from '../../core/outputsSummary';
 
 type Draft = { ml: string; horas: 12 | 24; aspecto?: string; notes: string };
 /** Diurese do dia: volume, período (12 ou 24 h), peso (kg) e balanço. */
@@ -94,7 +94,7 @@ export function OutputsTab({ a }: { a: Admission }) {
         <div className="tiny faint" style={{ marginTop: 6 }}>Registre apenas o que foi medido. Dias sem registro ficam em branco (não repete o valor anterior).</div>
       </div>
 
-      <OutputCurves a={a} />
+      <div className="card"><div className="bold" style={{ marginBottom: 6 }}><Icon name="history" size={15} /> Histórico de débitos, diurese e balanço</div><OutputsHistoryPanel a={a} /></div>
 
       {active.length === 0 && <div className="card"><Empty>Nenhuma SNG, SVD, dreno ou ostomia em uso.</Empty></div>}
 
@@ -253,6 +253,35 @@ function FluidCard({ a, date, fluid, setFluid }: { a: Admission; date: ISODate; 
   );
 }
 
+/** Histórico e curva de débitos, diurese e BH: cada um abre ao tocar (nada aparece direto). */
+export function OutputsHistoryPanel({ a }: { a: Admission }) {
+  const { visitDate } = useApp();
+  const [open, setOpen] = useState<'hist' | 'curva' | null>(null);
+  const [all, setAll] = useState(false);
+  const days = outputsHistory(a, visitDate);
+  if (!days.length) return <div className="tiny faint">Sem registros ainda.</div>;
+  const list = all ? days : days.slice(0, 5);
+  return (
+    <div>
+      <div className="flex wrap" style={{ gap: 6 }}>
+        <button className={`btn sm ${open === 'hist' ? 'primary' : ''}`} aria-expanded={open === 'hist'} onClick={() => setOpen(open === 'hist' ? null : 'hist')}><Icon name="history" size={15} /> Histórico ({days.length} dia{days.length > 1 ? 's' : ''})</button>
+        <button className={`btn sm ${open === 'curva' ? 'primary' : ''}`} aria-expanded={open === 'curva'} onClick={() => setOpen(open === 'curva' ? null : 'curva')}><Icon name="chart" size={15} /> Curva</button>
+      </div>
+      {open === 'hist' && (
+        <div className="small" style={{ marginTop: 8 }} aria-label="Histórico de débitos">
+          {list.map((d) => (
+            <div key={d.date} style={{ padding: '4px 0', borderTop: '0.5px solid var(--sep)' }}>
+              <b>{fmtBR(d.date).slice(0, 5)}</b>{d.date === visitDate ? ' (hoje)' : ''} – {d.items.map((x) => `${x.label} ${x.value}`).join(' · ')}
+            </div>
+          ))}
+          {days.length > 5 && <button className="navbtn tiny" style={{ padding: 0, minHeight: 0 }} onClick={() => setAll(!all)}>{all ? 'Mostrar só os 5 últimos dias' : `Ver todos (${days.length} dias)`}</button>}
+        </div>
+      )}
+      {open === 'curva' && <OutputCurves a={a} />}
+    </div>
+  );
+}
+
 const PERIODS = [{ d: 7, l: '7 dias' }, { d: 14, l: '14 dias' }, { d: 0, l: 'Tudo' }];
 
 /** Curvas de evolução: débito de cada dispositivo, diurese e balanço hídrico (só valores registrados). */
@@ -270,8 +299,7 @@ function OutputCurves({ a }: { a: Admission }) {
   const deb = shown.filter((s) => s.group === 'debito');
   const toggle = (c: string) => { const n = new Set(hidden); if (n.has(c)) n.delete(c); else n.add(c); setHidden(n); };
   return (
-    <div className="card">
-      <div className="bold"><Icon name="chart" size={15} /> Curvas dos débitos</div>
+    <div aria-label="Curvas dos débitos">
       <div className="chips" role="group" aria-label="Período das curvas" style={{ marginTop: 6 }}>
         {PERIODS.map((p) => <button key={p.d} className={`chip ${period === p.d ? 'on' : ''}`} onClick={() => setPeriod(p.d)}>{p.l}</button>)}
       </div>

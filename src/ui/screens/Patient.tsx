@@ -1,7 +1,8 @@
 import { PrescriptionTab } from './Prescription';
 import { StatusCard, StatusIcons } from '../components/Status';
-import { OutputsTab } from './Outputs';
-import { outputsHistory, outputsSummary } from '../../core/outputsSummary';
+import { OutputsHistoryPanel, OutputsTab } from './Outputs';
+import { LabCurves } from './Charts';
+import { outputsSummary } from '../../core/outputsSummary';
 import { useState } from 'react';
 import type { Admission, AdmissionStatus } from '../../core/types';
 import { OUTCOME_LABEL } from '../../core/types';
@@ -187,10 +188,13 @@ function Overview({ a, onTab }: { a: Admission; onTab: (t: PatientTab) => void }
           {c.meds && <><dt>MUC</dt><dd>{c.meds}</dd></>}
         </dl>
       </div>
-      <button className="card" style={{ width: '100%', textAlign: 'left', border: 0 }} onClick={() => onTab('labs')}>
-        <h3><Icon name="flask" size={15} /> Exames {cur.date ? (cur.isToday ? 'de hoje' : `– sem exames novos hoje; últimos de ${fmtBR(cur.date)}`) : ''}</h3>
-        {cur.date ? <LabLine results={cur.results} date={cur.date} all={labs} /> : <Empty>Nenhum exame registrado.</Empty>}
-      </button>
+      <div className="card">
+        <button className="navbtn" style={{ width: '100%', textAlign: 'left', padding: 0, minHeight: 0, display: 'block', color: 'inherit' }} onClick={() => onTab('labs')}>
+          <h3><Icon name="flask" size={15} /> Exames {cur.date ? (cur.isToday ? 'de hoje' : `– sem exames novos hoje; últimos de ${fmtBR(cur.date)}`) : ''}</h3>
+          {cur.date ? <LabLine results={cur.results} date={cur.date} all={labs} /> : <Empty>Nenhum exame registrado.</Empty>}
+        </button>
+        {cur.date && <LabsHistoryPanel a={a} />}
+      </div>
       {img && (
         <button className="card" style={{ width: '100%', textAlign: 'left', border: 0 }} onClick={() => onTab('imagem')}>
           <h3><Icon name="image" size={15} /> {img.title} {img.date ? `– ${fmtBR(img.date)}` : ''}</h3>
@@ -277,11 +281,6 @@ function MoveBed({ a, onClose }: { a: Admission; onClose: () => void }) {
 }
 
 function OutputsOverview({ a, flu, dev, onTab }: { a: Admission; flu: ReturnType<typeof outputsSummary>; dev: string[]; onTab: (t: PatientTab) => void }) {
-  const { visitDate } = useApp();
-  const [hist, setHist] = useState(false);
-  const [all, setAll] = useState(false);
-  const days = outputsHistory(a, visitDate);
-  const list = all ? days : days.slice(0, 5);
   return (
     <div className="card">
       <div className="flex between" style={{ gap: 6 }}>
@@ -306,21 +305,33 @@ function OutputsOverview({ a, flu, dev, onTab }: { a: Admission; flu: ReturnType
         </div>
       ) : <div className="small" style={{ marginTop: 4 }}><Empty>Nenhum débito, diurese ou balanço registrado.</Empty></div>}
       {dev.length > 0 && <div className="tiny faint pre" style={{ marginTop: 6 }}>{dev.join('\n').replace(/^- /gm, '').replace(/ – DÉBITO .*$/gm, '')}</div>}
-      {hist && (
-        <div className="small" style={{ marginTop: 8 }} aria-label="Histórico de débitos">
-          {list.map((d) => (
-            <div key={d.date} style={{ padding: '4px 0', borderTop: '0.5px solid var(--sep)' }}>
-              <b>{fmtBR(d.date).slice(0, 5)}</b>{d.date === visitDate ? ' (hoje)' : ''} – {d.items.map((x) => `${x.label} ${x.value}`).join(' · ')}
-            </div>
-          ))}
-          {days.length > 5 && <button className="navbtn tiny" style={{ padding: 0, minHeight: 0 }} onClick={() => setAll(!all)}>{all ? 'Mostrar só os 5 últimos dias' : `Ver todos (${days.length} dias)`}</button>}
+      <div style={{ marginTop: 8 }}><OutputsHistoryPanel a={a} /></div>
+      <button className="btn sm" style={{ marginTop: 6 }} onClick={() => onTab('debitos')}><Icon name="edit" size={15} /> Registrar débitos</button>
+    </div>
+  );
+}
+
+/** Histórico e curva dos exames: abrem ao tocar, na própria visão geral. */
+function LabsHistoryPanel({ a }: { a: Admission }) {
+  const store = useStore();
+  const [open, setOpen] = useState<'hist' | 'curva' | null>(null);
+  const [all, setAll] = useState(false);
+  const labs = store.labsOf(a.id);
+  const dates = [...new Set(labs.map((r) => r.collectedDate))].sort().reverse();
+  const list = all ? dates : dates.slice(0, 5);
+  return (
+    <div style={{ marginTop: 8 }}>
+      <div className="flex wrap" style={{ gap: 6 }}>
+        <button className={`btn sm ${open === 'hist' ? 'primary' : ''}`} aria-expanded={open === 'hist'} onClick={() => setOpen(open === 'hist' ? null : 'hist')}><Icon name="history" size={15} /> Histórico ({dates.length} coleta{dates.length > 1 ? 's' : ''})</button>
+        <button className={`btn sm ${open === 'curva' ? 'primary' : ''}`} aria-expanded={open === 'curva'} onClick={() => setOpen(open === 'curva' ? null : 'curva')}><Icon name="chart" size={15} /> Curva</button>
+      </div>
+      {open === 'hist' && (
+        <div style={{ marginTop: 6 }} aria-label="Histórico de exames">
+          {list.map((d) => <div key={d} style={{ padding: '6px 0', borderTop: '0.5px solid var(--sep)' }}><LabLine results={labs} date={d} all={labs} /></div>)}
+          {dates.length > 5 && <button className="navbtn tiny" style={{ padding: 0, minHeight: 0 }} onClick={() => setAll(!all)}>{all ? 'Mostrar só as 5 últimas' : `Ver todas (${dates.length})`}</button>}
         </div>
       )}
-      <div className="flex wrap" style={{ gap: 6, marginTop: 8 }}>
-        {days.length > 0 && <button className="btn sm" onClick={() => setHist(!hist)}><Icon name="history" size={15} /> {hist ? 'Ocultar histórico' : `Histórico (${days.length} dia${days.length > 1 ? 's' : ''})`}</button>}
-        {days.length > 0 && <button className="btn sm" onClick={() => onTab('debitos')}><Icon name="chart" size={15} /> Curvas</button>}
-        <button className="btn sm" onClick={() => onTab('debitos')}><Icon name="edit" size={15} /> Registrar</button>
-      </div>
+      {open === 'curva' && <div style={{ marginTop: 6 }}><LabCurves admissionId={a.id} inline /></div>}
     </div>
   );
 }

@@ -12,6 +12,20 @@ const DEFAULT = ['HB', 'LEUCO', 'PCR', 'CREAT'];
 
 export function ChartsScreen({ admissionId, codes }: { admissionId: string; codes?: string[] }) {
   const store = useStore();
+  const a = store.admissions.get(admissionId);
+  if (!a) return null;
+  return (
+    <div className="screen with-nav">
+      <NavBar title={`Curvas · ${store.patientOf(a).name.split(' ')[0]}`} />
+      <YearFixCard a={a} labs={store.labsOf(admissionId)} />
+      <LabCurves admissionId={admissionId} codes={codes} />
+    </div>
+  );
+}
+
+/** Curvas dos exames (escolha dos exames, período, sobrepor), usada na tela de curvas e aberta no histórico de exames. */
+export function LabCurves({ admissionId, codes, inline = false }: { admissionId: string; codes?: string[]; inline?: boolean }) {
+  const store = useStore();
   const { visitDate } = useApp();
   const a = store.admissions.get(admissionId);
   const labs = store.labsOf(admissionId);
@@ -33,16 +47,14 @@ export function ChartsScreen({ admissionId, codes }: { admissionId: string; code
     ...a.events.filter((e) => !a.procedures.some((p) => p.date === e.date && p.name === e.label) && !e.label.startsWith('ATB ')),
   ];
   return (
-    <div className="screen with-nav">
-      <NavBar title={`Curvas · ${store.patientOf(a).name.split(' ')[0]}`} />
-      <YearFixCard a={a} labs={labs} />
+    <>
       {!available.length ? <Empty>Sem resultados numéricos para gerar curvas.</Empty> : (
         <>
           <div className="chips" style={{ flexWrap: 'wrap', marginBottom: 8 }}>
             {available.map((c) => <button key={c} className={`chip ${sel.includes(c) ? 'on' : ''}`} onClick={() => setSel((s) => (s.includes(c) ? s.filter((x) => x !== c) : [...s, c]))}>{DISPLAY_LABEL[c] ?? c.replace('_ABS', ' abs')}</button>)}
           </div>
-          <div className="flex between" style={{ marginBottom: 8 }}>
-            <div className="chips">
+          <div className="flex between" style={{ marginBottom: 8, flexWrap: 'wrap', gap: 6 }}>
+            <div className="chips" style={{ flexWrap: 'wrap' }}>
               {([['7', '7 dias'], ['14', '14 dias'], ['30', '30 dias'], ['all', 'Tudo']] as const).map(([v, l]) => <button key={v} className={`chip ${period === v ? 'on' : ''}`} onClick={() => setPeriod(v)}>{l}</button>)}
             </div>
             <button className={`chip ${overlay ? 'on' : ''}`} disabled={units.size > 1} onClick={() => setOverlay(!overlay)} title={units.size > 1 ? 'Unidades diferentes: use gráficos separados' : ''}>Sobrepor</button>
@@ -56,9 +68,9 @@ export function ChartsScreen({ admissionId, codes }: { admissionId: string; code
             </div>
           )}
           <p className="tiny faint">Pontos ligados apenas entre coletas reais; não há valores interpolados. Faixa verde = referência. Linhas tracejadas roxas = eventos listados acima (cirurgia, ATB). Linhas vermelhas com rótulo = hemotransfusão (CH nas curvas de HB/HT, CP nas de plaquetas, PFC/CRIO nas de coagulação).</p>
-          <TxControl a={a} labs={labs} from={from} />
+          {!inline && <TxControl a={a} labs={labs} from={from} />}
         </>
       )}
-    </div>
+    </>
   );
 }
