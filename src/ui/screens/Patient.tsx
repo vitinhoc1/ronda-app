@@ -3,6 +3,7 @@ import { StatusCard, StatusIcons } from '../components/Status';
 import { OutputsHistoryPanel, OutputsTab } from './Outputs';
 import { LabCurves } from './Charts';
 import { outputsSummary } from '../../core/outputsSummary';
+import { formatVitals } from '../../core/prontuario';
 import { useState } from 'react';
 import type { Admission, AdmissionStatus } from '../../core/types';
 import { OUTCOME_LABEL } from '../../core/types';
@@ -214,6 +215,7 @@ function Overview({ a, onTab }: { a: Admission; onTab: (t: PatientTab) => void }
       </div>
       <div className="spacer" />
       {(flu.rows.length > 0 || dev.length > 0) && <OutputsOverview a={a} flu={flu} dev={dev} onTab={onTab} />}
+      <LastEvolutionCard a={a} />
       <div className="card">
         <div className="flex between"><h3 style={{ margin: 0 }}>Última conduta</h3><button className="btn sm" onClick={() => onTab('prontuario')}>Nova</button></div>
         {cd ? <><div className="tiny faint" style={{ margin: '4px 0' }}>{fmtDateTime(cd.at)}{cd.date < visitDate ? ' · anterior à visita de hoje: revisar' : ''}</div><div className="pre small">{cd.text}</div></> : <Empty>Nenhuma conduta registrada.</Empty>}
@@ -332,6 +334,60 @@ function LabsHistoryPanel({ a }: { a: Admission }) {
         </div>
       )}
       {open === 'curva' && <div style={{ marginTop: 6 }}><LabCurves admissionId={a.id} inline /></div>}
+    </div>
+  );
+}
+
+/** Texto da evolução para leitura: a seção EVOLUÇÃO (importada) ou o texto completo. */
+const evoBody = (e: Admission['evolutions'][number]) => (e.sections?.evolucao ?? e.text ?? '').trim();
+const sameEvo = (x: string, y: string) => x.replace(/\s+/g, ' ').toUpperCase() === y.replace(/\s+/g, ' ').toUpperCase();
+
+/** Sempre a evolução mais recente (mantém a visão geral atualizada) e o histórico de uma por dia. */
+function LastEvolutionCard({ a }: { a: Admission }) {
+  const { visitDate, push } = useApp();
+  const [open, setOpen] = useState(false);
+  const [full, setFull] = useState(false);
+  const [all, setAll] = useState(false);
+  // a última de cada dia (várias no mesmo dia: vale a mais recente)
+  const byDay = new Map<string, Admission['evolutions'][number]>();
+  for (const e of [...a.evolutions].filter((x) => evoBody(x)).sort((x, y) => (x.at < y.at ? -1 : 1))) byDay.set(e.date, e);
+  const days = [...byDay.values()].sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : x.at < y.at ? 1 : -1)).filter((e) => e.date <= visitDate);
+  const last = days[0];
+  if (!last) return null;
+  const vit = a.vitals.filter((v) => v.date === last.date).sort((x, y) => (x.at < y.at ? -1 : 1)).pop();
+  const body = evoBody(last);
+  const long = body.length > 420;
+  const list = all ? days : days.slice(0, 7);
+  return (
+    <div className="card">
+      <div className="flex between" style={{ gap: 6 }}>
+        <h3 style={{ margin: 0 }}><Icon name="edit" size={15} /> Última evolução · {fmtBR(last.date)}</h3>
+        {last.date < visitDate && <span className="tag orange">sem evolução de {fmtBR(visitDate).slice(0, 5)}</span>}
+        {last.status === 'draft' && <span className="tag">rascunho</span>}
+      </div>
+      {days[1] && sameEvo(body, evoBody(days[1])) && <div className="tiny faint" style={{ marginTop: 2 }}>Mesmo texto da evolução de {fmtBR(days[1].date).slice(0, 5)}.</div>}
+      <div className="small pre" style={{ marginTop: 6 }}>{long && !full ? `${body.slice(0, 420)}…` : body}</div>
+      {long && <button className="navbtn tiny" style={{ padding: 0, minHeight: 0 }} onClick={() => setFull(!full)}>{full ? 'Mostrar menos' : 'Ver evolução inteira'}</button>}
+      {vit && <div className="tiny muted" style={{ marginTop: 4 }}>SSVV de {fmtBR(last.date).slice(0, 5)}: {formatVitals(vit)}</div>}
+      <div className="flex wrap" style={{ gap: 6, marginTop: 8 }}>
+        {days.length > 1 && <button className={`btn sm ${open ? 'primary' : ''}`} aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="history" size={15} /> Histórico ({days.length} dias)</button>}
+        <button className="btn sm" onClick={() => push({ r: 'evolution', id: a.id, evoId: last.id })}><Icon name="doc" size={15} /> Abrir</button>
+      </div>
+      {open && (
+        <div style={{ marginTop: 8 }} aria-label="Histórico de evoluções">
+          {list.map((e, i) => {
+            const prevDay = list[i + 1] ?? days[days.indexOf(e) + 1];
+            const same = prevDay && sameEvo(evoBody(e), evoBody(prevDay));
+            return (
+              <button key={e.id} className="row tappable" style={{ display: 'block', width: '100%', textAlign: 'left', padding: '6px 0', borderTop: '0.5px solid var(--sep)' }} onClick={() => push({ r: 'evolution', id: a.id, evoId: e.id })}>
+                <div className="small"><b>{fmtBR(e.date)}</b>{e.date === visitDate ? ' (hoje)' : ''}{same ? <span className="tag" style={{ marginLeft: 6 }}>igual ao dia anterior</span> : null}{e.status === 'draft' ? <span className="tag" style={{ marginLeft: 6 }}>rascunho</span> : null}</div>
+                <div className="small muted" style={{ display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden', whiteSpace: 'pre-line' }}>{evoBody(e)}</div>
+              </button>
+            );
+          })}
+          {days.length > 7 && <button className="navbtn tiny" style={{ padding: 0, minHeight: 0 }} onClick={() => setAll(!all)}>{all ? 'Mostrar só os 7 últimos dias' : `Ver todos (${days.length} dias)`}</button>}
+        </div>
+      )}
     </div>
   );
 }

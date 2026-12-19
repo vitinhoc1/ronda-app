@@ -571,7 +571,7 @@ function CompareCard({ a, rec, prev, refDate, evoText, labGroups, imgs, fields }
       <h3 style={{ margin: 0 }}><Icon name="history" size={15} /> Comparado com a evolução anterior{prevDate ? ` (${fmtBR(prevDate)})` : ''}</h3>
       <div className="tiny muted" style={{ margin: '2px 0 4px' }}>Só o que é novo ou mudou entra no prontuário; o que se repete é ignorado (não duplica).</div>
       <div className="small">
-        {row('Evolução', evoText.trim() ? (evo.added.length ? <>{evo.added.length} linha(s) nova(s){plus(evo.added)}</> : <span className="muted">igual à anterior</span>) : <span className="muted">sem seção EVOLUÇÃO</span>)}
+        {row('Evolução', evoText.trim() ? (evo.added.length ? <>{evo.added.length} linha(s) nova(s){plus(evo.added)}</> : <span className="muted">igual à anterior (salva mesmo assim como a evolução de {refDate ? fmtBR(refDate).slice(0, 5) : 'hoje'})</span>) : <span className="muted">sem seção EVOLUÇÃO</span>)}
         {row('SSVV', rec.vitals ? (vit.length ? <span style={{ color: 'var(--accent)' }}>{vit.join(' · ')}</span> : <span className="muted">iguais aos anteriores</span>) : <span className="muted">não informados nesta evolução</span>)}
         {rec.latest?.sections.exameFisico && row('Exame físico', ef.added.length ? <>{ef.added.length} linha(s) diferente(s){plus(ef.added, 4)}</> : <span className="muted">igual ao anterior</span>)}
         {row('Exames laboratoriais', <>{labNew.size ? <span style={{ color: 'var(--green)', fontWeight: 600 }}>novos: {[...labNew].sort().map(([d, n]) => `${fmtBR(d).slice(0, 5)} (${n})`).join(', ')}</span> : <span className="muted">nenhum novo</span>}{labOld.size > 0 && <span className="muted"> · {span([...labOld.keys()].sort())} já no Ronda (ignorados)</span>}</>)}
