@@ -28,15 +28,25 @@ export function compareWithExisting(parsed: ParsedLab[], existing: LabResult[]):
   if (!days.size) return first;
   const ordinal = (x?: string) => (x && /^\d{1,3}$/.test(x) ? +x : 0);
   const moved = new Map<string, string>();
+  const dupOf = new Map<MergeDecision, LabResult>();
   for (const day of days) {
     // coletas enviadas nesse dia, na ordem enviada; as que só repetem o já salvo ficam como estão
     const groups = [...new Set(first.filter((d) => d.parsed.collectedDate === day && !d.parsed.collectedTime).map((d) => ck(d.parsed)))]
       .filter((g) => first.some((d) => ck(d.parsed) === g && d.kind !== 'duplicado'));
     const saved = existing.filter((r) => r.collectedDate === day);
     let n = Math.max(new Set(saved.map(ck)).size, ...saved.map((r) => ordinal(r.sample)));
-    for (const g of groups) moved.set(g, String(Math.max(2, ++n)));
+    for (const g of groups) {
+      // a mesma coleta já salva como 2ª, 3ª… do dia (colada de novo em outra evolução): todos os valores iguais
+      const rows = first.filter((d) => ck(d.parsed) === g);
+      const twin = [...new Set(saved.map(ck))].map((sk) => saved.filter((r) => ck(r) === sk))
+        .find((col) => rows.every((d) => col.some((r) => r.code === d.parsed.code && r.display === d.parsed.display)));
+      if (twin) { for (const d of rows) dupOf.set(d, twin.find((r) => r.code === d.parsed.code && r.display === d.parsed.display)!); continue; }
+      moved.set(g, String(Math.max(2, ++n)));
+    }
   }
   return first.map((d) => {
+    const twin = dupOf.get(d);
+    if (twin) return { parsed: d.parsed, kind: 'duplicado' as const, existing: twin };
     const s = moved.get(ck(d.parsed));
     return s ? { parsed: { ...d.parsed, sample: s }, kind: 'novo' as const } : d;
   });

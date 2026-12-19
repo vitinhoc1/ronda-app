@@ -21,6 +21,7 @@ import type { ClinicalInfo, Sex } from '../../core/types';
 import { addDays, ageFromBirth, fmtBR, nameKey, todayISO, uid } from '../../core/util';
 import { Icon } from '../components/Icon';
 import { tap } from '../../services/haptics';
+import { findSameImaging, lineDiff, mergeLines, sameLabLines, suggestMode, textSimilarity, vitalsChanges, type FieldMode } from '../../core/recordDiff';
 
 const FIELD_MAP: { sec: SectionKey; key: keyof ClinicalInfo; label: string }[] = [
   { sec: 'hd', key: 'diagnosisMain', label: 'Hipóteses diagnósticas' },
@@ -33,8 +34,8 @@ const FIELD_MAP: { sec: SectionKey; key: keyof ClinicalInfo; label: string }[] =
   { sec: 'familiares', key: 'familyHistory', label: 'Antecedentes familiares' },
 ];
 
-type ImgRow = ImagingEntry & { include: boolean; dateIn: string; evoDate?: string };
-interface LabGroup { block: number; byDate: [string, number][]; undated: string[]; dateIn: string; evoDate?: string }
+type ImgRow = ImagingEntry & { include: boolean; dateIn: string; evoDate?: string; /** Já cadastrado (repetido da evolução anterior): data do existente. */ dup?: { date?: string } };
+interface LabGroup { block: number; byDate: [string, number][]; /** Por data: quantos já existem no Ronda (não serão duplicados). */ known: Record<string, number>; undated: string[]; dateIn: string; evoDate?: string; /** Linhas iguais às da evolução anterior: os sem data já foram importados. */ sameAsPrev?: boolean }
 
 /** Data pedida ao usuário, com atalho para a data da evolução de onde o exame veio. */
 function AskDate({ value, onChange, evoDate, label }: { value: string; onChange: (v: string) => void; evoDate?: string; label: string }) {
@@ -87,6 +88,10 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
   /** Hemotransfusão escrita nos exames da evolução ("15/12: 2CH | HB 8,0"). */
   const [txp, setTxp] = useState<TxPick[]>([]);
   const a = admissionId ? store.admissions.get(admissionId) : undefined;
+  /** Como cada campo do prontuário entra: juntar alterações, substituir ou manter o atual. */
+  const [modes, setModes] = useState<Record<string, FieldMode>>({});
+  /** Evolução anterior deste paciente (último prontuário importado), para comparar. */
+  const [prev, setPrev] = useState<{ rec: ParsedRecord; at: string } | null>(null);
 
   /** Texto/arquivo recebido: censo (tabela ou planilha colada) ou prontuário comum. */
   const receive = (text: string, origin: 'texto' | 'pdf' | 'imagem', extra?: { tables?: string[][][] } & OcrExtra) => {
@@ -108,15 +113,23 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
 
   const interpret = (text: string, origin: 'texto' | 'pdf' | 'imagem', parsed?: ParsedRecord & { census?: CensusExtras }) => {
     const r: ParsedRecord & { census?: CensusExtras } = parsed ?? parseRecord(text);
+    // evolução anterior: o último prontuário importado deste paciente
+    const prevDoc = a && !parsed ? store.docsOf(a.id).filter((d) => d.kind === 'prontuario' && d.text.trim() !== text.trim()).sort((x, y) => (x.importedAt < y.importedAt ? -1 : 1)).pop() : undefined;
+    const pr = prevDoc ? parseRecord(prevDoc.text) : undefined;
+    setPrev(pr && prevDoc ? { rec: pr, at: prevDoc.importedAt } : null);
+    const prevLabs = pr ? pr.blocks.map((b) => b.sections.labs ?? '').join('\n') : undefined;
     const ap: Record<string, boolean> = {};
     const vals: Record<string, string> = {};
+    const md: Record<string, FieldMode> = {};
     for (const f of FIELD_MAP) {
       const v = r.merged[f.sec];
       if (!v) continue;
       vals[f.key] = v;
-      const cur = a?.clinical[f.key];
-      ap[f.key] = !cur || cur.trim() === v.trim() ? true : false; // não sobrescreve sem confirmação
+      // já tem o campo: junta só o que mudou (linhas novas ou alteradas), sem apagar o resto
+      md[f.key] = suggestMode(a?.clinical[f.key], v).mode;
+      ap[f.key] = md[f.key] !== 'skip';
     }
+    setModes(md);
     // Seção "EVOLUÇÃO" da evolução mais recente → aba Evolução (editável antes de confirmar)
     vals.evolucao = r.latest?.sections.evolucao ?? '';
     ap.evoText = !!vals.evolucao;
@@ -131,12 +144,18 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
       if (!b.sections.labs) return;
       const p = parseLabText(b.sections.labs, { refDate: b.date ?? r.latest?.date, aliases: store.settings.labAliases });
       const by = new Map<string, number>();
+      const known: Record<string, number> = {};
       const undated: string[] = [];
+      const existing = a ? store.labsOf(a.id) : [];
+      const dec = compareWithExisting(p.results.filter((x) => x.collectedDate), existing);
+      for (const d of dec) if (d.kind === 'duplicado' && d.parsed.collectedDate) known[d.parsed.collectedDate] = (known[d.parsed.collectedDate] ?? 0) + 1;
       for (const x of p.results) {
         if (x.collectedDate) by.set(x.collectedDate, (by.get(x.collectedDate) ?? 0) + 1);
         else undated.push(x.code);
       }
-      groups.push({ block: bi, byDate: [...by.entries()].sort(), undated, dateIn: '', evoDate: b.date ?? (r.blocks.length === 1 ? r.latest?.date : undefined) });
+      // mesmas linhas da evolução anterior: os exames sem data já entraram naquela importação
+      const sameAsPrev = !!prevLabs && sameLabLines(prevLabs, b.sections.labs);
+      groups.push({ block: bi, byDate: [...by.entries()].sort(), known, undated, dateIn: '', evoDate: b.date ?? (r.blocks.length === 1 ? r.latest?.date : undefined), sameAsPrev });
     });
     setLabGroups(groups);
     // a lista de exames se repete entre evoluções de dias diferentes: cada transfusão uma vez
@@ -154,8 +173,9 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
         const key = `${e.label}|${e.text.replace(/\W/g, '')}`;
         if (seenImg.has(key)) continue;
         seenImg.add(key);
-        const dup = a && store.imagingOf(a.id).some((x) => x.fullText.trim() === e.text.trim());
-        list.push({ ...e, include: !dup, dateIn: e.date ?? '', evoDate: bDate });
+        // já cadastrado (repetido da evolução anterior)? mesmo tipo e mesma data, ou laudo praticamente igual
+        const same = a ? findSameImaging(e, store.imagingOf(a.id)) : undefined;
+        list.push({ ...e, include: !same, dateIn: e.date ?? '', evoDate: bDate, dup: same ? { date: same.date } : undefined });
       }
     }
     setImgs(list);
@@ -180,7 +200,7 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
     // Exame sem data não é salvo com data presumida: pede a data
     const noDateImg = apply.imaging ? imgs.filter((e) => e.include && !e.dateIn) : [];
     if (noDateImg.length) { toast(`Informe a data do exame de imagem: ${noDateImg.map((e) => e.label).join(', ')}`); return; }
-    if (apply.labs && labGroups.some((g) => g.undated.length && !g.dateIn)) { toast('Informe a data dos exames laboratoriais sem data'); return; }
+    if (apply.labs && labGroups.some((g) => g.undated.length && !g.dateIn && !g.sameAsPrev)) { toast('Informe a data dos exames laboratoriais sem data'); return; }
     if (apply.labs && txp.some((t) => t.include && !t.date)) { toast('Informe a data da transfusão marcada'); return; }
     let id = a?.id;
     if (!id) {
@@ -206,7 +226,12 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
     const now = new Date().toISOString();
     let labsN = 0;
     store.updateAdmission(admId, (adm) => {
-      for (const f of FIELD_MAP) if (apply[f.key] && values[f.key]) adm.clinical[f.key] = values[f.key];
+      for (const f of FIELD_MAP) {
+        if (!apply[f.key] || !values[f.key]) continue;
+        const mode = modes[f.key] ?? 'replace';
+        if (mode === 'skip') continue;
+        adm.clinical[f.key] = mode === 'add' ? mergeLines(adm.clinical[f.key], values[f.key]).text : values[f.key];
+      }
       if (!adm.admitDate && ident.admitDate) adm.admitDate = ident.admitDate;
       if (!adm.atendimento && ident.atendimento) adm.atendimento = ident.atendimento;
       if (apply.procedures) {
@@ -237,7 +262,8 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
         for (const b of rec.blocks) {
           const date = dateOf(b);
           if (!date || !(evoOf(b) || b.sections.condutas || b.sections.exameFisico)) continue;
-          if (adm.evolutions.some((e) => e.source === 'importado' && e.date === date && e.text === b.raw.trim())) continue;
+          // a mesma evolução colada de novo (outro dia, OCR um pouco diferente) não duplica
+          if (adm.evolutions.some((e) => e.source === 'importado' && e.date === date && (e.text === b.raw.trim() || textSimilarity(e.text, b.raw) >= 0.92))) continue;
           adm.evolutions.push({ id: uid('e_'), date, at: `${date}T${b.time ?? '00:00'}:00`, title: b.title ?? (b.sections.hpma ? 'Admissão (importada)' : 'Evolução importada'), text: b.raw.trim(), status: 'final', source: 'importado', sections: { evolucao: evoOf(b), condutas: b.sections.condutas, exameFisico: b.sections.exameFisico, sinaisVitais: b.sections.sinaisVitais } });
         }
       }
@@ -247,7 +273,7 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
       }
       if (apply.conduct && rec.latest?.sections.condutas) {
         const t = rec.latest.sections.condutas;
-        if (!adm.conducts.some((c) => c.text === t && c.date === refDate)) adm.conducts.push({ id: uid('c_'), text: t, at: `${refDate}T${rec.latest.time ?? '00:00'}:00`, date: refDate });
+        if (!adm.conducts.some((c) => c.date === refDate && (c.text === t || textSimilarity(c.text, t) >= 0.95))) adm.conducts.push({ id: uid('c_'), text: t, at: `${refDate}T${rec.latest.time ?? '00:00'}:00`, date: refDate });
       }
       if (apply.exam) {
         const at = `${refDate}T${rec.latest?.time ?? '00:00'}:00`;
@@ -275,7 +301,7 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
       for (const e of imgs) {
         if (!e.include || !e.text.trim()) continue;
         const date = e.dateIn;
-        if (store.imagingOf(admId).some((x) => x.fullText.trim() === e.text.trim() && x.date === date)) continue;
+        if (findSameImaging({ ...e, date }, store.imagingOf(admId))) continue;
         const s = summarizeImaging(imagingEntryReport(e));
         store.addImaging({ admissionId: admId, kind: e.kind === 'OUTRO' ? s.kind : e.kind, title: e.label, date, summary: s.summary, conclusion: s.conclusion, fullText: e.text, sourceDocId: doc.id, reviewed: false });
         imgN++;
@@ -355,6 +381,7 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
           </div>
         </Field>
       </div>
+      {a && !rec.census && <CompareCard a={a} rec={rec} prev={prev} refDate={refDate} evoText={values.evolucao ?? ''} labGroups={labGroups} imgs={imgs} fields={FIELD_MAP.filter((f) => values[f.key] && a.clinical[f.key]?.trim() && (modes[f.key] ?? 'add') !== 'skip').map((f) => f.label)} />}
       {!a && (
         <div className="card">
           <h3>Identificação (novo paciente)</h3>
@@ -376,17 +403,37 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
       <div className="list">
         {FIELD_MAP.filter((f) => values[f.key]).map((f) => {
           const cur = a?.clinical[f.key];
-          const differs = !!cur && cur.trim() !== values[f.key].trim();
+          const has = !!cur?.trim();
+          const m = has ? mergeLines(cur, values[f.key]) : undefined;
+          const mode = modes[f.key] ?? (has ? 'add' : 'replace');
+          const setMode = (v: FieldMode) => { setModes({ ...modes, [f.key]: v }); setApply({ ...apply, [f.key]: v !== 'skip' }); };
+          const unchanged = has && !m!.added.length && !m!.changed.length;
           return (
-            <label key={f.key} className="row" style={{ alignItems: 'flex-start' }}>
-              <input type="checkbox" checked={!!apply[f.key]} onChange={(e) => setApply({ ...apply, [f.key]: e.target.checked })} style={{ width: 20, height: 20, marginTop: 2 }} />
-              <div className="grow">
-                <div className="bold small">{f.label} {differs && <span className="tag orange">substituir atual?</span>}</div>
-                <textarea className={`textarea small ${lowIn(values[f.key]).length ? 'ocr-low-row' : ''}`} style={{ minHeight: 50, marginTop: 4 }} value={values[f.key]} onChange={(e) => setValues({ ...values, [f.key]: e.target.value })} />
+            <div key={f.key} className="row" style={{ alignItems: 'flex-start' }}>
+              {!has && <input type="checkbox" checked={!!apply[f.key]} onChange={(e) => setApply({ ...apply, [f.key]: e.target.checked })} style={{ width: 20, height: 20, marginTop: 2 }} aria-label={f.label} />}
+              <div className="grow" style={{ minWidth: 0 }}>
+                <div className="bold small">{f.label} {unchanged ? <span className="tag">igual ao atual</span> : has ? <span className="tag orange">{[m!.added.length && `${m!.added.length} nova(s)`, m!.changed.length && `${m!.changed.length} alterada(s)`].filter(Boolean).join(' · ')}</span> : null}</div>
+                {has && !unchanged && (
+                  <>
+                    <div className="chips" role="group" aria-label={`${f.label}: como importar`} style={{ flexWrap: 'wrap', margin: '4px 0' }}>
+                      <button type="button" className={`chip ${mode === 'add' ? 'on' : ''}`} onClick={() => setMode('add')}>Juntar alterações</button>
+                      <button type="button" className={`chip ${mode === 'replace' ? 'on' : ''}`} onClick={() => setMode('replace')}>Substituir tudo</button>
+                      <button type="button" className={`chip ${mode === 'skip' ? 'on' : ''}`} onClick={() => setMode('skip')}>Manter atual</button>
+                    </div>
+                    {mode === 'add' && (
+                      <div className="small" aria-label={`${f.label}: alterações`}>
+                        {m!.changed.map((c, i) => <div key={`c${i}`}><span className="faint" style={{ textDecoration: 'line-through' }}>{c.from}</span> → <b style={{ color: 'var(--accent)' }}>{c.to}</b></div>)}
+                        {m!.added.map((l, i) => <div key={`a${i}`} style={{ color: 'var(--green)' }}>+ {l}</div>)}
+                        <div className="tiny faint">O restante do campo atual é mantido.</div>
+                      </div>
+                    )}
+                  </>
+                )}
+                {(!has || mode === 'replace') && <textarea className={`textarea small ${lowIn(values[f.key]).length ? 'ocr-low-row' : ''}`} style={{ minHeight: 50, marginTop: 4 }} value={values[f.key]} onChange={(e) => setValues({ ...values, [f.key]: e.target.value })} />}
                 {!!lowIn(values[f.key]).length && <div className="tiny" style={{ marginTop: 2 }}>Pouca confiança na leitura: {lowIn(values[f.key]).map((w, j) => <mark key={j} className="ocr-low">{w}</mark>).reduce<React.ReactNode[]>((acc, x, j) => (j ? [...acc, ', ', x] : [x]), [])}</div>}
-                {differs && <div className="tiny faint">Atual: {cur}</div>}
+                {has && mode === 'replace' && <div className="tiny faint">Atual: {cur}</div>}
               </div>
-            </label>
+            </div>
           );
         })}
         {!FIELD_MAP.some((f) => values[f.key]) && <div className="row muted small">Nenhuma seção de antecedentes/HD identificada.</div>}
@@ -413,8 +460,12 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
         {apply.labs && labGroups.map((g, i) => (
           <div key={g.block} className="row" style={{ alignItems: 'flex-start', paddingLeft: 34 }}>
             <div className="grow small">
-              {g.byDate.map(([d, n]) => <div key={d}><b>{fmtBR(d)}</b> · {n} resultado(s)</div>)}
-              {g.undated.length > 0 && (
+              {g.byDate.map(([d, n]) => {
+                const k = g.known[d] ?? 0;
+                return <div key={d}><b>{fmtBR(d)}</b> · {k >= n ? <span className="muted">{n} já no Ronda (não duplica)</span> : <><span style={{ color: 'var(--green)', fontWeight: 600 }}>{n - k} novo(s)</span>{k ? <span className="muted"> · {k} já no Ronda</span> : null}</>}</div>;
+              })}
+              {g.undated.length > 0 && g.sameAsPrev && <div className="muted" style={{ marginTop: g.byDate.length ? 6 : 0 }}>Sem data · {g.undated.length} resultado(s) iguais aos da evolução anterior: não serão importados de novo.</div>}
+              {g.undated.length > 0 && !g.sameAsPrev && (
                 <div style={{ marginTop: g.byDate.length ? 6 : 0 }}>
                   <b>Sem data</b> · {g.undated.length} resultado(s): <span className="muted">{[...new Set(g.undated)].join(', ')}</span>
                   <AskDate value={g.dateIn} evoDate={g.evoDate ?? (rec.blocks.length === 1 ? refDate || undefined : undefined)} label="Data dos exames laboratoriais sem data" onChange={(v) => setLabGroups(labGroups.map((x, j) => (j === i ? { ...x, dateIn: v } : x)))} />
@@ -432,7 +483,7 @@ export function ImportRecord({ admissionId }: { admissionId?: string }) {
             <div key={i} className="row" style={{ alignItems: 'flex-start', paddingLeft: 34 }}>
               <input type="checkbox" checked={e.include} onChange={(ev) => set({ include: ev.target.checked })} style={{ width: 18, height: 18, marginTop: 2 }} aria-label={`Importar ${e.label}`} />
               <div className="grow" style={{ minWidth: 0 }}>
-                <b className="small">{e.label}</b>
+                <b className="small">{e.label}</b>{e.dup ? <span className="tag" style={{ marginLeft: 6 }}>já cadastrado{e.dup.date ? ` (${fmtBR(e.dup.date)})` : ''}: não duplica</span> : e.date ? <span className="tag green" style={{ marginLeft: 6 }}>novo · {fmtBR(e.date)}</span> : null}
                 {e.include && <AskDate value={e.dateIn} evoDate={e.evoDate ?? (rec.blocks.length === 1 ? refDate || undefined : undefined)} label={`Data de ${e.label}`} onChange={(v) => set({ dateIn: v })} />}
                 <div className="small muted" style={{ maxHeight: 60, overflow: 'auto' }}>{e.text.slice(0, 220)}{e.text.length > 220 ? '…' : ''}</div>
               </div>
@@ -486,6 +537,48 @@ function AbbrevPanel({ text, onTeach }: { text: string; onTeach: (abbr: string) 
           {open && <div className="small">{known.map((k) => <div key={k.abbr}><b>{k.abbr}</b> – {k.meaning}{k.custom ? <span className="tag" style={{ marginLeft: 4 }}>equipe</span> : null}</div>)}</div>}
         </>
       )}
+    </div>
+  );
+}
+
+/** Resumo do que mudou em relação à evolução anterior: só o novo entra; o repetido é ignorado. */
+function CompareCard({ a, rec, prev, refDate, evoText, labGroups, imgs, fields }: { a: import('../../core/types').Admission; rec: ParsedRecord; prev: { rec: ParsedRecord; at: string } | null; refDate: string; evoText: string; labGroups: LabGroup[]; imgs: ImgRow[]; fields: string[] }) {
+  const before = (d: string) => !refDate || d < refDate;
+  const lastEvo = [...a.evolutions].filter((e) => before(e.date)).sort((x, y) => (x.at < y.at ? -1 : 1)).pop();
+  const prevEvoText = lastEvo?.sections?.evolucao ?? lastEvo?.text ?? prev?.rec.latest?.sections.evolucao;
+  const lastVit = [...a.vitals].filter((v) => before(v.date)).sort((x, y) => (x.date < y.date ? -1 : 1)).pop();
+  const lastExam = [...a.physicalExams].filter((e) => before(e.date)).sort((x, y) => (x.date < y.date ? -1 : 1)).pop();
+  const lastConduct = [...a.conducts].filter((c) => before(c.date)).sort((x, y) => (x.at < y.at ? -1 : 1)).pop();
+  const prevDate = lastEvo?.date ?? prev?.rec.latest?.date;
+  if (!prevDate && !prev) return null;
+  const evo = lineDiff(prevEvoText, evoText);
+  const vit = vitalsChanges(lastVit, rec.vitals);
+  const ef = lineDiff(lastExam?.outros ?? prev?.rec.latest?.sections.exameFisico, rec.latest?.sections.exameFisico);
+  const cd = lineDiff(lastConduct?.text ?? prev?.rec.latest?.sections.condutas, rec.latest?.sections.condutas);
+  const labNew = new Map<string, number>(), labOld = new Map<string, number>();
+  for (const g of labGroups) for (const [d, n] of g.byDate) {
+    const k = Math.min(n, g.known[d] ?? 0);
+    if (n - k) labNew.set(d, (labNew.get(d) ?? 0) + n - k);
+    if (k) labOld.set(d, (labOld.get(d) ?? 0) + k);
+  }
+  for (const d of labNew.keys()) labOld.delete(d);
+  const span = (ds: string[]) => (ds.length > 1 ? `${fmtBR(ds[0]).slice(0, 5)} a ${fmtBR(ds[ds.length - 1]).slice(0, 5)}` : ds.length ? fmtBR(ds[0]).slice(0, 5) : '');
+  const imgNew = imgs.filter((e) => !e.dup), imgOld = imgs.filter((e) => e.dup);
+  const row = (label: string, body: React.ReactNode) => <div style={{ padding: '5px 0', borderTop: '0.5px solid var(--sep)' }}><b>{label}:</b> {body}</div>;
+  const plus = (xs: string[], max = 6) => <>{xs.slice(0, max).map((l, i) => <div key={i} style={{ color: 'var(--green)' }}>+ {l}</div>)}{xs.length > max && <div className="tiny faint">… e mais {xs.length - max}</div>}</>;
+  return (
+    <div className="card" style={{ borderLeft: '3px solid var(--accent)' }} aria-label="Comparação com a evolução anterior">
+      <h3 style={{ margin: 0 }}><Icon name="history" size={15} /> Comparado com a evolução anterior{prevDate ? ` (${fmtBR(prevDate)})` : ''}</h3>
+      <div className="tiny muted" style={{ margin: '2px 0 4px' }}>Só o que é novo ou mudou entra no prontuário; o que se repete é ignorado (não duplica).</div>
+      <div className="small">
+        {row('Evolução', evoText.trim() ? (evo.added.length ? <>{evo.added.length} linha(s) nova(s){plus(evo.added)}</> : <span className="muted">igual à anterior</span>) : <span className="muted">sem seção EVOLUÇÃO</span>)}
+        {row('SSVV', rec.vitals ? (vit.length ? <span style={{ color: 'var(--accent)' }}>{vit.join(' · ')}</span> : <span className="muted">iguais aos anteriores</span>) : <span className="muted">não informados nesta evolução</span>)}
+        {rec.latest?.sections.exameFisico && row('Exame físico', ef.added.length ? <>{ef.added.length} linha(s) diferente(s){plus(ef.added, 4)}</> : <span className="muted">igual ao anterior</span>)}
+        {row('Exames laboratoriais', <>{labNew.size ? <span style={{ color: 'var(--green)', fontWeight: 600 }}>novos: {[...labNew].sort().map(([d, n]) => `${fmtBR(d).slice(0, 5)} (${n})`).join(', ')}</span> : <span className="muted">nenhum novo</span>}{labOld.size > 0 && <span className="muted"> · {span([...labOld.keys()].sort())} já no Ronda (ignorados)</span>}</>)}
+        {row('Imagem', <>{imgNew.length ? <span style={{ color: 'var(--green)', fontWeight: 600 }}>novo(s): {imgNew.map((e) => `${e.label}${e.date ? ` ${fmtBR(e.date).slice(0, 5)}` : ''}`).join(', ')}</span> : <span className="muted">nenhum novo</span>}{imgOld.length > 0 && <span className="muted"> · já cadastrado(s): {imgOld.map((e) => `${e.label}${e.dup?.date ? ` ${fmtBR(e.dup.date).slice(0, 5)}` : ''}`).join(', ')}</span>}</>)}
+        {rec.latest?.sections.condutas && row('Conduta', cd.added.length ? <>{plus(cd.added, 4)}</> : <span className="muted">igual à anterior</span>)}
+        {fields.length > 0 && row('Campos com alterações', fields.join(', '))}
+      </div>
     </div>
   );
 }
