@@ -1,6 +1,6 @@
 // Resumo de débitos, diurese e balanço hídrico para a Visão geral.
 // Mostra só o que foi registrado; um registro antigo aparece com a data dele, nunca como se fosse de hoje.
-import type { Admission, ISODate } from './types';
+import type { Admission, ISODate, LabResult } from './types';
 import { CATEGORY_LABEL, deviceLabel, diureseMlKgH, fluidOn, fmtBH, fmtMlKgH, formatOutput, outputCategory, outputDelta, outputDevices, outputHours, outputOn, outputsOf } from './outputs';
 import { OUTPUT_LIMITS } from './changes';
 import { upper } from './util';
@@ -53,4 +53,71 @@ export function outputsSummary(a: Admission, date: ISODate): { rows: SummaryRow[
   const bhDay = days.find((x) => x.balancoHidrico !== undefined);
   if (bhDay) rows.push({ label: 'BALANÇO HÍDRICO', value: fmtBH(bhDay.balancoHidrico!), date: bhDay.date, isToday: bhDay.date === date });
   return { rows, missing };
+}
+
+// ---------- Curvas e histórico ----------
+
+export interface OutputSeries {
+  /** Código único da série (usado no gráfico). */
+  code: string;
+  group: 'debito' | 'diurese' | 'bh';
+  /** Pontos como resultados (reaproveita o gráfico de exames). Só valores registrados. */
+  results: LabResult[];
+}
+
+const point = (a: Admission, code: string, i: number, value: number, date: ISODate): LabResult =>
+  ({ id: `${code}#${i}`, admissionId: a.id, code, name: code, value, display: String(value), unit: 'mL', collectedDate: date, importedAt: '', status: 'final', source: 'manual' });
+
+/** Séries de débito por dispositivo (24 h e 12 h separados), diurese e balanço hídrico. */
+export function outputSeries(a: Admission): OutputSeries[] {
+  const out: OutputSeries[] = [];
+  const { active, removed } = outputDevices(a);
+  const used = new Map<string, number>();
+  for (const d of [...active, ...removed]) {
+    const cat = outputCategory(d.kind);
+    if (!cat) continue;
+    let base = upper(deviceLabel(d)) || CATEGORY_LABEL[cat];
+    const n = (used.get(base) ?? 0) + 1; used.set(base, n);
+    if (n > 1) base = `${base} (${n})`;
+    if (d.removedAt) base = `${base} – RETIRADO`;
+    const recs = outputsOf(a, d.id).filter((r) => r.ml !== undefined).reverse();
+    for (const h of [24, 12] as const) {
+      const pts = recs.filter((r) => outputHours(r) === h);
+      if (!pts.length) continue;
+      const code = `${base} ${h} H`;
+      out.push({ code, group: 'debito', results: pts.map((r, i) => point(a, code, i, r.ml!, r.date)) });
+    }
+  }
+  const days = [...a.postOp].sort((x, y) => (x.date < y.date ? -1 : 1));
+  for (const h of [24, 12] as const) {
+    const pts = days.filter((d) => d.diureseMl !== undefined && (d.diureseHoras ?? 24) === h);
+    const code = `DIURESE ${h} H`;
+    if (pts.length) out.push({ code, group: 'diurese', results: pts.map((d, i) => point(a, code, i, d.diureseMl!, d.date)) });
+  }
+  const bh = days.filter((d) => d.balancoHidrico !== undefined);
+  if (bh.length) out.push({ code: 'BALANÇO HÍDRICO', group: 'bh', results: bh.map((d, i) => point(a, 'BALANÇO HÍDRICO', i, d.balancoHidrico!, d.date)) });
+  return out;
+}
+
+/** Histórico dia a dia (mais recente primeiro), só com o que foi registrado em cada dia. */
+export function outputsHistory(a: Admission, upto: ISODate): { date: ISODate; items: { label: string; value: string }[] }[] {
+  const byDate = new Map<ISODate, { label: string; value: string }[]>();
+  const add = (date: ISODate, label: string, value: string) => {
+    if (date > upto || !value) return;
+    (byDate.get(date) ?? byDate.set(date, []).get(date)!).push({ label, value });
+  };
+  const { active, removed } = outputDevices(a);
+  for (const d of [...active, ...removed]) {
+    const cat = outputCategory(d.kind);
+    if (!cat) continue;
+    const label = upper(deviceLabel(d)) || CATEGORY_LABEL[cat];
+    for (const r of outputsOf(a, d.id)) add(r.date, label, formatOutput(r));
+  }
+  for (const p of a.postOp) {
+    const f = fluidOn(a, p.date);
+    const rate = diureseMlKgH(f.diureseMl, f.diureseHoras, f.pesoKg);
+    add(p.date, 'DIURESE', [f.diurese ? upper(f.diurese) : '', f.diureseMl !== undefined ? `${f.diureseMl} ML/${f.diureseHoras}H` : '', rate !== undefined ? `(${fmtMlKgH(rate)})` : ''].filter(Boolean).join(' '));
+    if (f.balancoHidrico !== undefined) add(p.date, 'BH', fmtBH(f.balancoHidrico));
+  }
+  return [...byDate].sort((x, y) => (x[0] < y[0] ? 1 : -1)).map(([date, items]) => ({ date, items }));
 }

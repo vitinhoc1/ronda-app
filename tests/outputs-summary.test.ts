@@ -48,3 +48,44 @@ describe('resumo de débitos na visão geral', () => {
     expect(rows).toEqual([{ label: expect.any(String), value: '', isToday: false }]);
   });
 });
+
+import { outputSeries, outputsHistory } from '../src/core/outputsSummary';
+
+describe('curvas e histórico de débitos', () => {
+  const a = adm({
+    devices: [
+      { id: 'd1', kind: 'Dreno tubular', site: 'FID', insertedAt: '2026-12-10' },
+      { id: 'd2', kind: 'Dreno tubular', site: 'FID', insertedAt: '2026-12-10', removedAt: '2026-12-18' },
+    ] as never,
+    outputs: [
+      { id: 'o1', deviceId: 'd1', date: '2026-12-17', ml: 100 },
+      { id: 'o2', deviceId: 'd1', date: '2026-12-18', ml: 80, horas: 12 },
+      { id: 'o3', deviceId: 'd1', date: '2026-12-19', ml: 50, aspecto: 'Seroso' },
+      { id: 'o4', deviceId: 'd2', date: '2026-12-17', ml: 30 },
+    ] as never,
+    postOp: [
+      { id: 'p1', date: '2026-12-18', drenos: [], diureseMl: 1500, balancoHidrico: 200 },
+      { id: 'p2', date: '2026-12-19', drenos: [], diurese: 'Presente' },
+    ] as never,
+  });
+
+  it('separa 24 h de 12 h, distingue dispositivos de mesmo nome e não preenche dias sem registro', () => {
+    const s = outputSeries(a);
+    const codes = s.map((x) => x.code);
+    expect(codes).toContain('DRENO TUBULAR FID 24 H');
+    expect(codes).toContain('DRENO TUBULAR FID 12 H');
+    expect(codes.some((c) => c.includes('(2)') && c.includes('RETIRADO'))).toBe(true);
+    expect(new Set(codes).size).toBe(codes.length);
+    expect(s.find((x) => x.code === 'DRENO TUBULAR FID 24 H')!.results.map((r) => [r.collectedDate, r.value])).toEqual([['2026-12-17', 100], ['2026-12-19', 50]]);
+    expect(s.find((x) => x.code === 'DIURESE 24 H')!.results).toHaveLength(1);
+    expect(s.find((x) => x.code === 'BALANÇO HÍDRICO')!.results[0].value).toBe(200);
+  });
+
+  it('histórico por dia, mais recente primeiro, sem datas futuras', () => {
+    const h = outputsHistory(a, '2026-12-18');
+    expect(h.map((d) => d.date)).toEqual(['2026-12-18', '2026-12-17']);
+    expect(h[0].items.map((i) => i.label)).toEqual(['DRENO TUBULAR FID', 'DIURESE', 'BH']);
+    expect(h[0].items[0].value).toBe('80 ML/12H');
+    expect(h[1].items).toHaveLength(2);
+  });
+});

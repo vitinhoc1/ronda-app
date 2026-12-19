@@ -1,13 +1,14 @@
 // Aba Débitos: SNG, SVD, drenos e ostomias em uso, com registro diário (de 24 h ou de 12 h) e histórico.
 import { useState } from 'react';
-import type { Admission, Device, ISODate, LabResult, OutputRecord } from '../../core/types';
+import type { Admission, Device, ISODate, OutputRecord } from '../../core/types';
 import { useApp, useStore } from '../ctx';
 import { CopyBtn, Empty, Field } from '../components/ui';
 import { Icon } from '../components/Icon';
 import { LabChart } from '../components/Labs';
 import { DeviceEditor } from './editors';
 import { DIURESE_OPTS, diureseMlKgH, outputHours, fmtMlKgH, fluidOn, fmtBH, ASPECTS, CATEGORY_LABEL, deviceDay, deviceLabel, formatOutput, outputCategory, outputDelta, outputDevices, outputOn, outputsOf, outputsText } from '../../core/outputs';
-import { fmtBR, uid, upper } from '../../core/util';
+import { addDays, fmtBR, uid, upper } from '../../core/util';
+import { outputSeries } from '../../core/outputsSummary';
 
 type Draft = { ml: string; horas: 12 | 24; aspecto?: string; notes: string };
 /** Diurese do dia: volume, período (12 ou 24 h), peso (kg) e balanço. */
@@ -93,6 +94,8 @@ export function OutputsTab({ a }: { a: Admission }) {
         <div className="tiny faint" style={{ marginTop: 6 }}>Registre apenas o que foi medido. Dias sem registro ficam em branco (não repete o valor anterior).</div>
       </div>
 
+      <OutputCurves a={a} />
+
       {active.length === 0 && <div className="card"><Empty>Nenhuma SNG, SVD, dreno ou ostomia em uso.</Empty></div>}
 
       {active.map((d) => {
@@ -124,7 +127,7 @@ export function OutputsTab({ a }: { a: Admission }) {
             </div>
             <AspectPicker options={ASPECTS[cat]} value={x.aspecto} onChange={(v) => set({ aspecto: v })} label={`Aspecto ${cat === 'ostomia' ? 'da ostomia' : cat === 'dreno' ? 'do dreno' : `da ${CATEGORY_LABEL[cat]}`}`} />
             {delta !== undefined && <div className="tiny" style={{ marginTop: 6, color: delta > 0 ? 'var(--orange)' : 'var(--green)' }}>{delta > 0 ? '▲' : delta < 0 ? '▼' : '='} {delta > 0 ? '+' : ''}{delta} mL em relação ao registro anterior de {x.horas} h</div>}
-            <History a={a} d={d} recs={recs} />
+            <History recs={recs} />
           </div>
         );
       })}
@@ -141,7 +144,7 @@ export function OutputsTab({ a }: { a: Admission }) {
           {showRemoved && removed.map((d) => (
             <div key={d.id} className="card">
               <div className="bold">{upper(deviceLabel(d))} <span className="tag">retirado {fmtBR(d.removedAt)}</span></div>
-              <History a={a} d={d} recs={outputsOf(a, d.id)} open />
+              <History recs={outputsOf(a, d.id)} open />
             </div>
           ))}
         </>
@@ -166,23 +169,14 @@ function AspectPicker({ options, value, onChange, label }: { options: string[]; 
   );
 }
 
-function History({ a, d, recs, open = false }: { a: Admission; d: Device; recs: OutputRecord[]; open?: boolean }) {
+function History({ recs, open = false }: { recs: OutputRecord[]; open?: boolean }) {
   const [show, setShow] = useState(open);
   if (!recs.length) return null;
-  // 12 h e 24 h em gráficos separados (volumes de períodos diferentes não se comparam)
-  const serie = (h: 12 | 24) => {
-    const pts = recs.filter((r) => r.ml !== undefined && outputHours(r) === h).slice().reverse();
-    const code = `${upper(deviceLabel(d))} ${h} H`;
-    return { code, results: pts.map((r, i): LabResult => ({ id: `${d.id}${h}${i}`, admissionId: a.id, code, name: code, value: r.ml!, display: String(r.ml), unit: 'mL', collectedDate: r.date, importedAt: '', status: 'final', source: 'manual' })) };
-  };
-  const s24 = serie(24), s12 = serie(12);
   return (
     <div style={{ marginTop: 8 }}>
       <button className="navbtn tiny" style={{ padding: 0, minHeight: 0 }} onClick={() => setShow(!show)}>{show ? 'Ocultar histórico' : `Histórico (${recs.length} dia${recs.length > 1 ? 's' : ''})`}</button>
       {show && (
         <>
-          {s24.results.length >= 2 && <LabChart results={s24.results} codes={[s24.code]} />}
-          {s12.results.length >= 2 && <LabChart results={s12.results} codes={[s12.code]} />}
           <div className="small" style={{ marginTop: 4 }}>
             {recs.map((r) => <div key={r.id} style={{ padding: '3px 0', borderTop: '0.5px solid var(--sep)' }}><b>{fmtBR(r.date)}</b> – {formatOutput(r) || '—'}</div>)}
           </div>
@@ -196,13 +190,7 @@ function FluidCard({ a, date, fluid, setFluid }: { a: Admission; date: ISODate; 
   const prev = [...a.postOp].filter((x) => x.date < date && (x.diureseMl !== undefined || x.balancoHidrico !== undefined || x.diurese)).sort((x, y) => (x.date < y.date ? 1 : -1))[0];
   const svd = outputDevices(a).active.find((d) => outputCategory(d.kind) === 'svd');
   const svdToday = svd ? outputOn(a, svd.id, date) : undefined;
-  const series = (pick: (d: Admission['postOp'][number]) => number | undefined, code: string): LabResult[] =>
-    a.postOp.filter((d) => pick(d) !== undefined).sort((x, y) => (x.date < y.date ? -1 : 1))
-      .map((d, i) => ({ id: `${code}${i}`, admissionId: a.id, code, name: code, value: pick(d)!, display: String(pick(d)), unit: 'mL', collectedDate: d.date, importedAt: '', status: 'final', source: 'manual' }));
-  // 12 h e 24 h não se comparam no mesmo gráfico (volumes de períodos diferentes)
-  const diu = series((d) => ((d.diureseHoras ?? 24) === 24 ? d.diureseMl : undefined), 'DIURESE 24 H');
-  const diu12 = series((d) => (d.diureseHoras === 12 ? d.diureseMl : undefined), 'DIURESE 12 H');
-  const bh = series((d) => d.balancoHidrico, 'BALANÇO HÍDRICO');
+  const hasHist = a.postOp.some((d) => d.diurese || d.diureseMl !== undefined || d.balancoHidrico !== undefined);
   const [show, setShow] = useState(false);
   const bhNum = Number(fluid.bh.replace(/^\+/, '').replace(/^[−–]/, '-'));
   return (
@@ -247,14 +235,11 @@ function FluidCard({ a, date, fluid, setFluid }: { a: Admission; date: ISODate; 
           </div>
         </Field>
       </div>
-      {(diu.length > 0 || diu12.length > 0 || bh.length > 0) && (
+      {hasHist && (
         <div style={{ marginTop: 4 }}>
           <button className="navbtn tiny" style={{ padding: 0, minHeight: 0 }} onClick={() => setShow(!show)}>{show ? 'Ocultar histórico' : 'Histórico de diurese e balanço'}</button>
           {show && (
             <>
-              {diu.length >= 2 && <LabChart results={diu} codes={['DIURESE 24 H']} />}
-              {diu12.length >= 2 && <LabChart results={diu12} codes={['DIURESE 12 H']} />}
-              {bh.length >= 2 && <LabChart results={bh} codes={['BALANÇO HÍDRICO']} />}
               <div className="small" style={{ marginTop: 4 }}>
                 {[...a.postOp].filter((d) => d.diurese || d.diureseMl !== undefined || d.balancoHidrico !== undefined).sort((x, y) => (x.date < y.date ? 1 : -1)).map((d) => (
                   <div key={d.id} style={{ padding: '3px 0', borderTop: '0.5px solid var(--sep)' }}><b>{fmtBR(d.date)}</b> – {[d.diurese && `diurese ${(d.diurese === 'Ausente' ? 'Anúria' : d.diurese).toLowerCase()}`, d.diureseMl !== undefined && `${d.diureseMl} mL/${d.diureseHoras ?? 24} h${(() => { const r = diureseMlKgH(d.diureseMl, d.diureseHoras ?? 24, d.pesoKg); return r !== undefined ? ` (${fmtMlKgH(r)})` : ''; })()}`, d.balancoHidrico !== undefined && `BH ${fmtBH(d.balancoHidrico).replace(" ML", " mL")}`].filter(Boolean).join(' · ')}</div>
@@ -263,6 +248,51 @@ function FluidCard({ a, date, fluid, setFluid }: { a: Admission; date: ISODate; 
             </>
           )}
         </div>
+      )}
+    </div>
+  );
+}
+
+const PERIODS = [{ d: 7, l: '7 dias' }, { d: 14, l: '14 dias' }, { d: 0, l: 'Tudo' }];
+
+/** Curvas de evolução: débito de cada dispositivo, diurese e balanço hídrico (só valores registrados). */
+function OutputCurves({ a }: { a: Admission }) {
+  const { visitDate } = useApp();
+  const all = outputSeries(a);
+  const [period, setPeriod] = useState(7);
+  const [hidden, setHidden] = useState<Set<string>>(new Set());
+  const [overlay, setOverlay] = useState(false);
+  if (!all.length) return null;
+  const from = period ? addDays(visitDate, -(period - 1)) : undefined;
+  const inRange = all.filter((s) => s.results.some((r) => !from || r.collectedDate >= from));
+  const shown = inRange.filter((s) => !hidden.has(s.code));
+  const results = shown.flatMap((s) => s.results);
+  const deb = shown.filter((s) => s.group === 'debito');
+  const toggle = (c: string) => { const n = new Set(hidden); if (n.has(c)) n.delete(c); else n.add(c); setHidden(n); };
+  return (
+    <div className="card">
+      <div className="bold"><Icon name="chart" size={15} /> Curvas dos débitos</div>
+      <div className="chips" role="group" aria-label="Período das curvas" style={{ marginTop: 6 }}>
+        {PERIODS.map((p) => <button key={p.d} className={`chip ${period === p.d ? 'on' : ''}`} onClick={() => setPeriod(p.d)}>{p.l}</button>)}
+      </div>
+      {inRange.length === 0 ? <Empty>Nenhum registro no período.</Empty> : (
+        <>
+          <div className="chips" role="group" aria-label="Curvas exibidas" style={{ flexWrap: 'wrap', marginTop: 4 }}>
+            {inRange.map((s) => <button key={s.code} className={`chip ${hidden.has(s.code) ? '' : 'on'}`} onClick={() => toggle(s.code)}>{s.code}</button>)}
+          </div>
+          {deb.length > 1 && (
+            <label className="small flex" style={{ gap: 6, alignItems: 'center', margin: '4px 0' }}>
+              <input type="checkbox" checked={overlay} onChange={(e) => setOverlay(e.target.checked)} /> Sobrepor os débitos no mesmo gráfico
+            </label>
+          )}
+          {shown.length === 0 ? <Empty>Selecione uma curva.</Empty> : (
+            <div style={{ margin: '6px -6px 0' }}>
+              {overlay && deb.length > 1 && <LabChart results={results} codes={deb.map((s) => s.code)} overlay from={from} />}
+              {(overlay && deb.length > 1 ? shown.filter((s) => s.group !== 'debito') : shown).map((s) => <LabChart key={s.code} results={s.results} codes={[s.code]} from={from} />)}
+            </div>
+          )}
+          <div className="tiny faint">Só os dias com registro entram na curva; dias sem medida não são preenchidos.</div>
+        </>
       )}
     </div>
   );

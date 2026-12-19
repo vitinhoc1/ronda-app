@@ -1,7 +1,7 @@
 import { PrescriptionTab } from './Prescription';
 import { StatusCard, StatusIcons } from '../components/Status';
 import { OutputsTab } from './Outputs';
-import { outputsSummary } from '../../core/outputsSummary';
+import { outputsHistory, outputsSummary } from '../../core/outputsSummary';
 import { useState } from 'react';
 import type { Admission, AdmissionStatus } from '../../core/types';
 import { OUTCOME_LABEL } from '../../core/types';
@@ -171,7 +171,6 @@ function Overview({ a, onTab }: { a: Admission; onTab: (t: PatientTab) => void }
   const atb = antibioticLines(a, visitDate);
   const dev = deviceLines(a, visitDate);
   const flu = outputsSummary(a, visitDate);
-  const missing = flu.missing;
   const cd = lastConduct(a);
   const c = a.clinical;
   const img = store.imagingOf(a.id)[0];
@@ -210,29 +209,7 @@ function Overview({ a, onTab }: { a: Admission; onTab: (t: PatientTab) => void }
         </button>
       </div>
       <div className="spacer" />
-      {(flu.rows.length > 0 || dev.length > 0) && (
-        <button className="card" style={{ width: '100%', textAlign: 'left', border: 0 }} onClick={() => onTab('debitos')}>
-          <div className="flex between" style={{ gap: 6 }}><h3 style={{ margin: 0 }}>Débitos, diurese e balanço</h3>{missing > 0 && <span className="tag orange">{missing} sem registro hoje</span>}</div>
-          {flu.rows.length > 0 ? (
-            <div className="small" style={{ marginTop: 4 }}>
-              {flu.rows.map((r, i) => (
-                <div key={i} style={{ padding: '4px 0', borderTop: i ? '0.5px solid var(--sep)' : undefined }}>
-                  <b>{r.label}:</b>{' '}
-                  {r.date ? (
-                    <>
-                      <span style={{ color: r.isToday ? undefined : 'var(--text-2)' }}>{r.value}</span>
-                      {r.delta !== undefined && r.delta !== 0 && <span className="tiny faint"> ({r.delta > 0 ? '+' : ''}{r.delta} mL)</span>}
-                      {!r.isToday && <span className="tiny faint"> · último registro {fmtBR(r.date).slice(0, 5)}, sem registro hoje</span>}
-                      {r.flag && <> <span className="tag orange">{r.flag}</span></>}
-                    </>
-                  ) : <span className="tiny faint">sem registro</span>}
-                </div>
-              ))}
-            </div>
-          ) : <div className="small" style={{ marginTop: 4 }}><Empty>Nenhum débito, diurese ou balanço registrado.</Empty></div>}
-          {dev.length > 0 && <div className="tiny faint pre" style={{ marginTop: 6 }}>{dev.join('\n').replace(/^- /gm, '').replace(/ – DÉBITO .*$/gm, '')}</div>}
-        </button>
-      )}
+      {(flu.rows.length > 0 || dev.length > 0) && <OutputsOverview a={a} flu={flu} dev={dev} onTab={onTab} />}
       <div className="card">
         <div className="flex between"><h3 style={{ margin: 0 }}>Última conduta</h3><button className="btn sm" onClick={() => onTab('prontuario')}>Nova</button></div>
         {cd ? <><div className="tiny faint" style={{ margin: '4px 0' }}>{fmtDateTime(cd.at)}{cd.date < visitDate ? ' · anterior à visita de hoje: revisar' : ''}</div><div className="pre small">{cd.text}</div></> : <Empty>Nenhuma conduta registrada.</Empty>}
@@ -296,5 +273,54 @@ function MoveBed({ a, onClose }: { a: Admission; onClose: () => void }) {
       ))}
       <p className="tiny faint">• leito ocupado por outro paciente (gera alerta de conflito).</p>
     </Sheet>
+  );
+}
+
+function OutputsOverview({ a, flu, dev, onTab }: { a: Admission; flu: ReturnType<typeof outputsSummary>; dev: string[]; onTab: (t: PatientTab) => void }) {
+  const { visitDate } = useApp();
+  const [hist, setHist] = useState(false);
+  const [all, setAll] = useState(false);
+  const days = outputsHistory(a, visitDate);
+  const list = all ? days : days.slice(0, 5);
+  return (
+    <div className="card">
+      <div className="flex between" style={{ gap: 6 }}>
+        <h3 style={{ margin: 0 }}>Débitos, diurese e balanço</h3>
+        {flu.missing > 0 && <span className="tag orange">{flu.missing} sem registro hoje</span>}
+      </div>
+      {flu.rows.length > 0 ? (
+        <div className="small" style={{ marginTop: 4 }}>
+          {flu.rows.map((r, i) => (
+            <div key={i} style={{ padding: '4px 0', borderTop: i ? '0.5px solid var(--sep)' : undefined }}>
+              <b>{r.label}:</b>{' '}
+              {r.date ? (
+                <>
+                  <span style={{ color: r.isToday ? undefined : 'var(--text-2)' }}>{r.value}</span>
+                  {r.delta !== undefined && r.delta !== 0 && <span className="tiny faint"> ({r.delta > 0 ? '+' : ''}{r.delta} mL)</span>}
+                  {!r.isToday && <span className="tiny faint"> · último registro {fmtBR(r.date).slice(0, 5)}, sem registro hoje</span>}
+                  {r.flag && <> <span className="tag orange">{r.flag}</span></>}
+                </>
+              ) : <span className="tiny faint">sem registro</span>}
+            </div>
+          ))}
+        </div>
+      ) : <div className="small" style={{ marginTop: 4 }}><Empty>Nenhum débito, diurese ou balanço registrado.</Empty></div>}
+      {dev.length > 0 && <div className="tiny faint pre" style={{ marginTop: 6 }}>{dev.join('\n').replace(/^- /gm, '').replace(/ – DÉBITO .*$/gm, '')}</div>}
+      {hist && (
+        <div className="small" style={{ marginTop: 8 }} aria-label="Histórico de débitos">
+          {list.map((d) => (
+            <div key={d.date} style={{ padding: '4px 0', borderTop: '0.5px solid var(--sep)' }}>
+              <b>{fmtBR(d.date).slice(0, 5)}</b>{d.date === visitDate ? ' (hoje)' : ''} – {d.items.map((x) => `${x.label} ${x.value}`).join(' · ')}
+            </div>
+          ))}
+          {days.length > 5 && <button className="navbtn tiny" style={{ padding: 0, minHeight: 0 }} onClick={() => setAll(!all)}>{all ? 'Mostrar só os 5 últimos dias' : `Ver todos (${days.length} dias)`}</button>}
+        </div>
+      )}
+      <div className="flex wrap" style={{ gap: 6, marginTop: 8 }}>
+        {days.length > 0 && <button className="btn sm" onClick={() => setHist(!hist)}><Icon name="history" size={15} /> {hist ? 'Ocultar histórico' : `Histórico (${days.length} dia${days.length > 1 ? 's' : ''})`}</button>}
+        {days.length > 0 && <button className="btn sm" onClick={() => onTab('debitos')}><Icon name="chart" size={15} /> Curvas</button>}
+        <button className="btn sm" onClick={() => onTab('debitos')}><Icon name="edit" size={15} /> Registrar</button>
+      </div>
+    </div>
   );
 }
