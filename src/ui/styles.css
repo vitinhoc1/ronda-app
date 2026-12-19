@@ -352,7 +352,7 @@ a.btn { text-decoration: none; }
 #update-banner button { border: 0; border-radius: 10px; padding: 8px 12px; font: inherit; font-weight: 700; background: #0A64FF; color: #fff; }
 #update-banner button:last-child { background: transparent; padding: 8px; }
 
-/* Símbolos de status (💊 🧪 🦴 🔦 🩺 🩸 ❌ ©️) */
+/* Símbolos de status (💊 🧪 🩻 🔦 🧑‍🧒 🩸 ❌ ©️) */
 .st-icons { display: inline-flex; gap: 1px; margin-right: 6px; font-size: 0.95em; vertical-align: -1px; letter-spacing: 0; }
 .st-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
 .st-chip { display: flex; align-items: center; gap: 8px; text-align: left; border: 1.5px solid transparent; background: var(--fill); border-radius: 12px; padding: 7px 9px; font: inherit; color: var(--text); min-height: 44px; }
@@ -369,3 +369,4 @@ mark.ocr-low { background: rgba(255, 204, 0, 0.45); color: inherit; border-radiu
 .row.ocr-low, .ocr-low-row { background: rgba(255, 204, 0, 0.16); }
 
 .screen-loading { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--text-2, #888); font-size: 15px; opacity: 0; animation: fade .2s ease .25s forwards; }
+.emo-img { width: 1.15em; height: 1.15em; vertical-align: -0.2em; display: inline-block; }

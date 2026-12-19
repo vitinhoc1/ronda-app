@@ -2,6 +2,7 @@ import type { Admission } from '../../core/types';
 import { STATUS_DEFS, statusOf, toggleMark } from '../../core/status';
 import { useApp, useStore } from '../ctx';
 import { tap } from '../../services/haptics';
+import { Emoji } from './Emoji';
 
 /** Símbolos na frente do nome do paciente. */
 export function StatusIcons({ a }: { a: Admission }) {
@@ -11,7 +12,7 @@ export function StatusIcons({ a }: { a: Admission }) {
   if (!st.length) return null;
   return (
     <span className="st-icons" role="img" aria-label={st.map((s) => s.label).join(', ')}>
-      {st.map((s) => <span key={s.flag} title={s.label}>{s.icon}</span>)}
+      {st.map((s) => <span key={s.flag} title={s.label}><Emoji ch={s.icon} /></span>)}
     </span>
   );
 }
@@ -35,13 +36,13 @@ export function StatusCard({ a }: { a: Admission }) {
                 tap();
                 store.updateAdmission(a.id, (adm) => toggleMark(adm, d.flag, visitDate), `${s ? 'Desmarcado' : 'Marcado'}: ${d.label}`);
               }}>
-              <span className="st-ico">{d.icon}</span>
+              <Emoji className="st-ico" ch={d.icon} />
               <span className="st-lbl">{d.label}{autoOnly && <span className="st-auto">automático</span>}{d.flag === 'cross' && s && <span className="st-auto">até desmarcar</span>}</span>
             </button>
           );
         })}
       </div>
-      <div className="tiny faint" style={{ marginTop: 6 }}>💊 acende com a prescrição do dia importada; 🩸 também se ela tiver hemocomponente. Pendências também acendem o símbolo sozinhas: 🧪 🦴 🔦 🩺 ©️ ao ficarem “solicitadas” ou serem concluídas no dia; 💊 ❌ ao concluir “prescrição” ou “alta”. ©️ fica até ser desmarcado.</div>
+      <div className="tiny faint" style={{ marginTop: 6 }}>💊 acende com a prescrição do dia importada; 🩸 também se ela tiver hemocomponente. Pendências também acendem o símbolo sozinhas: 🧪 <Emoji ch="🩻" /> 🔦 <Emoji ch="🧑‍🧒" /> ©️ ao ficarem “solicitadas” ou serem concluídas no dia; 💊 ❌ ao concluir “prescrição” ou “alta”. ©️ fica até ser desmarcado.</div>
     </div>
   );
 }

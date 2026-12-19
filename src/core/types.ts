@@ -225,7 +225,7 @@ export interface Admission {
   postOp: PostOpDay[];
   /** Débitos diários (24 h) de SNG, SVD e drenos, por dispositivo. */
   outputs?: OutputRecord[];
-  /** Símbolos de status marcados pelo médico (💊 🧪 🦴 🔦 🩺 🩸 ❌ ©️). */
+  /** Símbolos de status marcados pelo médico (💊 🧪 🩻 🔦 🧑‍🧒 🩸 ❌ ©️). */
   statusMarks?: { flag: StatusFlag; date: ISODate; at: ISODateTime }[];
   expectedDischarge?: ISODate;
   awaitingSurgery?: boolean;

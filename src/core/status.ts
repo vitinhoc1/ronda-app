@@ -9,9 +9,9 @@ export interface StatusDef { flag: StatusFlag; icon: string; label: string; /** 
 export const STATUS_DEFS: StatusDef[] = [
   { flag: 'prescricao', icon: '💊', label: 'PRESCRIÇÃO DO DIA', daily: true },
   { flag: 'labs', icon: '🧪', label: 'EXAMES LABORATORIAIS', daily: true },
-  { flag: 'imagem', icon: '🦴', label: 'EXAMES DE IMAGEM', daily: true },
+  { flag: 'imagem', icon: '🩻', label: 'EXAMES DE IMAGEM', daily: true },
   { flag: 'endoscopia', icon: '🔦', label: 'EDA | COLONO | CPRE', daily: true },
-  { flag: 'interconsulta', icon: '🩺', label: 'INTERCONSULTA', daily: true },
+  { flag: 'interconsulta', icon: '🧑‍🧒', label: 'INTERCONSULTA', daily: true },
   { flag: 'transfusao', icon: '🩸', label: 'TRANSFUSÃO', daily: true },
   { flag: 'alta', icon: '❌', label: 'ALTA', daily: true },
   { flag: 'cross', icon: '©️', label: 'CROSS', daily: false },
